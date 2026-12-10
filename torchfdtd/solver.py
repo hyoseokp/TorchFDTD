@@ -111,10 +111,14 @@ def _voxelize_at(p, axes, with_ownership):
     return (eps, counts, ownership) if with_ownership else (eps, counts)
 
 
+# In cells. A coordinate on a cell edge belongs to the cell above it, whichever way (v+s/2)/mesh rounds.
+EDGE_TOLERANCE = 1e-9
+
+
 def index_at(center, region, component=None):
     if component and region.material_sampling == 'yee':
         return tuple(int(np.argmin(abs(axis-c))) for axis,c in zip(field_axes(region,component),center))
-    return tuple(0 if n == 1 else min(n-1, max(0, int(math.floor((v+s/2)/region.mesh))))
+    return tuple(0 if n == 1 else min(n-1, max(0, int(math.floor((v+s/2)/region.mesh+EDGE_TOLERANCE))))
                  for v, s, n in zip(center, region.actual_size, region.shape))
 
 
@@ -137,12 +141,12 @@ def source_slice(src, r):
         if n == 1:
             parts.append(slice(0, 1))
         elif span == 0:
-            k = min(n-1, max(0, int((c+total/2)/r.mesh)))
+            k = min(n-1, max(0, int((c+total/2)/r.mesh+EDGE_TOLERANCE)))
             parts.append(slice(k, k+1))
         else:
             # Select cell centres inside the requested support, not a diagonal line.
-            lo = max(0, int(math.ceil((c-span/2+total/2)/r.mesh-.5)))
-            hi = min(n, int(math.floor((c+span/2+total/2)/r.mesh-.5))+1)
+            lo = max(0, int(math.ceil((c-span/2+total/2)/r.mesh-.5-EDGE_TOLERANCE)))
+            hi = min(n, int(math.floor((c+span/2+total/2)/r.mesh-.5+EDGE_TOLERANCE))+1)
             if hi <= lo:
                 raise ValueError(f'{src.name} is smaller than one mesh cell.')
             parts.append(slice(lo, hi))

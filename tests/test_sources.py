@@ -123,3 +123,18 @@ def test_preview_uses_mesh_times_precision_and_disabled_state(tmp_path):
             assert not np.any(preview_source(p,p.sources[0].id)['signal'])
     finally:
         app.state.pool.shutdown();app.state.fsp_pool.shutdown()
+
+
+@pytest.mark.parametrize('mesh,cells', [(.01,30),(.0175,138),(.035,68),(.05,48),(.07,55)])
+def test_positions_on_a_cell_edge_take_the_cell_above_and_sheets_keep_both_edge_rows(mesh, cells):
+    from torchfdtd import Region
+    from torchfdtd.solver import index_at, source_slice
+    r=Region(dimension='3d',size=(cells*mesh,)*3,mesh=mesh)
+    for k in range(cells):
+        x=round(k*mesh-cells*mesh/2,6)
+        assert index_at((x,0,0),r)[0]==k
+        assert source_slice(Source(kind='plane',normal='x',center=(x,0,0),size=(0,cells*mesh/2,cells*mesh/2)),r)[0]==slice(k,k+1)
+    for k in range(2,cells//2):
+        span=round((cells-1-2*k)*mesh,6)
+        if span>0:
+            assert source_slice(Source(kind='plane',normal='x',center=(0,0,0),size=(0,span,cells*mesh/2)),r)[1]==slice(k,cells-k)

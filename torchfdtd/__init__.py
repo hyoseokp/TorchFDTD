@@ -219,3 +219,6 @@ from .fabrication import (FeatureSizes, measure_feature_sizes, fabrication_pertu
 from .design_problem import Continuation, DesignProblem
 __all__ += ["bounded_density_layer", "FeatureSizes", "measure_feature_sizes", "fabrication_perturbation",
             "binary_structures", "morphological_open", "square_offsets", "Continuation", "DesignProblem"]
+
+from .cylindrical import CylindricalRegion, CylindricalSource, CylindricalResult, CylindricalSimulation
+__all__ += ["CylindricalRegion", "CylindricalSource", "CylindricalResult", "CylindricalSimulation"]

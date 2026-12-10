@@ -16,7 +16,7 @@ TorchFDTD simulates 2D and 3D photonic devices (waveguides, couplers, ring reson
 - [Differentiable FDTD](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/DIFFERENTIABLE_FDTD.md)
 - [Execution modes and memory](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/EXECUTION_MODES.md)
 - [Installation and troubleshooting](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/INSTALL.md)
-- [Materials](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/MATERIALS.md), [boundaries](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/BOUNDARIES.md), [mode ports](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/OPEN_MODE_PORTS.md), [far field](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/FARFIELD_WORKFLOW.md), [GDS](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/GDS.md)
+- [Materials](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/MATERIALS.md), [boundaries](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/BOUNDARIES.md), [cylindrical coordinates](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CYLINDRICAL.md), [mode ports](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/OPEN_MODE_PORTS.md), [far field](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/FARFIELD_WORKFLOW.md), [GDS](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/GDS.md)
 - [Validation against Meep](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/MEEP_COMPARISON.md), [cross-solver benchmarks](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CROSS_SOLVER_COMPARISON.md)
 
 ## Optional

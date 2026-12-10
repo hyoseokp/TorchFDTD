@@ -56,6 +56,7 @@ The same `Project` JSON opens in the browser workbench, and the workbench export
 | Waveguide or open-port transmission, mode coupling | [open_mode_network_project.py](examples/open_mode_network_project.py), [design_mode_coupler.py](examples/design_mode_coupler.py), [OPEN_MODE_PORTS.md](docs/OPEN_MODE_PORTS.md) |
 | Ring resonator spectrum | [examples/meep_comparison/microring](examples/meep_comparison/microring) |
 | Metalens focusing and efficiency | [examples/meep_comparison/metalens](examples/meep_comparison/metalens) |
+| Rotationally symmetric lens or on-axis emitter | [cylindrical_lens.py](examples/cylindrical_lens.py), [CYLINDRICAL.md](docs/CYLINDRICAL.md) (experimental, Python only) |
 | Grating or metagrating diffraction orders | [examples/meep_comparison/metagrating](examples/meep_comparison/metagrating), [native_diffraction.py](examples/native_diffraction.py) |
 | Slab reflection and transmission | [flux_slab.py](examples/flux_slab.py) |
 | Scattering cross-section (Mie check) | [tfsf_sphere.py](examples/tfsf_sphere.py) |

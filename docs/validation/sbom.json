@@ -4,7 +4,7 @@
   "generator": "scripts/provenance_inventory.py",
   "project": {
     "name": "torchfdtd",
-    "version": "1.4.0",
+    "version": "1.5.0",
     "license": "MIT",
     "license_files": [
       "LICENSE",
@@ -19,7 +19,7 @@
   },
   "host": {
     "os": "Windows",
-    "platform": "Windows-10-10.0.26200-SP0",
+    "platform": "Windows-10-10.0.26300-SP0",
     "machine": "AMD64"
   },
   "declared_dependencies": {
@@ -1785,8 +1785,8 @@
       "docs/validation/sbom.json",
       "tests/test_provenance_inventory.py"
     ],
-    "files_scanned": 1566,
-    "tracked_files": 1628,
+    "files_scanned": 1573,
+    "tracked_files": 1636,
     "findings": []
   },
   "dependency_check": {

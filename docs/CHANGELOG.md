@@ -9,6 +9,24 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+## 1.5.0 (2026-12-11)
+
+### Added
+
+- Experimental `CylindricalSimulation`: FDTD in cylindrical coordinates with absorbing, metal or periodic boundaries, Drude/Lorentz materials and gradients. One azimuthal order on an (r, z) plane covers structures with rotational symmetry, and one sector covers small structures with n-fold symmetry. [examples/cylindrical_lens.py](../examples/cylindrical_lens.py) solves a lens 20 um wide in 8 s on an RTX 3060 ([CYLINDRICAL.md](CYLINDRICAL.md), 711bda0).
+
+### Results change
+
+- With the default cell sampling, a point source, point monitor, sheet or recorded slice whose position lies exactly on a cell edge can move up by one cell, and a sheet that ends on cell centres can gain the end row it was missing. In a scan of 14 mesh sizes and 19 grid sizes, versions up to 1.4.0 placed 22% of the positions on cell edges one cell too low and dropped a row of 44% of such sheets. The effect is a shift of one cell, so phases and near fields change most. Positions inside a cell, `material_sampling="yee"` and earlier result files are not affected. Run a case again if its positions are multiples of the mesh and a shift of one cell matters.
+
+### Fixed
+
+- A position on a cell edge belongs to the cell above it in every case, whichever way the division by the mesh rounds (74d4328).
+
+### Validation scope
+
+- RTX 3060 (Windows, torch 2.10, CuPy 13.6): the CPU suite, 2875 passed. The CUDA suite without the long tests, 1097 passed and 5 failed. Four of the failures compared rounding on a source that the fix had moved by one cell; they pass with the original cell named in the case file. The fifth, the memory check of `test_tensor_slab_acceptance`, fails in this order since 1.3.0 and passes alone. The cylindrical solver was checked against the exact power of a dipole in a sphere and against the 3D Cartesian solver. Other GPUs and the full release suite remain outside this release's validation.
+
 ## 1.4.0 (2026-11-26)
 
 ### Changed

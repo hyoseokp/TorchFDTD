@@ -244,3 +244,35 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
 
     for a, b in zip(solve(ref), solve(sim)):
         torch.testing.assert_close(a, b.cpu(), rtol=2e-11, atol=1e-13)
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_staggered_mirror_halo(axis):
+    # Two ghost cells, an odd node, an even half cell and an odd half cell.
+    g = HodgeGrid((11, 10, 16), 0.06, 8, 4, 12, (0.55,))
+    cy = HodgeSimulation(g, torch.ones(8, device="cuda", dtype=torch.float64), engine="cuda")._backend(None)
+    st = cy.new_state(2)
+    arrays = (st["Ex"], st["Ey"], st["Ez"])
+    kinds = (4, 2, 7)
+    gen = torch.Generator(device="cuda").manual_seed(34)
+    for v in arrays:
+        v.normal_(generator=gen)
+    original = tuple(x.clone() for x in arrays)
+    cy.mirror_halo(arrays, axis, kinds)
+    for a, v, k in zip(arrays, original, kinds):
+        a, v = a.movedim(-axis - 1, -1), v.movedim(-axis - 1, -1)
+        half = bool(k & 2)
+        odd = bool(k & 4)
+        for i in range(v.shape[-1]):
+            x = i + 0.5 * half
+            hi = v.shape[-1] - 3
+            if not half and odd and i in (2, hi):
+                expected = torch.zeros_like(v[..., i])
+            elif x < 2 or x > hi:
+                src = 2 * (2 if x < 2 else hi) - i - int(half)
+                expected = (-1 if odd else 1) * v[..., src]
+            else:
+                expected = v[..., i]
+            torch.testing.assert_close(a[..., i], expected, rtol=0, atol=0)
+    with pytest.raises(ValueError, match="staggering"):
+        cy.mirror_halo(arrays, axis, (4, 2, 6))

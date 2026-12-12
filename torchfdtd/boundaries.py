@@ -23,6 +23,14 @@ CURL_TERMS = ((0, 2, 1, -1), (0, 1, 2, 1),
               (2, 1, 0, -1), (2, 0, 1, 1))
 
 
+def _cpml_recurrence(sigma, kappa, alpha, courant):
+    """Decay and derivative coupling for one stretched-coordinate profile."""
+    decay = np.exp(-(sigma/kappa + alpha) * courant)
+    denominator = sigma*kappa + alpha*kappa*kappa
+    coupling = np.divide((decay-1)*sigma, denominator, out=np.zeros_like(sigma), where=denominator != 0)
+    return decay, coupling
+
+
 def _slice(axis, value, component=None):
     parts = [slice(None)] * 3
     parts[axis] = value
@@ -336,9 +344,7 @@ class YeeGrid(fdtd.Grid):
                         sigma=face.sigma_scale*40*region.reference_step/length*rho**face.polynomial
                     kappa = 1 + (face.kappa-1) * rho**face.polynomial
                     alpha = face.alpha * (1-rho)**face.alpha_polynomial
-                    decay = np.exp(-(sigma/kappa + alpha) * self.courant_number)
-                    denominator = sigma*kappa + alpha*kappa*kappa
-                    coupling = np.divide((decay-1)*sigma, denominator, out=np.zeros_like(sigma), where=denominator != 0)
+                    decay, coupling = _cpml_recurrence(sigma, kappa, alpha, self.courant_number)
                     coeff_shape = [1, 1, 1]
                     coeff_shape[axis] = hi-lo
                     shape = list(target_shape)
@@ -442,8 +448,46 @@ class BoundaryDescription:
     """Boundary coefficients and state shapes without allocating volume fields."""
     def __init__(self,region,absorber_faces=()):
         self.courant_number=region.rectangular_courant
+        self._shape=tuple(region.shape)
         YeeGrid._prepare_boundaries(self,region,absorber_faces)
 
     def _zeros(self,shape):return None
 
     def _coefficient(self,array):return np.asarray(array,dtype=np.float64)
+
+    def endpoint_cpml(self, axis):
+        """Pack the project's derivative segments with both electric endpoints.
+
+        Returns (b_E, c_E, b_H, c_H) on n+1 nodes and n half-planes. An
+        unstretched derivative is required because this format omits 1/kappa.
+        """
+        n = self._shape[axis]
+        component = next(c for a, c, _, _ in CURL_TERMS if a == axis)
+        arrays = []
+        for forward in (False, True):
+            offset = int(not forward)
+            b, c = np.ones(n + offset), np.zeros(n + offset)
+            for segment in self.cpml.get((forward, axis, component), ()):
+                if np.any(segment['inv_k'] != 1):
+                    raise ValueError('Endpoint CPML tables require kappa=1')
+                span = segment['slice'][axis]
+                target = slice(span.start + offset, span.stop + offset)
+                b[target], c[target] = segment['b'].ravel(), segment['c'].ravel()
+            arrays.extend((b, c))
+        return tuple(arrays)
+
+    @staticmethod
+    def symmetric_cpml(n, layers, courant, *, order=3, alpha_max=0.05):
+        """Unit-kappa CPML with a symmetric node/half-node grading (SPLG).
+
+        Like endpoint_cpml, return arrays for n+1 electric nodes and n
+        magnetic intervals. The project path uses each face's own grading.
+        """
+        if not 0 <= layers < n/2 or order < 1 or alpha_max < 0 or not courant > 0:
+            raise ValueError('Invalid symmetric CPML profile')
+        def coefficients(pos):
+            depth = np.maximum(layers - np.minimum(pos, n-pos), 0.0) / max(1, layers)
+            sigma = 0.8 * (order+1) * depth**order
+            alpha = alpha_max * (1-depth) * (depth > 0)
+            return _cpml_recurrence(sigma, 1.0, alpha, courant)
+        return (*coefficients(np.arange(n+1, dtype=float)), *coefficients(np.arange(n)+0.5))

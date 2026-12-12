@@ -691,7 +691,9 @@ class DifferentiableSimulation(torch.nn.Module):
     With operator="corrected" or "hodge", a HodgeGrid and wave fix a plane
     experiment. Pass three staggered epsilon tensors to the module, or a
     Metric and optional Lorentz poles with "hodge". The returned raw complex
-    DFT has shape (batch, frequency, 2, ny, nx).
+    DFT has shape (batch, frequency, 2, ny, nx). An identity corrected
+    fit keeps this tensor contract on both a Project and a HodgeGrid.
+    Select operator="yee" for the point-signal adjoint.
     """
     _explicit_dispersive_parameters = False
 

@@ -193,6 +193,22 @@ def test_operator_contract():
         DifferentiableSimulation(p, operator="hodge", wave=torch.zeros(1))
 
 
+def test_identity_corrected_fit_keeps_the_differentiable_plane_contract():
+    from examples.hodge import project
+
+    p = project()
+    p.region.precision = "float64"
+    p.region.steps = 48
+    identity = dataclasses.replace(GENERAL, k0=(0.0,)*6, n0=(0.0,)*6)
+    sim = DifferentiableSimulation(p, operator="corrected", fit=identity)
+    nx, ny, nz = p.region.shape
+    value = torch.tensor(1.2, dtype=torch.double, requires_grad=True)
+    raw = sim(tuple(value.expand(1, k, ny, nx) for k in (nz+1, nz+1, nz)))
+    assert raw.shape == (1, 3, 2, ny, nx) and raw.is_complex()
+    grad, = torch.autograd.grad(raw.abs().square().sum(), value)
+    assert grad.isfinite() and grad.abs() > 0
+
+
 @pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
 @pytest.mark.parametrize("wall", ["pec", "pml"])
 @pytest.mark.parametrize("precision", ["float32", "float64"])

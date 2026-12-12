@@ -4,7 +4,7 @@
 
 [Park & Park, arXiv:2612.15160v2](https://arxiv.org/pdf/2612.15160v2),
 Methods and Supplementary Notes 1–5, define the update. Source baselines were
-TorchFDTD b0a6ae3 (also checked against release/1.6.0 at 799daab) and
+TorchFDTD b0a6ae3 (also checked against release/1.6.0 at 3c2251e) and
 [SPLG-FDTD 6a75cfc](https://github.com/hyoseokp/SPLG-FDTD/tree/6a75cfc/code).
 The integration boundary is the material operator. No model, weights, training
 framework or SPLG import lives in TorchFDTD. The existing project schema and
@@ -51,7 +51,13 @@ Changing h preserves the fit only at fixed d and dimensionless wavelength.
 For the general pair use d = 0.42, 1 ≤ n ≤ 3.5 and
 λ₀/h ≥ max(410/60, 3.5 n). This checks the declared band, not the tails of
 a finite pulse. The reference fitting code can be rerun for a new band.
-Accuracy outside the fit is independent of CFL stability.
+A stable time step alone gives no accuracy guarantee. For a different Courant
+number or band, fit a new pair outside the engine. The companion
+[SPLG refit tool](https://github.com/hyoseokp/SPLG-FDTD/blob/codex/torchfdtd-engine/code/general/refit.py) records its
+dimensionless calibration, sampled phase error and a separate
+stability bound. To load its output, use
+`fit = Fit(**json.loads(path.read_text())["calibration"])` and pass
+`fit=fit, courant=fit.courant` to HodgeGrid.
 
 For sᵢ = 4 sin²(kᵢ/2), the filter is
 1 + c₀sₚ + c₁(sₐ+sᵦ) + c₂sₚ² + c₃(sₐ²+sᵦ²) + c₄sₚ(sₐ+sᵦ) + c₅sₐsᵦ.
@@ -128,6 +134,19 @@ automatic run termination, streaming, or arbitrary Bloch/PML faces.
 Unsupported options raise errors. The tensor interface uses the paper's
 z CPML grading. The two ways of specifying CPML need not agree.
 
+### Low-level research interface
+
+For a comparison with a pre-existing drive, `sim.schedule()` exposes
+the fixed wave, DFT weights and CPML coefficients. Treat them as read-only.
+`torchfdtd.hodge.cuda.CudaYee(sim.schedule(), fit.k0, fit.n0)` accepts
+these samples, with `cuda.run_edges(cy,kx,ky,kz)` for **inverse** relative
+permittivities, `cuda.run(cy,T)` for octants or extruded quadrants, and
+`cuda.run_planes` for already packed inputs. These functions check layout,
+device and reconstruction restrictions. The caller owns stencil calibration,
+passivity, the spectral bound, physical support and normalization. Use the
+public simulation for general material admission. The low-level entry points,
+including the symmetry hooks under `cuda.adjoint`, are experimental.
+
 ## Material and transpose
 
 An octant tensor has shape (B,nz+1,8,6,ny,nx). The six coefficients are
@@ -180,6 +199,16 @@ A separate `active=(lo,hi)` restricts pair and pole work and their gradients.
 It must include nonzero O and W plus the two-plane M radius for W.
 Use checkpoints for gradients throughout the domain.
 
+For P = nz + 1 and e, h active node and half-plane CPML counts, CUDA
+stores 2(e+h) auxiliary planes per batch element per state. Before
+packing, these took 4P−2 planes. A single allocation of 3P−1 planes
+holds the two curls at different points in the step. Chunk replay uses
+a separate copy for retained curls. For the 96×96×48 experiment below
+the live fields, absorbers and curl workspace take 16.91 MiB in FP32
+(27.28 MiB with both curls and dense CPML). This excludes coefficients,
+DFT accumulators, gradients, poles, graphs and allocator reserves.
+Only the boundary planes launch the CPML-specific transpose.
+
 The curl reaches one plane beyond the radius-two stencil. Save six field
 components on three planes per side per step, i.e. 36 B nx ny scalar
 entries per step. Reinsert tangential/normal samples at their own time
@@ -207,7 +236,7 @@ profile gradients, graph replay and strip decomposition.
 python -m pytest -q tests/test_hodge.py
 python -m pytest -q tests/test_hodge_cuda.py
 python examples/hodge.py
-python benchmarks/hodge.py --output hodge.json
+python benchmarks/hodge.py --fp32-widths 64 144 192 256 --output hodge.json
 ```
 
 The CPU tests check symbol dispersion, finite-interval stencils, flux
@@ -224,20 +253,26 @@ material construction and gradient recording.
 
 | Thread block | FP32 | FP64 |
 | --- | ---: | ---: |
-| 16×8×1 | 0.372 | 1.231 |
-| 32×1×8 | 0.304 | 0.928 |
-| 32×2×4 | 0.269 | 1.322 |
-| 32×4×2 | 0.283 | 0.915 |
-| 64×2×2 | 0.281 | 1.307 |
+| 16×8×1 | 0.186 | 0.872 |
+| 32×1×8 | 0.155 | 0.912 |
+| 32×2×4 | 0.142 | 0.904 |
+| 32×4×2 | 0.145 | 0.887 |
+| 64×2×2 | 0.169 | 0.909 |
 
-The FP32 result supports the existing 32×2×4 layout. FP64 merits a separate
-sweep across grids. FE2 used 48 registers and 104 bytes of local storage
-per thread in FP32, 86 registers and zero local bytes in FP64. The current
-kernels rely on contiguous warps and cache reuse. Tile and register choices
-need profiling on the target architecture. A separate 256 MiB device copy
-measured 626.5 GB/s counting read and write, and enqueuing an empty CuPy
-kernel cost 8.14 µs on this host. These calibrations do not measure solver
-DRAM traffic. Hardware memory counters were unavailable. In a separate
+The default block remains 32×2×4. A second experiment at this block
+interleaved FE2 register caps at fixed shape. The FP32 medians with 48
+registers versus uncapped, in ns per cell-step, were 0.187/0.163 at
+width 64, 0.166/0.178 at 96, 0.329/0.299 at 144, 0.243/0.233 at 192 and
+0.274/0.265 at 256. The two 96-wide measurements show the variability
+of short runs on a desktop GPU. On this card FE2 uses 80 registers and
+zero local bytes uncapped, versus 104 local bytes at 48 registers. Only
+the RTX 5080 uses this FP32 override. FP64 uses 86 registers and zero
+local bytes. The kernels use contiguous warps and L1/L2 cache reuse.
+No explicit shared-memory tile was benchmarked.
+
+A separate 256 MiB device copy measured 799.5 GB/s counting read and write,
+and enqueuing an empty CuPy kernel cost 8.75 µs. These calibrations do not
+measure solver DRAM traffic. Hardware counters were unavailable. In a separate
 16×16×24 undriven PEC test with random positive octants the maximum sampled
 field L2 ratio over 60,000 steps was 1.1401 in FP32 and 1.1377 in FP64.
 This Euclidean norm is not the conserved staggered energy.

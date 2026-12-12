@@ -11,6 +11,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - Experimental [nonlocal Hodge stepping](HODGE.md) adds calibrated dispersion correction, differentiable anisotropic metrics and symmetric Lorentz coupling (1bfe7db, 49c5240).
 - Optional fused CUDA, checkpointed or recorded adjoints, graph replay and experimental two-row strip exchange for Hodge grids (abde201, 30ea997).
 - Hodge project adapter for full tangential sheets and a CUDA path for profiled Bloch sources (7e73d70). Existing Yee and project defaults are unchanged.
+- Low-level Hodge schedules and inverse-edge input, GPU pole screening, packed absorbing layers and shared curl storage (6fb65f8, d3cd44e, 928036e).
 
 ## 1.5.0 (2026-12-11)
 

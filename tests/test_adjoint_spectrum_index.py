@@ -96,3 +96,63 @@ def test_differentiable_spectrum_and_gradient_equal_list_indexing(monkeypatch, d
     assert torch.equal(native_fields, legacy_fields)
     assert torch.equal(native_gradient, legacy_gradient)
     assert native_gradient.abs().max() > 0
+
+
+@pytest.mark.cuda
+def test_100_fresh_cuda_spectra_do_not_accumulate_stream_workspaces():
+    """One cold library pair per device, even with a different caller stream per solve."""
+    import gc
+
+    gpu()
+    p = project(steps=11)
+    device = torch.device("cuda", torch.cuda.current_device())
+    frequencies = [.017/p.region.time_step, .052/p.region.time_step]
+
+    def run(stream):
+        with torch.cuda.stream(stream):
+            model = DifferentiableSimulation(p, AdjointOptions(checkpoints=2))
+            epsilon = torch.full(p.region.shape, 1.6, device=device, dtype=torch.float64, requires_grad=True)
+            result = model.spectrum(epsilon, frequencies, block_size=4)
+            fields = result.fields / p.region.time_step
+            gradient, = torch.autograd.grad(fields.abs().square().sum(), epsilon)
+            assert torch.cuda.current_stream(device) == stream
+            return fields.detach().cpu(), gradient.cpu()
+
+    def allocated():
+        gc.collect()
+        torch.cuda.synchronize(device)
+        return torch.cuda.memory_allocated(device)
+
+    # The ordinary first solve initializes both the caller and autograd pools.
+    # Never clear other clients' library handles to make this comparison pass.
+    ref, grad = run(torch.cuda.default_stream(device))
+    assert grad.abs().max() > 0
+    initial = allocated()
+    streams = set()
+    for i in range(100):
+        stream = torch.cuda.Stream(device=device)
+        streams.add(stream.cuda_stream)
+        fields, actual = run(stream)
+        assert torch.equal(fields, ref)
+        assert torch.equal(actual, grad)
+        if i in (0, 9, 49, 99):
+            assert allocated() == initial
+    assert len(streams) > 1
+
+
+@pytest.mark.cuda
+def test_spectral_product_does_not_move_a_captured_operation_to_the_default_stream():
+    gpu()
+    from torchfdtd.adjoint_spectrum import _spectral_product
+
+    stream = torch.cuda.Stream()
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.stream(stream):
+        a = torch.randn(3, 5, dtype=torch.complex128, device="cuda")
+        b = torch.randn(5, 4, dtype=torch.complex128, device="cuda")
+        _spectral_product(a, b)
+        with torch.cuda.graph(graph, stream=stream):
+            product = _spectral_product(a, b)
+        a.mul_(2)
+        graph.replay()
+        torch.testing.assert_close(product, a @ b, rtol=0, atol=0)

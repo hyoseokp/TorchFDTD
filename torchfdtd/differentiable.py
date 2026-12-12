@@ -73,6 +73,7 @@ class DifferentiableResult:
 
     def spectrum(self, frequency_hz, *, window=None):
         """Time-integral DFT, including the existing half-step H time convention."""
+        from .adjoint_spectrum import _spectral_product
         frequency=torch.as_tensor(frequency_hz,device=self.signals.device,dtype=self.signals.real.dtype).reshape(-1)
         if not bool(torch.isfinite(frequency).all()) or bool((frequency<=0).any()):
             raise ValueError('Frequencies must be finite and positive.')
@@ -88,7 +89,7 @@ class DifferentiableResult:
         for i,comp in enumerate(self.monitor_components):
             times=t+(self.time_step/2 if comp[0]=='H' else 0)
             kernel=torch.exp(-2j*torch.pi*frequency[:,None]*times[None,:])
-            values.append(kernel@(self.signals[:,i]*weights).to(kernel.dtype)*self.time_step)
+            values.append(_spectral_product(kernel, (self.signals[:,i]*weights).to(kernel.dtype))*self.time_step)
         return torch.stack(values,dim=-1)
 
 

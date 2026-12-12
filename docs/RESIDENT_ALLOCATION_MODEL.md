@@ -72,6 +72,27 @@ a warm-up to make a candidate fit. Unknown devices use the larger default.
 The defaults and configuration units are based on the
 [PyTorch 2.10 implementation](https://github.com/pytorch/pytorch/blob/v2.10.0/aten/src/ATen/cuda/CublasHandlePool.cpp).
 
+For CUDA spectra the matrix products in accumulation, transpose, the
+full-history DFT and plane flux integration share the default stream of
+the input device. A solve on another stream records
+a dependency before the product, then waits for the product before consuming
+it. The output allocation is tracked on the consuming stream. The field
+updates, index gathers, async transfers and other operations keep their
+original streams. Products inside a CUDA graph capture stay on its capture
+stream. No solve clears process-wide cuBLAS workspaces.
+
+`spectral_library_components_bytes` reports the two pools as `cublas`
+and `cublaslt`. Their sum is `spectral_library_reservation_bytes`, already
+included once in `gpu_reservation_bytes`. For the default RTX 3060
+configuration the cuBLAS allowance is 2 × 8,519,680 B and the separate
+cuBLASLt allowance is 2 × 1,048,576 B. A time history without a spectral
+observation has no such reservation. The 100-solve test in
+[the DFT checks](../tests/test_adjoint_spectrum_index.py) takes its
+baseline after initializing the forward and backward handles. It compares
+live allocations, spectra and gradients across fresh simulations with
+changing caller streams. Peak checks measure the increment over the
+live allocation immediately before a solve.
+
 An explicitly shared cuBLAS/Lt pool does not reduce this conservative estimate.
 Existing warm library caches are also not subtracted. CUDA library versions,
 different execution threads/streams or future Torch implementations require

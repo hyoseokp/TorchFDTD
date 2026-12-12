@@ -176,3 +176,37 @@ def test_staggered_permittivity_gradient_cuda():
 
     for a, b in zip(grad(cpu), grad(gpu)):
         torch.testing.assert_close(a, b, atol=1e-14, rtol=1e-11)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_coupled_ritz_screen(dtype):
+    from torchfdtd.hodge.stability import pole_ratio
+
+    g, wave, t, w = case(dtype)
+    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    s, o, _ = Metric(1.5, t.cuda()).assemble(sim)
+    pole = poles(tuple(v.cuda() for v in w))
+    backend = sim._backend(pole)
+    expected = pole_ratio(g, s, o, pole, iterations=24)
+    backend.active = (7, 17)
+    for graph in (False, True):
+        backend.graph = graph
+        actual = pole_ratio(g, s, o, pole, iterations=24, backend=backend)
+        assert backend.active == (7, 17)
+        tol = 3e-6 if dtype == torch.float32 else 1e-12
+        torch.testing.assert_close(actual, expected, atol=tol, rtol=tol)
+
+
+def test_low_level_schedule_and_edges():
+    from torchfdtd.hodge import cuda
+
+    g, wave, _, _ = case(torch.double)
+    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    data = sim.schedule()
+    cy = cuda.CudaYee(data, g.fit.k0, g.fit.n0)
+    eps = tuple(sim.wave.new_full(s, 1.4) for s in g.edge_shapes())
+    expected = sim.run(epsilon=eps)
+    y = cuda.run_edges(cy, *(v.reciprocal() for v in eps))
+    torch.testing.assert_close(y, expected, rtol=1e-12, atol=1e-14)
+    with pytest.raises(ValueError, match="positive finite"):
+        cuda.run_edges(cy, -eps[0], eps[1], eps[2])

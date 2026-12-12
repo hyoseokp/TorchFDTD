@@ -226,3 +226,37 @@ def test_lossless_energy_and_reconstruction():
         e = _add(e, k(curl_h(h)[0]), -g.courant)
     for x, y in zip(e + h, before):
         torch.testing.assert_close(x, y, rtol=1e-13, atol=2e-13)
+
+
+def test_coupled_pole_limit_and_multiple_samples():
+    from torchfdtd.hodge import Lorentz
+    from torchfdtd.hodge.stability import pole_ratio
+
+    # A large pole on just one member must not hide behind the other one.
+    g = grid(shape=(3, 3, 6), steps=3, source_z=2, monitor_z=4, pml=0)
+    eps = tuple(torch.ones(s, dtype=torch.double) for s in g.edge_shapes(2))
+    weights = tuple(t.clone() for t in eps)
+    for w in weights:
+        w[0].zero_()
+    poles = Lorentz(((40.0, 0.5),), weights)
+    ratios = pole_ratio(g, eps, None, poles)
+    assert ratios[0] < 1 < ratios[1]
+    sim = HodgeSimulation(g, torch.ones(g.steps, dtype=torch.double))
+    with pytest.raises(ValueError, match="Lorentz CFL"):
+        sim.run(epsilon=eps, poles=poles)
+
+
+def test_single_pole_spectral_limit():
+    # For local K=N=M=I and omega0=0, the nonzero squared frequencies
+    # shift by the oscillator strength. Check the spectral screen against
+    # a closed-form PEC slab eigenvalue without assembling a Maxwell matrix.
+    from torchfdtd.hodge import Lorentz
+    from torchfdtd.hodge.stability import pole_ratio
+
+    local = Fit((0.0,) * 6, (0.0,) * 6, 0.42, 2, 6, 3)
+    g = grid(shape=(4, 4, 6), steps=3, source_z=2, monitor_z=4, pml=0, fit=local)
+    s = tuple(torch.ones(shape, dtype=torch.double) for shape in g.edge_shapes())
+    poles = Lorentz(((2.0, 0.0),), s)
+    got = pole_ratio(g, s, None, poles)
+    expected = (8 + 4 * math.cos(math.pi / (2 * g.nz)) ** 2 + 2) * g.courant**2 / 4
+    assert abs(got.item() - expected) < 1e-11

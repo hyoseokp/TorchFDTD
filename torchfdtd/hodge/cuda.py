@@ -20,11 +20,14 @@ from __future__ import annotations
 import numpy as np
 import torch
 from ..cuda_bootstrap import prepare_cuda_kernels
+from . import _adjoint as adjoint  # extension hooks for symmetry-reduced research domains
 from ._adjoint import _Run, _RunRev, interior_interval
 from .stencils import weights
 from .options import plane_interval
 from .metrics import oct_diagonals, octant_pairs
 from ._kernels import _module, _REGCAP, _KERNELS, _RESTRICTED
+
+__all__ = ["adjoint", "CudaYee", "interior_interval", "plane_inputs", "run", "run_edges", "run_planes"]
 
 BLOCK = (32, 2, 4)
 
@@ -103,7 +106,7 @@ class CudaYee:
         self._stream, self._stream_ptr = None, None
         self.nq, self.ade_coef, self.wm = 0, None, None
         self.active = None  # (k0, k1): node planes of octant couplings / poles
-        self.ny = self.g.n  # rows of the local planes (strip + ghost rows)
+        self.ny = getattr(self.g, "ny", self.g.n)  # rows of the local planes (strip + ghost rows)
         self.nx = self.g.n  # columns of the local planes (quarter + ghosts)
 
     def set_poles(self, coef, m=None):
@@ -348,6 +351,21 @@ def _check(cy, S, XY, OD, W, pol):
             tensor(t, (B, P, k, ny, nx))
 
 
+def _check_active(cy, OD, W, active):
+    if active is not None:
+        lo, hi = plane_interval(active)
+        if not 0 <= lo <= hi <= cy.g.nz:
+            raise ValueError("Invalid active plane range")
+        for t in (OD,) + tuple(W or ()):
+            if t is None:
+                continue
+            margin = 2 if t is not OD and cy.wm is not None else 0
+            if (t[:, : lo + margin].count_nonzero() if lo else 0) or (
+                t[:, hi + 1 - margin :].count_nonzero() if hi < cy.g.nz else 0
+            ):
+                raise ValueError("Active interval must cover all O and W support, including M radius")
+
+
 def run(cy: CudaYee, T, pol="x", reverse=None, trace="device", W=None, active=None, segments=1):
     """Exit-plane DFT (B, F, 2, N, N) complex, differentiable w.r.t. T. reverse=None: checkpointed adjoint;
     reverse="auto" or (a, b): reverse reconstruction of the interior node planes [a, b], with the interface record
@@ -371,18 +389,7 @@ def run_planes(
         raise ValueError("Records, segmentation and graph replay require reverse reconstruction")
     if cy.graph and (segments != 1 or trace != "device"):
         raise ValueError("Graph replay requires one segment and a GPU record")
-    if active is not None:
-        lo, hi = plane_interval(active)
-        if not 0 <= lo <= hi <= cy.g.nz:
-            raise ValueError("Invalid active plane range")
-        for t in (OD,) + tuple(W or ()):
-            if t is None:
-                continue
-            margin = 2 if t is not OD and cy.wm is not None else 0
-            if (t[:, : lo + margin].count_nonzero() if lo else 0) or (
-                t[:, hi + 1 - margin :].count_nonzero() if hi < cy.g.nz else 0
-            ):
-                raise ValueError("Active interval must cover all O and W support, including M radius")
+    _check_active(cy, OD, W, active)
     cy.active = active
     Wx, Wy, Wz = (None, None, None) if W is None else W
     if not torch.is_grad_enabled():
@@ -402,3 +409,14 @@ def run_planes(
             raise ValueError("Pole support must be strictly inside the reconstruction interval")
         acc = _RunRev.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol, interval, trace, segments)
     return torch.complex(acc[:, :, 0], acc[:, :, 1])
+
+
+def run_edges(cy, kx, ky, kz, pol="x", W=None, active=None):
+    """Low-level diagonal forward solve for matched research data generation.
+
+    kx, ky and kz are positive inverse relative permittivities. Like
+    run_planes, this path assumes the caller has validated a specific fit.
+    """
+    if not all(((k > 0) & torch.isfinite(k)).all() for k in (kx, ky, kz)):
+        raise ValueError("Expected positive finite inverse edge permittivities")
+    return run_planes(cy, kx.sqrt(), ky.sqrt(), kz.sqrt(), None, None, pol=pol, W=W, active=active)

@@ -185,7 +185,7 @@ def make_strips(make_cy, N, nstrips, devices=None):
 
 def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=None, segments=1):
     """Exit-plane DFT (B, F, 2, NYl, N) complex of every strip. inputs[s] = (Sx, Sy, Sz, OD, (Wx, Wy, Wz)) of strip s
-    with ghost rows; active must be None."""
+    with ghost rows. The active interval is common to every strip."""
     if (
         not cys
         or len(cys) != len(inputs)
@@ -194,12 +194,11 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
         or not 1 <= segments <= cys[0].g.steps
     ):
         raise ValueError("Check strip count, trace and segments")
-    if active is not None:
-        raise ValueError("Active-plane skipping is available on single-domain runs only")
     interval = cu.interior_interval(cys[0]) if reverse == "auto" else plane_interval(reverse)
     for cy, (x, y, z, o, w) in zip(cys, inputs):
         with torch.cuda.device(cy.dev):
             cu._check(cy, (x, y, z), None, o, w, pol)
+            cu._check_active(cy, o, w, active)
         low, high = cu.interior_interval(cy)
         if not low <= interval[0] < interval[1] <= high:
             raise ValueError("Invalid reconstruction interval")
@@ -216,7 +215,7 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
             or cy.g.nz != cys[0].g.nz
         ):
             raise ValueError("Need matching local shapes, steps and two or more owned rows")
-        cy.active = None
+        cy.active = active
     flat = []
     for Sx, Sy, Sz, OD, W in inputs:
         flat += [Sx, Sy, Sz, OD, *(W if W is not None else (None, None, None))]

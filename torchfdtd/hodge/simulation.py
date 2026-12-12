@@ -180,7 +180,8 @@ class HodgeSimulation:
             poles.validate(self)
             if poles.weights[0].shape != scales[0].shape:
                 raise ValueError("Pole batch must match the material")
-            check_poles(self.grid, scales, pairs, poles, upper)
+            if self.engine != "cuda":
+                check_poles(self.grid, scales, pairs, poles, upper)
         if self.engine == "cuda":
             from .cuda import run_planes
 
@@ -188,6 +189,8 @@ class HodgeSimulation:
                 cy = self._backend(poles)
                 options = cuda or CUDAOptions()
                 options.apply(cy)
+                if poles is not None:
+                    check_poles(self.grid, scales, pairs, poles, upper, backend=cy)
                 return run_planes(
                     cy,
                     *scales,
@@ -204,8 +207,29 @@ class HodgeSimulation:
             raise ValueError("CUDA options require engine='cuda'")
         return self._solve(scales, pairs, poles)
 
-    def _backend(self, poles):
+    def schedule(self):
+        """Expose the fixed samples and CPML tables for low-level kernel experiments.
+
+        Tensor storage is shared. Treat it as read-only during each solve and
+        its backward pass. This adapter does not create a CUDA context.
+        """
         from types import SimpleNamespace
+
+        g = self.grid
+        grid = SimpleNamespace(
+            n=g.shape[0],
+            ny=g.shape[1],
+            nz=g.nz,
+            courant=g.courant,
+            steps=g.steps,
+            dt_s=g.dt_s,
+            spec=dict(k_src=g.source_z, k_mon=g.monitor_z),
+        )
+        return SimpleNamespace(
+            g=grid, device=self.device, dtype=self.dtype, wave=self.wave, dft=self.dft, cpml=self.cpml
+        )
+
+    def _backend(self, poles):
         from .cuda import CudaYee
 
         g = self.grid
@@ -218,16 +242,7 @@ class HodgeSimulation:
             versions,
         )
         if self._cuda is None or self._cuda[0] != key:
-            grid = SimpleNamespace(
-                n=g.shape[0],
-                nz=g.nz,
-                courant=g.courant,
-                steps=g.steps,
-                spec=dict(k_src=g.source_z, k_mon=g.monitor_z),
-            )
-            data = SimpleNamespace(g=grid, dtype=self.dtype, wave=self.wave, dft=self.dft, cpml=self.cpml)
-            cy = CudaYee(data, g.fit.k0, g.fit.n0, self.chunk)
-            cy.ny = g.shape[1]
+            cy = CudaYee(self.schedule(), g.fit.k0, g.fit.n0, self.chunk)
             if poles is not None:
                 cy.set_poles(poles.coefficients, poles.m)
             self._cuda = key, cy

@@ -79,6 +79,8 @@ def test_streamed_matches_resident_signals_and_material_gradient(faces, phase, d
     b = epsilon.clone().requires_grad_()
     expected = resident(a)
     if device == 'cuda':
+        torch.cuda.synchronize()
+        before = torch.cuda.memory_allocated()
         torch.cuda.reset_peak_memory_stats()
     actual = streamed(b)
     torch.testing.assert_close(actual.signals, expected.signals, rtol=1e-11, atol=1e-13)
@@ -89,7 +91,8 @@ def test_streamed_matches_resident_signals_and_material_gradient(faces, phase, d
     torch.testing.assert_close(grad_actual, grad_expected, rtol=1e-10, atol=1e-12)
     assert grad_actual.abs().max() > 0
     if device == 'cuda':
-        assert torch.cuda.max_memory_allocated() <= actual.report['gpu_reservation_bytes']
+        torch.cuda.synchronize()
+        assert torch.cuda.max_memory_allocated() - before <= actual.report['gpu_reservation_bytes']
     assert actual.report['spatial_streaming'] and actual.report['halo_cells_per_side'] == 6
     assert actual.report['tensor_tile_reservation_bytes'] > 0
     layers = p.region.pml_layers(1, 0)

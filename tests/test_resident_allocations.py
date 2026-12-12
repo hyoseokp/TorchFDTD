@@ -74,6 +74,29 @@ def test_cold_spectral_library_reservation_honors_hardware_and_env(monkeypatch):
     with pytest.raises(ValueError,match='must not be negative'):_spectral_library_reservation(torch.device('cuda'))
 
 
+def test_spectral_admission_charges_both_library_pools_once(monkeypatch):
+    monkeypatch.setattr(torch.cuda, 'is_available', lambda: True)
+    monkeypatch.setattr(torch.cuda, 'get_device_capability', lambda device: (8, 6))
+    monkeypatch.setattr(torch.cuda, 'mem_get_info', lambda device: (2*1024**3, 2*1024**3))
+    monkeypatch.delenv('CUBLAS_WORKSPACE_CONFIG', raising=False)
+    monkeypatch.delenv('CUBLASLT_WORKSPACE_SIZE', raising=False)
+    p = project(steps=10)
+    opts = AdjointOptions(checkpoints=1)
+    plan = estimate_adjoint_memory(p, opts, device='cuda', frequency_hz=[1e14, 2e14])
+    pools = plan['spectral_library_components_bytes']
+    assert pools == {'cublas': 2*8_519_680, 'cublaslt': 2*1024**2}
+    assert plan['spectral_library_reservation_bytes'] == sum(pools.values())
+    assert plan['gpu_reservation_bytes'] == sum(plan[name] for name in (
+        'workspace_reservation_bytes', 'device_checkpoint_reservation_bytes',
+        'device_staging_reservation_bytes', 'history_reservation_bytes', 'observation_index_bytes',
+        'material_packing_reservation_bytes', 'spectral_library_reservation_bytes', 'allocation_headroom_bytes'))
+    tight = replace(opts, gpu_budget_bytes=plan['gpu_reservation_bytes']-1)
+    with pytest.raises(ValueError, match='GPU budget'):
+        estimate_adjoint_memory(p, tight, device='cuda', frequency_hz=[1e14, 2e14])
+    assert estimate_adjoint_memory(p, opts, device='cuda')['spectral_library_components_bytes'] == {}
+    assert estimate_adjoint_memory(p, opts, frequency_hz=[1e14])['spectral_library_components_bytes'] == {}
+
+
 @pytest.mark.parametrize('precision,bloch,dispersive,layout',[
     ('float32',False,False,'shared'),('float64',False,False,'diagonal'),
     ('float32',True,False,'diagonal'),('float64',True,False,'shared'),

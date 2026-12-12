@@ -74,7 +74,7 @@ def _source_spatial_budget(project,item):
     return profiles*item,2*largest*item
 
 
-def _spectral_library_reservation(device):
+def _spectral_library_components(device):
     """Cold cuBLAS/Lt pools for caller and autograd threads on one stream each.
 
     Defaults and environment units follow PyTorch 2.10 CublasHandlePool.cpp.
@@ -91,7 +91,11 @@ def _spectral_library_reservation(device):
     lt_bytes=max(1024,int(match[1]) if match else 1024)*1024
     # Keep separate pools even when the caller has enabled unified workspaces.
     # Existing warm caches are not relied on to make a cold invocation fit.
-    return 2*(max(default,configured)+lt_bytes)
+    return dict(cublas=2*max(default,configured), cublaslt=2*lt_bytes)
+
+
+def _spectral_library_reservation(device):
+    return sum(_spectral_library_components(device).values())
 
 
 def _workspace(project,options,device,boundary,segments,n,cpml,item,real_item,poles,state,monitors):
@@ -196,7 +200,8 @@ def _resident_reservation(project, options, device, spectral=None, *, pole_count
     disk_checkpoint=(state+4096+512*array_count)*disk_slots
     device_checkpoint=device_slots*state
     device_staging=staging_slots*state
-    library=_spectral_library_reservation(device) if device.type=='cuda' and spectral is not None else 0
+    pools = _spectral_library_components(device) if device.type == 'cuda' and spectral is not None else {}
+    library = sum(pools.values())
     subtotal=workspace+device_checkpoint+device_staging+history+index_bytes+packing+library
     # Runtime/library setup and allocator rounding get explicit headroom. This
     # is an engineering reserve, not a proof of a platform-independent peak.
@@ -230,7 +235,7 @@ def _resident_reservation(project, options, device, spectral=None, *, pole_count
         workspace_model=workspace_model,workspace_components_bytes=workspace_parts,
         allocation_headroom_bytes=headroom,device_checkpoint_reservation_bytes=device_checkpoint,
         device_staging_reservation_bytes=device_staging,
-        spectral_library_reservation_bytes=library,
+        spectral_library_reservation_bytes=library, spectral_library_components_bytes=pools,
         history_reservation_bytes=history,output_history_bytes=output if spectral is None else 0,
         source_history_bytes=source,observation_index_bytes=index_bytes,
         observer_layout_bytes=observer_layout,observer_preparation_bytes=observer_preparation,

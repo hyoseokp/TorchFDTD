@@ -18,6 +18,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - Low-level Hodge schedules and inverse-edge input, GPU pole screening, packed absorbing layers and shared curl storage (6fb65f8, d3cd44e, 928036e).
 - Guard the lowest active octant plane and repeated backward passes, add optional mirror ghosts and share CPML coefficients with BoundaryDescription (720b608, f0e4344, cd7ea53).
 - Hodge tensor grids default to the grading of a default project PML face; `HodgeGrid(pml_profile="symmetric")` keeps the paper profile for reproduction.
+- Reuse a device stream for spectral matrix products so new caller streams no longer accumulate cuBLAS workspaces during repeated solves. The [resident allocation report](RESIDENT_ALLOCATION_MODEL.md) itemizes the cuBLAS and cuBLASLt allowances.
 
 ## 1.6.0 (2026-12-12)
 

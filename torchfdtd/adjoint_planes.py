@@ -5,7 +5,7 @@ import hashlib
 import json
 import numpy as np
 import torch
-from .adjoint_spectrum import SpectralObservation
+from .adjoint_spectrum import SpectralObservation, _spectral_product
 from .differentiable import DifferentiableSimulation
 from .field_monitors import plane_plan, interpolation_map
 from .mesh import freeze_refinements
@@ -96,7 +96,7 @@ class DifferentiablePlaneResult:
 
     def flux(self):
         """Signed reduced Poynting integral, not incident normalization."""
-        return self.poynting()@self.weights
+        return _spectral_product(self.poynting(), self.weights)
 
     def normalized_flux(self, reference, *, subtract_incident=False, min_reference_fraction=.01):
         """Matched-reference ratio, optionally subtracting incident fields."""
@@ -121,12 +121,12 @@ class DifferentiablePlaneResult:
         a='xyz'.index(self.normal);b,c=(a+1)%3,(a+2)%3
         def density(value):
             return .5*(value[...,b]*value[...,3+c].conj()-value[...,c]*value[...,3+b].conj()).real
-        denominator=(density(reference_fields)@weights).abs()
+        denominator=_spectral_product(density(reference_fields), weights).abs()
         if not bool(torch.isfinite(denominator).all()) or bool((denominator<=0).any()) or bool((denominator<=min_reference_fraction*denominator.max()).any()):
             raise ValueError('Reference power is zero, nonfinite or too weak. Select a supported frequency band.')
         if subtract_incident:
             fields=fields-reference_fields
-        numerator=density(fields)@weights
+        numerator=_spectral_product(density(fields), weights)
         return numerator/denominator
 
 

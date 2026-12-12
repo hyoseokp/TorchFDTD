@@ -8,6 +8,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- Choose `operator="yee"` (default), `"corrected"` or `"hodge"` on `Simulation`. [DifferentiableSimulation](HODGE.md) accepts staggered tensors, a metric and lossless poles for plane calculations.
 - Experimental [nonlocal Hodge stepping](HODGE.md) adds calibrated dispersion correction, differentiable anisotropic metrics and symmetric Lorentz coupling (1bfe7db, 49c5240).
 - Optional fused CUDA, checkpointed or recorded adjoints, graph replay and experimental two-row strip exchange for Hodge grids (abde201, 30ea997).
 - Hodge project adapter for full tangential sheets and a CUDA path for profiled Bloch sources (7e73d70). Existing Yee and project defaults are unchanged.

@@ -677,15 +677,50 @@ def _checked_field_peak(e, h):
     return electric
 
 
+def _operator_fit(operator, fit):
+    """Resolve the optional calibration without importing Hodge on a Yee run."""
+    if operator == 'yee':
+        if fit is not None:
+            raise ValueError('A Fit requires operator="corrected" or "hodge".')
+        return None
+    if operator not in ('corrected', 'hodge'):
+        raise ValueError('operator must be "yee", "corrected" or "hodge".')
+    from .hodge import Fit, GENERAL
+    if fit is not None and not isinstance(fit, Fit):
+        raise TypeError('fit must be a Fit.')
+    return GENERAL if fit is None else fit
+
+
+def _check_operator_inputs(operator, metric, poles):
+    if metric is None and poles is None:
+        return
+    if operator != 'hodge':
+        raise ValueError('Metric and Lorentz inputs require operator="hodge".')
+    from .hodge import Metric, Lorentz
+    if metric is not None and not isinstance(metric, Metric):
+        raise TypeError('metric must be a Metric.')
+    if poles is not None and not isinstance(poles, Lorentz):
+        raise TypeError('poles must be a Lorentz.')
+
+
 class Simulation:
     """Run native Yee/CPML operators on the fdtd CPU/CUDA grid backend.
 
     Coordinates, spans, wavelength and mesh use micrometres. E/H are the
     solver's reduced fields, not calibrated V/m or A/m.
     """
-    def __init__(self, project: Project):
+    def __init__(self, project: Project, *, operator="yee", fit=None, metric=None, poles=None):
         self.project = Project.model_validate(project.model_dump())
         self.project.region.require_resident()
+        self.operator = operator
+        self.fit = _operator_fit(operator, fit)
+        _check_operator_inputs(operator, metric, poles)
+        self.metric, self.poles = metric, poles
+        self._planes = None
+        if operator == "hodge" or (operator == "corrected" and not self.fit.identity):
+            from .differentiable import DifferentiableSimulation
+            self._planes = DifferentiableSimulation(self.project, operator=operator, fit=self.fit)
+            self.project = self._planes.project
 
     @cached_property
     def plan(self):
@@ -698,7 +733,9 @@ class Simulation:
         return self.plan.plan_hash
 
     def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False):
-        """Return a Result, or a compact MonitorResult with monitors_only=True.
+        """Run the project. The experimental plane adapter returns a raw complex DFT.
+
+        Yee returns a Result, or a compact MonitorResult with monitors_only=True.
 
         The compact path skips display frames and final E/H copies. It supports
         resident Cartesian grids without tensor materials or endpoint storage.
@@ -710,6 +747,10 @@ class Simulation:
             raise TypeError('fused_ade must be a boolean.')
         if not isinstance(monitors_only, bool):
             raise TypeError('monitors_only must be a boolean.')
+        if self._planes is not None:
+            if progress is not None or cancel is not None or monitors_only or fused_ade or cuda_graph_steps != 1:
+                raise ValueError('The nonlocal plane adapter requires a fixed run without resident options.')
+            return self._planes(metric=self.metric, poles=self.poles)
         if monitors_only:
             if progress is not None:
                 raise ValueError('Frame progress callbacks require monitors_only=False.')

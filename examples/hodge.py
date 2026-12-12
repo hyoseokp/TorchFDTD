@@ -3,8 +3,7 @@
 import math
 
 import torch
-from torchfdtd import Project, Region, Source, FieldMonitor
-from torchfdtd.hodge import HodgeSimulation
+from torchfdtd import Project, Region, Source, FieldMonitor, Simulation
 
 
 def project(backend="cpu"):
@@ -57,5 +56,5 @@ def project(backend="cpu"):
 
 if __name__ == "__main__":
     with torch.no_grad():
-        sim = HodgeSimulation.from_project(project())
-        print(sim.grid.wavelengths, sim.run()[0, :, 0].abs().mean((-2, -1)))
+        sim = Simulation(project(), operator="corrected")
+        print(sim.run()[0, :, 0].abs().mean((-2, -1)))

@@ -3,7 +3,7 @@
 from .options import CUDAOptions
 from .metrics import Lorentz, Metric
 from .subpixel import classical
-from .simulation import HodgeGrid, HodgeSimulation
+from .simulation import HodgeGrid
 from .stencils import GENERAL, Fit, phase_velocity
 
 __all__ = [
@@ -14,6 +14,5 @@ __all__ = [
     "Fit",
     "GENERAL",
     "HodgeGrid",
-    "HodgeSimulation",
     "phase_velocity",
 ]

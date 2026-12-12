@@ -17,9 +17,11 @@ from torchfdtd.hodge import HodgeGrid, HodgeSimulation
 from torchfdtd.hodge import cuda
 
 
-def timer(fn, repeat=7):
+def timer(fn, repeat=7, reset=None):
     samples = []
     for _ in range(repeat):
+        if reset is not None:
+            reset()
         start, end = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
         start.record()
         fn()
@@ -84,9 +86,37 @@ def sweep(n, dtype):
         clear()
         graph.replay()
         torch.testing.assert_close(acc, baseline)
-        t_ms = timer(graph.replay)
+        t_ms = timer(graph.replay, reset=clear)
         rows.append(dict(block=block, ms=t_ms, ns_per_cell_step=t_ms * 1e6 / (n * n * g.nz * g.steps)))
-    return dict(dtype=str(dtype), setup_ms=setup, kernels=info, blocks=rows)
+    caps = []
+    if dtype == torch.float32:
+        # Vary FE2 alone, keeping the grid, all other kernels and block fixed.
+        # Prepare each variant before interleaving runs to reduce clock bias.
+        from torchfdtd.hodge._kernels import _module
+
+        cy.block = cuda.BLOCK
+        graphs, samples = [], []
+        for cap in (40, 48, 56, 64, None):
+            cy.k["fe2"] = _module(dtype, cap).get_function("fe2")
+            graph = capture(advance)
+            clear()
+            graph.replay()
+            torch.testing.assert_close(acc, baseline)
+            graphs.append(graph)
+            samples.append([])
+            attr = cy.k["fe2"].attributes
+            caps.append(
+                dict(cap=cap, registers=int(attr["num_regs"]), local_bytes=int(attr["local_size_bytes"]))
+            )
+        for j in range(7):
+            for k in range(len(graphs)):
+                i = (k + j) % len(graphs)
+                samples[i].append(timer(graphs[i].replay, repeat=1, reset=clear))
+        for values, row in zip(samples, caps):
+            row.update(ms=median(values), ns_per_cell_step=median(values) * 1e6 / (n * n * g.nz * g.steps))
+    # Live, checkpointable fields and temporary curls, excluding materials/DFT.
+    size = sum(v.nbytes for v in st.values()) + sum(v.nbytes for v in buf["g"])
+    return dict(dtype=str(dtype), setup_ms=setup, kernels=info, blocks=rows, fe2_sweep=caps, live_bytes=size)
 
 
 def stability(dtype, steps):
@@ -153,8 +183,11 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--steps", type=int, default=60000)
     parser.add_argument("--width", type=int, default=96)
+    parser.add_argument(
+        "--fp32-widths", type=int, nargs="*", default=[], help="Additional transverse widths for tuning"
+    )
     args = parser.parse_args()
-    if args.steps % 100 or args.steps < 100 or args.width < 4:
+    if args.steps % 100 or args.steps < 100 or min([args.width, *args.fp32_widths]) < 4:
         parser.error("Choose a positive multiple of 100 steps and width >= 4")
     if not torch.cuda.is_available():
         parser.error("CUDA and CuPy required")
@@ -172,5 +205,6 @@ if __name__ == "__main__":
     for dtype in (torch.float32, torch.float64):
         data["sweep"].append(sweep(args.width, dtype))
         data["stability"].append(stability(dtype, args.steps))
+    data["additional_fp32"] = [dict(width=n, **sweep(n, torch.float32)) for n in args.fp32_widths]
     args.output.parent.mkdir(exist_ok=True, parents=True)
     args.output.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")

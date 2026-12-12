@@ -175,19 +175,96 @@ def test_pmc_matches_mirror_extension():
     np.testing.assert_allclose(half.endpoint_fields["H_upper"], full.magnetic[12, :, :, 0].ravel(), atol=2e-14)
 
 
-def test_reference_and_material_identities():
-    from torchfdtd.identity import cache_key, reference_key
+@pytest.mark.parametrize("operator", ["corrected", "hodge"])
+@pytest.mark.parametrize("axis,side,backend", [
+    (a, side, "cpu") for a in range(3) for side in ("min", "max")
+] + [pytest.param(0, "max", "cuda", marks=CUDA), pytest.param(2, "min", "cuda", marks=CUDA)])
+def test_antisymmetric_matches_opposite_phase_mirror_domain(operator, axis, side, backend):
+    walls = {a+"_"+s: dict(kind="pec") for a in "xyz" for s in ("min", "max")}
+    walls["xyz"[axis]+"_"+side]["kind"] = "antisymmetric"
+    p = Project(region=Region(dimension="3d", mesh=.06, size=(.72, .84, .96), steps=65,
+                              boundaries=walls, material_sampling="yee", courant_factor=COURANT,
+                              backend=backend, precision="float64"),
+                sources=[Source(component="E"+"xyz"[(axis+2)%3], wavelength=.55, pulse_cycles=1)])
 
-    p = scene()
-    kw = material(p.region, "cpu")
+    def solve():
+        kw = {}
+        if operator == "hodge":
+            # Uniform diagonal plus a coupling of the two tangential
+            # components. Both have odd parity, so the pair is even.
+            x, y, z = p.region.shape
+            scales = tuple(torch.full((1, k, y, x), .83, device=backend, dtype=torch.double)
+                           for k in (z+1, z+1, z))
+            pairs = torch.zeros((1, z+1, 12, y, x), device=backend, dtype=torch.double)
+            pairs[:, :, 4*(2-axis):4*(3-axis)] = .001
+            kw["metric"] = Metric(1.25, scales=scales, pairs=pairs)
+            kw["poles"] = Lorentz(((.14, .7),), tuple(a*.05 for a in scales),
+                                  (.001, -.02, .001, .003, .004, .006))
+        return Simulation(p, operator=operator, **kw).run()
+
+    n = p.region.shape[axis]
+    half = solve()
+    p.region.boundaries.pair(axis)[int(side == "max")].kind = "pec"
+    size = list(p.region.size)
+    center = [0.]*3
+    center[axis] = size[axis]/2 * (1 if side == "min" else -1)
+    size[axis] *= 2
+    p.region.size = tuple(size)
+    p.sources[0].center = tuple(center)
+    p.sources.append(p.sources[0].model_copy(update=dict(
+        center=tuple(-v for v in center), phase=180., id="mirror")))
+    full = solve()
+    crop = [slice(None)]*3
+    crop[axis] = slice(n, None) if side == "min" else slice(0, n)
+    for name in ("electric", "magnetic"):
+        actual = getattr(half, name)
+        expected = getattr(full, name)[tuple(crop)]
+        scale = np.max(abs(expected))
+        assert scale > 0 and np.max(abs(actual - expected)) < 1e-12 * scale
+
+
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=CUDA)])
+def test_reference_and_material_identities(monkeypatch, backend):
+    from torchfdtd.identity import cache_key, reference_key
+    from torchfdtd import streamed_restart
+
+    hashes = []
+    original = streamed_restart.sha256_tensor
+
+    def record(x):
+        hashes.append(x.device)
+        return original(x)
+
+    monkeypatch.setattr(streamed_restart, "sha256_tensor", record)
+
+    p = scene(backend=backend)
+    kw = material(p.region, backend)
     sim = Simulation(p, operator="hodge", **kw)
     before = sim.plan
+    assert sim.plan is before and sim.plan_hash == before.plan_hash
+    assert len(hashes) == 7  # three scales, one pair tensor and three weights
     assert reference_key(before) != reference_key(Simulation(p).plan)
     kw["metric"].pairs[0, 7, 0, 3, 2] *= .8
     after = sim.plan
     assert reference_key(before) == reference_key(after)
     assert before.plan_hash != after.plan_hash and cache_key(before) != cache_key(after)
     assert sim.run().summary["plan_hash"] == after.plan_hash
+    assert len(hashes) == 14
+    kw["poles"].weights[0].mul_(.9)
+    assert sim.plan_hash != after.plan_hash
+    assert len(hashes) == 21
+
+
+@pytest.mark.parametrize("operator", ["yee", "corrected", "hodge"])
+def test_plan_cache_accepts_an_override_and_deletion(operator):
+    sim = Simulation(scene(), operator=operator)
+    original = sim.plan
+    assert sim.plan is original
+    replacement = replace(original, plan_hash="supplied")
+    sim.plan = replacement
+    assert sim.plan is replacement and sim.plan_hash == "supplied"
+    del sim.plan
+    assert sim.plan is not original and sim.plan_hash == original.plan_hash
 
 
 def test_tfsf_refuses_a_scatterer_in_the_filter_halo():
@@ -200,8 +277,11 @@ def test_tfsf_refuses_a_scatterer_in_the_filter_halo():
         Simulation(p, operator="corrected").run()
 
 
-def test_tensor_lorentz_and_pairs_use_the_same_boundary_as_the_project():
+@pytest.mark.parametrize("wall", ["pec", "pml"])
+def test_tensor_lorentz_and_pairs_use_the_same_boundary_as_the_project(wall):
     p = project()
+    for face in p.region.boundaries.pair(2):
+        face.kind = wall
     p.region.precision = "float64"
     p.region.steps = 96
     kw = material(p.region, "cpu")

@@ -12,7 +12,7 @@ from torch.utils.checkpoint import checkpoint
 from ..boundaries import BoundaryDescription
 from ..solver import C0
 from .options import CUDAOptions
-from .metrics import Metric, Lorentz, electric, current, advance_poles, check_edges, edge_shapes
+from .metrics import Metric, Lorentz, electric, current, advance_poles, check_edges, edge_shapes, tensor_versions
 from .stability import check_poles
 from .stencils import Fit, GENERAL, filtered
 
@@ -188,9 +188,10 @@ class _PlaneSchedule:
             poles.validate(self)
             if poles.weights[0].shape != scales[0].shape:
                 raise ValueError("Pole batch must match the material")
-            if self.grid.open_cpml:
+            if self.grid.pml_profile == "default":
                 x, y, z = poles.weights
-                poles = replace(poles, weights=(_pec(x, True), _pec(y, True), z))
+                keep_lower = self.grid.open_cpml
+                poles = replace(poles, weights=(_pec(x, keep_lower), _pec(y, keep_lower), z))
             if self.engine != "cuda":
                 check_poles(self.grid, scales, pairs, poles, upper)
         if self.engine == "cuda":
@@ -248,7 +249,7 @@ class _PlaneSchedule:
         # An inference tensor has no version counter. Never cache its CPU
         # waveform or graph, even when the next call uses the same storage.
         schedule = (self.wave, self.dft, *self.cpml)
-        versions = tuple((id(v), object() if v.is_inference() else v._version) for v in schedule)
+        versions = tensor_versions(schedule)
         key = (
             None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
             versions,

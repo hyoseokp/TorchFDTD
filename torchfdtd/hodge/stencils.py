@@ -8,7 +8,10 @@ from itertools import product
 from math import comb, isfinite, isclose
 
 import numpy as np
+import torch
 from torch.nn.functional import pad
+
+from ..boundaries import is_nodal
 
 
 def symbol(c, p, a, b):
@@ -79,14 +82,46 @@ def stencil(x, c, axis, *, wrap=None):
     return out
 
 
-def filtered(vector, coefficients, *, wrap=None):
-    return tuple(stencil(x, coefficients, i, wrap=wrap) for i, x in enumerate(vector))
+def _mirror(x, family, component, walls):
+    """Extend a weighted curl by its two ghost samples on each mirror axis.
+
+    PMC keeps the end node, while an antisymmetric upper node is an
+    omitted zero. Nodal and half-cell components have opposite parity.
+    """
+    window = [slice(None)] * 4
+    for axis, low, high in walls:
+        dim = -axis - 1
+        node = int(is_nodal(family, component, axis))
+        n = x.shape[dim]
+        if node and high == -1:
+            x = torch.cat((x, torch.zeros_like(x.narrow(dim, 0, 1))), dim=dim)
+        count = min(2, x.shape[dim] - node)
+        parity = 1 if node else -1
+        parts = [x]
+        if low:
+            parts.insert(0, x.narrow(dim, node, count).flip(dim) * (low * parity))
+        if high:
+            start = x.shape[dim] - node - count
+            parts.append(x.narrow(dim, start, count).flip(dim) * (high * parity))
+        start = count if low else 0
+        window[dim] = slice(start, start + n)
+        x = torch.cat(parts, dim=dim)
+    return x, tuple(window)
+
+
+def filtered(vector, coefficients, *, wrap=None, mirrors=(), family="E"):
+    if not mirrors or not any(coefficients):
+        return tuple(stencil(x, coefficients, i, wrap=wrap) for i, x in enumerate(vector))
+    out = []
+    for i, x in enumerate(vector):
+        extended, window = _mirror(x, family, i, mirrors)
+        out.append(stencil(extended, coefficients, i, wrap=wrap)[window])
+    return tuple(out)
 
 
 @lru_cache(maxsize=64)
 def taps(c, axis):
     """Infinite-lattice offsets for sparse incident surfaces, from the actual stencil."""
-    import torch
     impulse = torch.zeros((1, 5, 5, 5), dtype=torch.float64, device="cpu")
     impulse[0, 2, 2, 2] = 1
     kernel = stencil(impulse, c, axis)[0].numpy()

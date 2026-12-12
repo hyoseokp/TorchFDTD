@@ -55,9 +55,11 @@ class FilteredCUDA(FusedYeeCUDA):
         if grid.constitutive.pmc is not None:
             self.face_curls = grid.constitutive.pmc.curls
         super().__init__(grid)
-        if grid.constitutive.pmc is not None:
-            return
         op = grid.constitutive
+        if op.mirrors:
+            # All mirror faces use the same stagger-aware Torch filter
+            # after the fused CUDA curl, including mixed PMC and odd walls.
+            return
         self.real = np.float64 if grid.E.dtype == torch.float64 else np.float32
         real = "double" if self.real == np.float64 else "float"
         self.blocks = ((math.prod(grid.E.shape[:3]) + 255) // 256,)
@@ -83,4 +85,5 @@ class FilteredCUDA(FusedYeeCUDA):
 
     def update(self, forward):
         super().update(forward)
-        self.grid.constitutive(self.curl_buffer, forward, self.filter)
+        op = self.grid.constitutive
+        op(self.curl_buffer, forward, None if op.mirrors else self.filter)

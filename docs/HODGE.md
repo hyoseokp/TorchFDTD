@@ -132,7 +132,10 @@ does not implement TFSF, finite apertures, mode launches, lossy ADEs,
 anisotropic project materials, flux, time traces, nonuniform meshes,
 automatic run termination, streaming, or arbitrary Bloch/PML faces.
 Unsupported options raise errors. The tensor interface uses the paper's
-z CPML grading. The two ways of specifying CPML need not agree.
+z CPML grading. Both paths use the recurrence in the shared boundary module.
+`BoundaryDescription.symmetric_cpml` samples the paper profile at integer
+and half nodes. `BoundaryDescription.endpoint_cpml` places the project's
+own derivative coefficients on the two staggerings. Profiles can differ.
 With zero K₀ and N₀ a PEC project reproduces `Simulation` to rounding, but
 a CPML project does not exactly: Hodge closes the outer CPML edge with PEC
 (relative difference 2e-4 with four layers, 8e-9 with ten). The raw output
@@ -151,6 +154,10 @@ device and reconstruction restrictions. The caller owns stencil calibration,
 passivity, the spectral bound, physical support and normalization. Use the
 public simulation for general material admission. The low-level entry points,
 including the symmetry hooks under `cuda.adjoint`, are experimental.
+The optional `cy.mirror_halo(arrays, axis, kinds)` kernel reflects three
+staggered field workspaces on a symmetry-reduced domain. It compiles on
+first use. SPLG supplies the D4 geometry, component parities and objective
+weights. This does not add a project symmetry mode.
 
 ## Material and transpose
 
@@ -187,7 +194,8 @@ transpose also reverses the filter on magnetic faces, the two different
 incidences, CPML recurrences, PEC projection, DFT and every ADE substep.
 The pole drive contributes d strength (M E′)⊙J̄′ to W. Autograd then carries
 these gradients through square roots, packing and external material code.
-The CUDA adjoint supports first derivatives of material inputs only. Use
+The CUDA adjoint supports first derivatives of material inputs only. Re-run
+the forward pass for each backward through a recorded or profiled solve. Use
 the PyTorch path for differentiable drives or tapers.
 
 ### Storage and parallelism

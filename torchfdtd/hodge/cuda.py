@@ -157,7 +157,8 @@ class CudaYee:
     def mapply(self, x, y, z, out=None, acc=False, *, magnetic=False):
         """Apply M to electric edges or N to magnetic faces for the Ritz screen."""
         B, P, N = x.shape[0], self.g.nz + 1, self.nx
-        out = out or [torch.empty_like(x), torch.empty_like(y), torch.empty_like(z)]
+        if out is None:
+            out = tuple(torch.empty_like(v) for v in (x, y, z))
         self._launch("mst", B, P, N, x, y, z, self.wn if magnetic else self.wm, int(acc), int(magnetic), *out)
         return out
 

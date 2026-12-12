@@ -1,0 +1,196 @@
+"""Experimental sheet-to-plane Maxwell calculation. Time unit h/c, lengths in um."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import pi
+
+import torch
+from torch.nn.functional import pad
+from torch.utils.checkpoint import checkpoint
+
+from ..solver import C0
+from .stencils import Fit, GENERAL, filtered
+
+
+@dataclass(frozen=True)
+class HodgeGrid:
+    shape: tuple[int, int, int]  # cell counts x,y,z
+    dx: float
+    steps: int
+    source_z: int
+    monitor_z: int
+    wavelengths: tuple[float, ...]
+    pml: int = 0
+    courant: float = 0.42
+    fit: Fit = GENERAL
+
+    def __post_init__(self):
+        object.__setattr__(self, "shape", tuple(self.shape))
+        object.__setattr__(self, "wavelengths", tuple(self.wavelengths))
+        if (
+            len(self.shape) != 3
+            or any(
+                type(v) is not int for v in (*self.shape, self.steps, self.pml, self.source_z, self.monitor_z)
+            )
+            or min(self.shape) < 2
+            or self.steps < 1
+        ):
+            raise ValueError("Expected integer (nx,ny,nz) >= 2 and a positive step count")
+        if not 0 <= self.pml < self.nz / 2:
+            raise ValueError("pml must leave an interior")
+        if any(
+            not max(1, self.pml) <= k <= self.nz - max(1, self.pml) for k in (self.source_z, self.monitor_z)
+        ):
+            raise ValueError("Both sheet and monitor must be outside the CPML and PEC")
+        self.fit.validate(self.dx, self.courant, self.wavelengths, 1.0)
+        self.fit.cfl()
+
+    @property
+    def nz(self):
+        return self.shape[2]
+
+    @property
+    def dt_s(self):
+        return self.courant * self.dx * 1e-6 / C0
+
+    def edge_shapes(self, batch=1):
+        x, y, z = self.shape
+        return tuple((batch, k, y, x) for k in (z + 1, z + 1, z))
+
+    def cpml(self, device, dtype):
+        def pair(k):
+            z = k.to(torch.float64)
+            depth = (self.pml - torch.minimum(z, self.nz - z)).clamp_min(0) / max(1, self.pml)
+            sigma = 3.2 * depth**3
+            rate = sigma + 0.05 * (1 - depth) * (depth > 0)
+            b = torch.exp(-rate * self.courant)
+            a = sigma * (b - 1) / (rate + 1e-30)
+            return tuple(v.to(device=device, dtype=dtype)[:, None, None] for v in (b, a))
+
+        return (*pair(torch.arange(self.nz + 1)), *pair(torch.arange(self.nz) + 0.5))
+
+
+def _pec(x):
+    return pad(x[:, 1:-1], (0, 0, 0, 0, 1, 1))
+
+
+def curl_e(e, psi=None, ab=None):
+    """Forward edge incidence. CPML stretches only the z differences."""
+    x, y, z = e
+    dy, dx = y.diff(dim=1), x.diff(dim=1)
+    if psi is not None:
+        b, a = ab
+        psi = (b * psi[0] + a * dy, b * psi[1] + a * dx)
+        dy, dx = dy + psi[0], dx + psi[1]
+    return (
+        (z.roll(-1, -2) - z - dy, dx - (z.roll(-1, -1) - z), y.roll(-1, -1) - y - (x.roll(-1, -2) - x)),
+        psi,
+    )
+
+
+def curl_h(h, psi=None, ab=None):
+    """Transpose incidence on the PEC subspace."""
+    x, y, z = h
+    dy, dx = (pad(u.diff(dim=1), (0, 0, 0, 0, 1, 1)) for u in (y, x))
+    if psi is not None:
+        b, a = ab
+        psi = (b * psi[0] + a * dy, b * psi[1] + a * dx)
+        dy, dx = dy + psi[0], dx + psi[1]
+    return (
+        (
+            _pec(z - z.roll(1, -2) - dy),
+            _pec(dx - (z - z.roll(1, -1))),
+            y - y.roll(1, -1) - (x - x.roll(1, -2)),
+        ),
+        psi,
+    )
+
+
+def _add(x, y, d):
+    return tuple(a + d * b for a, b in zip(x, y))
+
+
+def electric(g, scales, fit):
+    scaled = tuple(x * s for x, s in zip(g, scales))
+    return tuple(y * s for y, s in zip(filtered(scaled, fit.k0), scales))
+
+
+class HodgeSimulation:
+    """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
+
+    def __init__(self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32):
+        if polarization not in ("x", "y") or type(chunk) is not int or chunk < 1:
+            raise ValueError("Choose polarization x or y and a positive integer chunk")
+        if (
+            wave.shape != (grid.steps,)
+            or wave.dtype not in (torch.float32, torch.float64)
+            or not torch.isfinite(wave).all()
+        ):
+            raise ValueError("wave must contain one finite FP32/FP64 sample per step")
+        self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
+        self.device, self.dtype = wave.device, wave.dtype
+        self.cpml = grid.cpml(self.device, self.dtype)
+        t = torch.arange(1, grid.steps + 1, dtype=torch.float64) * grid.dt_s
+        freq = C0 / torch.tensor(grid.wavelengths, dtype=torch.float64) * 1e6
+        phase = 2 * pi * freq[None, :] * t[:, None]
+        dft = torch.stack([phase.cos(), phase.sin()], -1) * (grid.dt_s * 1e15)
+        if taper is not None:
+            if taper.shape != wave.shape or not torch.isfinite(taper).all():
+                raise ValueError("taper must have one finite value per step")
+            dft = dft * taper.cpu()[:, None, None]
+        self.dft = dft.to(wave)
+        self.sheet = wave.new_zeros((1, grid.nz + 1, 1, 1))
+        self.sheet[:, grid.source_z] = 1
+
+    def _check_edges(self, edges):
+        if len(edges) != 3 or edges[0].ndim != 4 or edges[0].shape[0] == 0:
+            raise ValueError("Supply three staggered edge tensors (B,z,y,x)")
+        for x, shape in zip(edges, self.grid.edge_shapes(edges[0].shape[0])):
+            if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
+                raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
+
+    def run(self, *, epsilon):
+        self._check_edges(epsilon)
+        with torch.no_grad():
+            extrema = torch.stack([torch.stack(torch.aminmax(x)) for x in epsilon])
+            if not torch.isfinite(extrema).all() or extrema.min() < 1:
+                raise ValueError("Need finite relative permittivity >= 1")
+            self.grid.fit.validate(
+                self.grid.dx, self.grid.courant, self.grid.wavelengths, float(extrema.max().sqrt())
+            )
+        return self._solve(tuple(x.rsqrt() for x in epsilon))
+
+    def _solve(self, scales):
+        g = self.grid
+        x, y, z = (torch.zeros_like(a) for a in scales)
+        e, h = (x, y, z), (z, z, x)
+        acc = x.new_zeros((x.shape[0], len(g.wavelengths), 2, 2, *x.shape[-2:]))
+        state = (e, h, (x, y), (z, z), acc)
+
+        def advance(lo, hi, state):
+            e, h, pe, ph, acc = state
+            for n in range(lo, hi):
+                u, pe = curl_h(h, pe, self.cpml[:2])
+                e = _add(e, electric(u, scales, g.fit), g.courant)
+                src = self.wave[n] * self.sheet
+                e = (
+                    _pec(e[0]) + (src if self.polarization == "x" else 0),
+                    _pec(e[1]) + (src if self.polarization == "y" else 0),
+                    e[2],
+                )
+                v, ph = curl_e(e, ph, self.cpml[2:])
+                h = _add(h, filtered(v, g.fit.n0), -g.courant)
+                mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)
+                acc = acc + self.dft[n][None, :, :, None, None, None] * mon[:, None, None]
+            return e, h, pe, ph, acc
+
+        for lo in range(0, g.steps, self.chunk):
+            args = lo, min(g.steps, lo + self.chunk), state
+            state = (
+                checkpoint(advance, *args, use_reentrant=False)
+                if torch.is_grad_enabled() and any(v.requires_grad for v in (*scales, self.wave, self.dft))
+                else advance(*args)
+            )
+        acc = state[-1]
+        return torch.complex(acc[:, :, 0], acc[:, :, 1])

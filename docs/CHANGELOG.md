@@ -9,6 +9,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+- Experimental `torchfdtd.hodge` adds a calibrated, two-metric dispersion correction on cubic grids. Existing `Simulation` and project defaults are unchanged. See [HODGE.md](HODGE.md).
+
 ## 1.5.0 (2026-12-11)
 
 ### Added

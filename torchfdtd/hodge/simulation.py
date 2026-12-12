@@ -128,6 +128,8 @@ class HodgeSimulation:
             raise ValueError("wave must contain one finite FP32/FP64 sample per step")
         if engine not in ("torch", "cuda") or (engine == "cuda" and not wave.is_cuda):
             raise ValueError("Choose torch, or cuda with a CUDA wave")
+        if engine == "cuda" and any(v is not None and v.requires_grad for v in (wave, taper)):
+            raise ValueError("The CUDA adjoint differentiates materials only. Use engine='torch' for drive gradients.")
         self.engine, self._cuda = engine, None
         self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
         self.device, self.dtype = wave.device, wave.dtype
@@ -139,10 +141,14 @@ class HodgeSimulation:
         if taper is not None:
             if taper.shape != wave.shape or not torch.isfinite(taper).all():
                 raise ValueError("taper must have one finite value per step")
-            dft = dft * taper.cpu()[:, None, None]
-        self.dft = dft.to(wave)
+        # A differentiable taper is applied again in each torch run, so every run has its own graph.
+        self.taper, self._dft = taper, dft
+        self.dft = self._tapered(None if taper is None else taper.detach())
         self.sheet = wave.new_zeros((1, grid.nz + 1, 1, 1))
         self.sheet[:, grid.source_z] = 1
+
+    def _tapered(self, taper):
+        return (self._dft if taper is None else self._dft * taper.cpu()[:, None, None]).to(self.wave)
 
     @classmethod
     def from_project(cls, project, *, fit=GENERAL, metric=None, chunk=32):
@@ -216,6 +222,7 @@ class HodgeSimulation:
         key = (
             None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
             versions,
+            self.chunk,
         )
         if self._cuda is None or self._cuda[0] != key:
             grid = SimpleNamespace(
@@ -251,8 +258,9 @@ class HodgeSimulation:
         acc = x.new_zeros((x.shape[0], len(g.wavelengths), 2, 2, *x.shape[-2:]))
         oscillators = () if poles is None else ((e, e),) * len(poles.coefficients)
         state = (e, h, (x, y), (z, z), acc, oscillators)
+        dft = self._tapered(self.taper) if self.taper is not None and self.taper.requires_grad else self.dft
         inputs = (
-            (*scales, self.wave, self.dft)
+            (*scales, self.wave, dft)
             + (() if pairs is None else (pairs,))
             + (() if poles is None else tuple(poles.weights))
         )
@@ -276,7 +284,7 @@ class HodgeSimulation:
                 v, ph = curl_e(e, ph, self.cpml[2:])
                 h = _add(h, filtered(v, g.fit.n0), -g.courant)
                 mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)
-                acc = acc + self.dft[n][None, :, :, None, None, None] * mon[:, None, None]
+                acc = acc + dft[n][None, :, :, None, None, None] * mon[:, None, None]
             return e, h, pe, ph, acc, pj
 
         for lo in range(0, g.steps, self.chunk):

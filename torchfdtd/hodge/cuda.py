@@ -379,10 +379,14 @@ def run_planes(
             if t is None:
                 continue
             margin = 2 if t is not OD and cy.wm is not None else 0
-            if (t[:, : lo + margin].count_nonzero() if lo else 0) or (
+            # The Ez half plane lo-1 reads the O couplings of node lo but is updated outside the interval.
+            low = margin + (t is OD)
+            if (t[:, : lo + low].count_nonzero() if lo else 0) or (
                 t[:, hi + 1 - margin :].count_nonzero() if hi < cy.g.nz else 0
             ):
-                raise ValueError("Active interval must cover all O and W support, including M radius")
+                raise ValueError(
+                    "Active interval must cover all O and W support, including M radius, with no O on its lowest plane"
+                )
     cy.active = active
     Wx, Wy, Wz = (None, None, None) if W is None else W
     if not torch.is_grad_enabled():

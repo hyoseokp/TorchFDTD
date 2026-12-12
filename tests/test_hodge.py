@@ -104,6 +104,16 @@ def test_epsilon_gradient(dtype):
         objective(x * 8)
 
 
+def test_taper_gradient_on_every_run():
+    g = grid()
+    taper = torch.linspace(0.5, 1, g.steps, dtype=torch.double, requires_grad=True)
+    sim = HodgeSimulation(g, torch.linspace(0.1, 1, g.steps, dtype=torch.double), taper=taper, chunk=4)
+    eps = tuple(torch.full(s, 2.0, dtype=torch.double) for s in g.edge_shapes())
+    grads = [torch.autograd.grad(sim.run(epsilon=eps).abs().square().sum(), taper)[0] for _ in range(2)]
+    torch.testing.assert_close(grads[0], grads[1])
+    assert grads[0].abs().sum() > 0
+
+
 def test_octants_reciprocity_and_smoothing():
     from torchfdtd.hodge import Metric, classical
     from torchfdtd.hodge.metrics import electric

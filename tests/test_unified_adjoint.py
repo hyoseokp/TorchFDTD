@@ -53,6 +53,16 @@ def _edges(grid):
     return tuple(1.4 + .4 * torch.rand(s, generator=gen, dtype=torch.double) for s in grid.edge_shapes())
 
 
+def test_auto_reconstruction_reaches_the_grid_interval_check():
+    from types import SimpleNamespace
+
+    state = SimpleNamespace()
+    CUDAOptions(reverse="auto", trace="auto", segments=2, strips=2).apply(state)
+    assert not state.graph
+    with pytest.raises(ValueError, match="integer plane"):
+        CUDAOptions(reverse="unknown").apply(state)
+
+
 @pytest.mark.parametrize("profile", ["default", "symmetric"])
 def test_yee_uses_identity_on_the_supplied_grid(profile):
     grid, wave, _, _ = case(torch.double)
@@ -193,7 +203,8 @@ def test_tensor_schedules_cuda(name, mode, monkeypatch):
     else:
         trace = TRACES[name]
         strips = 2 if mode == "strips" else 1
-        options = CUDAOptions(reverse=INTERVAL, trace=trace, segments=2, strips=strips)
+        options = CUDAOptions(reverse="auto" if mode == "strips" else INTERVAL,
+                              trace=trace, segments=2, strips=strips)
         records = _archives(monkeypatch)
 
     y, got = _vjp(model, values, options)

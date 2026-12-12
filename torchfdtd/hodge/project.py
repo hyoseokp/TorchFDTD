@@ -1,19 +1,17 @@
-"""Translate the supported Project subset into a HodgeSimulation without editing the project."""
+"""Bind a validated project to the differentiable sheet and plane schedule."""
 
 import numpy as np
 import torch
 
 from ..boundaries import BoundaryDescription
 from ..injection import source_terms
-from ..models import Project
 from ..solver import C0, voxelize
 from ..spectra import apodization_window, frequency_samples
-from .simulation import HodgeGrid, HodgeSimulation
+from .simulation import HodgeGrid, _PlaneSchedule
 
 
-def from_project(project, fit, metric, chunk):
-    """Resolved source, monitor schedule, CPML and optional dielectric raster."""
-    p = Project.model_validate(project.model_dump())
+def project_schedule(p, fit, chunk):
+    """Resolve a fixed drive and raw plane observation for tensor differentiation."""
     r = p.region
     r.require_resident()
     if (
@@ -89,13 +87,7 @@ def from_project(project, fit, metric, chunk):
     active = {a.material for a in p.structures if a.enabled}
     if any(m.model != "dielectric" for m in p.materials if m.name in active):
         raise ValueError("Only dielectric project materials supported. Use Lorentz with explicit HodgeGrid.")
-    if metric is not None and (active or r.background_index != 1):
-        raise ValueError("Use an empty vacuum project when supplying the whole metric")
-    nmax = (
-        metric.index
-        if metric is not None
-        else max([r.background_index] + [m.index for m in p.materials if m.name in active])
-    )
+    nmax = max([r.background_index] + [m.index for m in p.materials if m.name in active])
     band = (src.wavelength_start, src.wavelength_stop) if src.pulse == "broadband" else (src.wavelength,)
     fit.validate(g.dx, g.courant, band, nmax)
     device = "cuda" if r.backend == "cuda" or (r.backend == "auto" and torch.cuda.is_available()) else "cpu"
@@ -103,7 +95,7 @@ def from_project(project, fit, metric, chunk):
         raise ValueError("Fused Hodge needs a CUDA project")
     wave = torch.tensor(samples, device=device, dtype=getattr(torch, r.precision))
     taper = torch.tensor(apodization_window(np.arange(1, g.steps + 1) * g.dt_s, mon.spectrum))
-    sim = HodgeSimulation(
+    schedule = _PlaneSchedule(
         g,
         wave,
         polarization=component[1].lower(),
@@ -112,16 +104,16 @@ def from_project(project, fit, metric, chunk):
         engine="cuda" if r.cuda_kernel == "fused" else "torch",
         _boundary=BoundaryDescription(r),
     )
-    if metric is None:
-        eps, _ = voxelize(p)
+    schedule.band = band
+    return schedule
 
-        def edge(i):
-            a = torch.tensor(eps[..., i] if eps.ndim == 4 else eps, device=device, dtype=wave.dtype).permute(
-                2, 1, 0
-            )[None]
-            return torch.cat([a, a[:, -1:]], 1) if i < 2 else a.contiguous()
 
-        sim._project_input = (tuple(edge(i) for i in range(3)), None)
-    else:
-        sim._project_input = (None, metric)
-    return sim
+def project_edges(project, schedule):
+    """Lift project epsilon to staggered (batch, z, y, x) edges."""
+    eps, _ = voxelize(project)
+
+    def edge(i):
+        a = schedule.wave.new_tensor(eps[..., i] if eps.ndim == 4 else eps).permute(2, 1, 0)[None]
+        return torch.cat([a, a[:, -1:]], 1) if i < 2 else a.contiguous()
+
+    return tuple(edge(i) for i in range(3))

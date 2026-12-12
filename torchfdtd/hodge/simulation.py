@@ -144,6 +144,13 @@ class HodgeSimulation:
         self.sheet = wave.new_zeros((1, grid.nz + 1, 1, 1))
         self.sheet[:, grid.source_z] = 1
 
+    @classmethod
+    def from_project(cls, project, *, fit=GENERAL, metric=None, chunk=32):
+        """Bind one full-plane Project. Returns the same raw DFT as the tensor API."""
+        from .project import from_project
+
+        return from_project(project, fit, metric, chunk)
+
     def _check_edges(self, edges):
         if len(edges) != 3 or edges[0].ndim != 4 or edges[0].shape[0] == 0:
             raise ValueError("Supply three staggered edge tensors (B,z,y,x)")
@@ -159,6 +166,10 @@ class HodgeSimulation:
         poles: Lorentz | None = None,
         cuda: CUDAOptions | None = None,
     ):
+        if hasattr(self, "_project_input"):
+            if epsilon is not None or metric is not None or poles is not None:
+                raise ValueError("Project material is already bound")
+            epsilon, metric = self._project_input
         if (epsilon is None) == (metric is None):
             raise ValueError("Specify exactly one of epsilon or metric")
         if metric is None:

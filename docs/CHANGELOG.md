@@ -9,6 +9,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+- `HodgeSimulation.from_project` accepts a validated sheet/plane project subset. Profiled CUDA adds fixed transverse illumination, Bloch phase pairs and lateral damping.
+
 - The Hodge CUDA discrete adjoint supports checkpoint replay, segmented three-plane reconstruction, pinned traces and CUDA Graphs. Experimental strip decomposition exchanges two rows at intermediate stages.
 
 - Opt-in fused CUDA Hodge execution reuses the optional CuPy bootstrap. The resident Yee launch path is unchanged.

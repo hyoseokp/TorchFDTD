@@ -113,3 +113,33 @@ def test_two_strips_intermediate_halos():
     torch.testing.assert_close(y, ref[0], rtol=1e-12, atol=1e-14)
     for a, b in zip(grads, ref[1:]):
         torch.testing.assert_close(a[:, 8:17], b[:, 8:17], rtol=1e-11, atol=1e-13)
+
+
+def test_bloch_profile_adjoint():
+    from torchfdtd.hodge.profiles import ProfiledCUDA
+
+    g, wave, t, _ = case(torch.double)
+    g = HodgeGrid((6, 6, g.nz), g.dx, g.steps, g.source_z, g.monitor_z, g.wavelengths, g.pml)
+    data = HodgeSimulation(g, wave.cuda(), engine="cuda")._backend(None).sim
+    sim = ProfiledCUDA(data, g.fit.k0, g.fit.n0, 9, dx=g.dx, sponge=0.06)
+    t = t[..., :6].cuda().requires_grad_()
+    profile = torch.ones((2, 2, 6, 6), device="cuda", dtype=t.dtype)
+    y = sim.run(t, profile)
+    sim.set_bloch([[0.0, 0.0], [0.0, 0.0]])
+    torch.testing.assert_close(y, sim.run(t, profile), rtol=1e-10, atol=1e-12)
+    sim.set_bloch([[0.17, -0.4], [-0.32, 0.19]])
+    drive = sim.bloch_phase()
+
+    def objective(t):
+        return sim.run(t, drive).abs().square().sum()
+
+    loss = objective(t)
+    # A subsequent phase change must not alter this backward.
+    sim.set_bloch(None)
+    (grad,) = torch.autograd.grad(loss, t)
+    sim.set_bloch([[0.17, -0.4], [-0.32, 0.19]])
+    with torch.no_grad():
+        d = t * 0.17
+        h = 1e-5
+        fd = (objective(t + h * d) - objective(t - h * d)) / (2 * h)
+        torch.testing.assert_close((grad * d).sum(), fd, rtol=1e-6, atol=1e-10)

@@ -159,3 +159,27 @@ def test_ade_and_pair_directional_derivative():
             )
         with pytest.raises(ValueError, match="Lorentz CFL"):
             sim.run(metric=Metric(1.8, scales=s), poles=Lorentz(((5000.0, 0.5),), w))
+
+
+def test_project_roundtrip_and_refusals():
+    from examples.hodge import project
+
+    p = project()
+    before = p.model_dump_json()
+    sim = HodgeSimulation.from_project(p)
+    assert p.model_dump_json() == before
+    assert sim.grid.shape == (10, 10, 30)
+    with torch.no_grad():
+        y = sim.run()
+    assert y.shape == (1, 3, 2, 10, 10) and y.abs().max() > 0.1
+    p.sources[0].kind = "point"
+    with pytest.raises(ValueError, match="sheet"):
+        HodgeSimulation.from_project(p)
+    p = project()
+    p.region.courant_factor = 0.99
+    with pytest.raises(ValueError, match="Fit requires"):
+        HodgeSimulation.from_project(p)
+    p = project()
+    p.monitors[0].record_flux = True
+    with pytest.raises(ValueError, match="full xy"):
+        HodgeSimulation.from_project(p)

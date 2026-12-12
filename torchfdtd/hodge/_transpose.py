@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import weakref
+
 import torch
 from torch.autograd.function import once_differentiable
 
@@ -418,10 +420,10 @@ class _PlaneVJP(torch.autograd.Function):
         ctx.save_for_backward(profile, *inputs)
         values = tuple(None if v is None else v.contiguous() for v in inputs)
 
-        def make_run(arrays):
+        def make_run(arrays, backend=cy):
             sx, sy, sz, xy, od, wx, wy, wz = arrays
             w = None if wx is None else (wx, wy, wz)
-            args = cy, (sx, sy, sz), xy, od, w, pol
+            args = backend, (sx, sy, sz), xy, od, w, pol
             if interval is None:
                 return _CheckpointRun(*args, need, profile)
             return RevRun(*args, interval, trace, need, segments)
@@ -430,8 +432,12 @@ class _PlaneVJP(torch.autograd.Function):
             key = (tuple(v.shape if v is not None else None for v in values), pol, tuple(interval),
                    bool(need), cy.active, torch.cuda.current_stream(cy.dev).cuda_stream)
             cache = cy.__dict__.setdefault("_graphs", {})
-            graph = graph_run(cache, key, make_run, values)
+            # The backend owns this cache. A strong return edge would let
+            # cyclic GC destroy old CUDA graphs inside a later capture.
+            graph = graph_run(cache, key, lambda inputs: make_run(inputs, weakref.proxy(cy)), values)
             if graph is not None:
+                # A live tape must outlast a temporary simulation object.
+                ctx.backend = cy
                 ctx.run = graph
                 return graph.forward(ctx, values, need)
         ctx.run = make_run(values)
@@ -457,6 +463,7 @@ class _PlaneVJP(torch.autograd.Function):
         finally:
             if hasattr(ctx, "release"):
                 ctx.release()
+                ctx.backend = None
 
 
 def plane_vjp(cy, S, XY, OD, W, pol, *, interval=None, trace="device", segments=1, profile=None):

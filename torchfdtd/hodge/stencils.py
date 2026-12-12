@@ -134,6 +134,11 @@ class Fit:
         ):
             raise ValueError("Invalid calibration envelope")
 
+    @property
+    def identity(self):
+        """A unit symbol for both filters leaves the Yee step unchanged."""
+        return not any(self.k0) and not any(self.n0)
+
     def validate(self, dx, courant, wavelengths, index):
         if not isclose(courant, self.courant, rel_tol=1e-9):
             raise ValueError(f"Fit requires c dt / dx = {self.courant}")

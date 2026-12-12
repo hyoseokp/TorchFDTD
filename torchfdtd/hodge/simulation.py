@@ -117,8 +117,8 @@ def _add(x, y, d):
     return tuple(a + d * b for a, b in zip(x, y))
 
 
-class HodgeSimulation:
-    """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
+class _PlaneSchedule:
+    """Fixed drive, observation weights and checkpoint state for DifferentiableSimulation."""
 
     def __init__(
         self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32, engine="torch", _boundary=None
@@ -126,7 +126,8 @@ class HodgeSimulation:
         if polarization not in ("x", "y") or type(chunk) is not int or chunk < 1:
             raise ValueError("Choose polarization x or y and a positive integer chunk")
         if (
-            wave.shape != (grid.steps,)
+            not isinstance(wave, torch.Tensor)
+            or wave.shape != (grid.steps,)
             or wave.dtype not in (torch.float32, torch.float64)
             or not torch.isfinite(wave).all()
         ):
@@ -138,6 +139,7 @@ class HodgeSimulation:
                 "The CUDA adjoint differentiates materials only. Use engine='torch' for drive gradients."
             )
         self.engine, self._cuda = engine, None
+        self.band = ()
         self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
         self.device, self.dtype = wave.device, wave.dtype
         self.cpml = grid.cpml(self.device, self.dtype, description=_boundary)
@@ -157,13 +159,6 @@ class HodgeSimulation:
     def _tapered(self, taper):
         return (self._dft if taper is None else self._dft * taper.cpu()[:, None, None]).to(self.wave)
 
-    @classmethod
-    def from_project(cls, project, *, fit=GENERAL, metric=None, chunk=32):
-        """Bind one full-plane Project. Returns the same raw DFT as the tensor API."""
-        from .project import from_project
-
-        return from_project(project, fit, metric, chunk)
-
     def _check_edges(self, edges):
         if len(edges) != 3 or edges[0].ndim != 4 or edges[0].shape[0] == 0:
             raise ValueError("Supply three staggered edge tensors (B,z,y,x)")
@@ -171,7 +166,7 @@ class HodgeSimulation:
             if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
                 raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
 
-    def run(
+    def apply(
         self,
         *,
         epsilon=None,
@@ -179,15 +174,13 @@ class HodgeSimulation:
         poles: Lorentz | None = None,
         cuda: CUDAOptions | None = None,
     ):
-        if hasattr(self, "_project_input"):
-            if epsilon is not None or metric is not None or poles is not None:
-                raise ValueError("Project material is already bound")
-            epsilon, metric = self._project_input
         if (epsilon is None) == (metric is None):
             raise ValueError("Specify exactly one of epsilon or metric")
         if metric is None:
             scales, pairs, upper = self._diagonal(epsilon)
         else:
+            if self.band:
+                self.grid.fit.validate(self.grid.dx, self.grid.courant, self.band, metric.index)
             scales, pairs, upper = metric.assemble(self)
         if poles is not None:
             poles.validate(self)
@@ -269,7 +262,7 @@ class HodgeSimulation:
             if not torch.isfinite(extrema).all() or extrema.min() < 1:
                 raise ValueError("Need finite relative permittivity >= 1")
             self.grid.fit.validate(
-                self.grid.dx, self.grid.courant, self.grid.wavelengths, float(extrema.max().sqrt())
+                self.grid.dx, self.grid.courant, self.grid.wavelengths + self.band, float(extrema.max().sqrt())
             )
         return tuple(x.rsqrt() for x in epsilon), None, 1.0 / float(extrema.min())
 

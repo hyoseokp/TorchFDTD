@@ -7,10 +7,9 @@ Methods and Supplementary Notes 1–5, define the update. Source baselines were
 TorchFDTD b0a6ae3 (also checked against release/1.6.0 at 3c2251e) and
 [SPLG-FDTD 6a75cfc](https://github.com/hyoseokp/SPLG-FDTD/tree/6a75cfc/code).
 The integration boundary is the material operator. No model, weights, training
-framework or SPLG import lives in TorchFDTD. The existing project schema and
-Simulation remain the standard Yee path. A separate experimental simulation
-class keeps the extra endpoint, time convention and differentiable results
-explicit. The default solver compiles no extra kernels and allocates no stencil
+framework or SPLG import lives in TorchFDTD. Choose the update on
+`Simulation(project, operator=...)`. Omitting the keyword selects Yee.
+The project JSON is unchanged. The default solver compiles no extra kernels and allocates no stencil
 buffers. The research repository retains a frozen comparison path.
 
 | Area | Existing TorchFDTD | SPLG and the integrated path |
@@ -75,37 +74,48 @@ divergences vanish. On the PEC subspace a conserved quadratic form is
 EᵀK⁻¹E + HᵀN⁻¹H + d HᵀCE. Undo H first and then E. CPML, driving,
 damping and conductor surface charges are outside this statement.
 
-## Choosing a solver
+## Choosing an operator
 
-* Keep using `from torchfdtd import Simulation` for standard Yee calculations.
-  This change leaves the resident and streamed kernels, JSON, CLI, monitor
-  results and workbench untouched. Setting the nonlocal coefficients to zero
-  is useful as a test control but still traverses the multi-pass Hodge path.
-* For calibrated dispersion correction, pass three **relative permittivity**
-  tensors. The scale on each edge is `rsqrt(epsilon)`. Values must be finite
-  and at least one. No CuPy installation is needed for the PyTorch engine.
-* For a complete metric, pass `metric=Metric(index, octants=T)` or
-  `metric=Metric(index, scales=(sx,sy,sz), pairs=O)`. The caller declares the
-  largest **physical** index before learned or anisotropic corrections.
-  This number cannot in general be recovered from S alone.
+* `Simulation(project)` and `Simulation(project, operator="yee")` run the
+  standard solver. A `Fit` belongs to the two nonlocal operators.
+* `operator="corrected"` applies K₀ and N₀ to the diagonal project material.
+  Set `fit=GENERAL` (the default) or supply a calibrated `Fit`. With all
+  twelve coefficients zero, `Simulation` takes exactly the Yee path, including
+  the return type, material arithmetic, source, CPML and monitor conventions.
+  `DifferentiableSimulation(project, operator="corrected", fit=zero_fit)`
+  retains the plane schedule, its calibration checks and its raw staggered
+  complex DFT, even for an identity fit. Switching that call to the Yee
+  adjoint would change its input layout and return point signals instead.
+  Use `operator="yee"` for gradients of point traces on a project grid.
+* `operator="hodge"` also accepts `metric=Metric(index, octants=T)` or
+  `metric=Metric(index, scales=(sx,sy,sz), pairs=O)` and optional
+  `poles=Lorentz(...)`. Declare the maximum physical index before the
+  anisotropic correction. S alone cannot determine it.
+* For gradients use `DifferentiableSimulation`. A tensor grid holds the fit
+  and takes the waveform explicitly. Pass three **relative permittivity**
+  tensors (finite and at least one) for scales `rsqrt(epsilon)`, or pass
+  the metric and pole objects to the module at each evaluation. The PyTorch
+  engine works without CuPy.
 
 ```python
 import torch
-from torchfdtd.hodge import HodgeGrid, HodgeSimulation, Metric, classical
+from torchfdtd import DifferentiableSimulation
+from torchfdtd.hodge import HodgeGrid, Metric, classical
 
 g = HodgeGrid((10, 8, 32), 0.060, 120, 7, 25, (0.48, 0.55, 0.66), pml=4)
 t = torch.arange(g.steps, dtype=torch.float64) - 24
 wave = torch.cos(0.29*t) * torch.exp(-(t/8)**2)
-sim = HodgeSimulation(g, wave, chunk=12)
+sim = DifferentiableSimulation(g, operator="corrected", wave=wave, chunk=12)
 edges = tuple(torch.full(s, 2.25, dtype=wave.dtype, requires_grad=True)
               for s in g.edge_shapes())
-field = sim.run(epsilon=edges)
+field = sim(edges)
 d_epsilon = torch.autograd.grad(field.abs().square().sum(), edges)
 
 # Alternative material, three fine voxels per coarse cell in every direction.
 eps = torch.full((1, 96, 24, 30), 2.25, dtype=wave.dtype)
 eps[:, 36:60, :, :15] = 1
-out = sim.run(metric=Metric(1.5, octants=classical(eps)))
+full = DifferentiableSimulation(g, operator="hodge", wave=wave, chunk=12)
+out = full(metric=Metric(1.5, octants=classical(eps)))
 ```
 
 Lengths are in µm, shape is (nx,ny,nz), and input planes are indexed from
@@ -118,10 +128,13 @@ corresponding incident-only calculation. The sign is exp(+iωt), starting at
 t = dt. Use `engine="cuda"` with FP32 or FP64 CUDA tensors and CuPy for the
 fused path. `engine="torch"` works on CPU and CUDA. Engine selection is explicit.
 
-[examples/hodge.py](../examples/hodge.py) shows the alternative
-`HodgeSimulation.from_project(project)`. It validates a copy, reuses the
-project rasterizer, source samples, z CPML tables and monitor schedule, and
-returns the same raw field tensor as above. A whole external metric requires
+[examples/hodge.py](../examples/hodge.py) runs
+`Simulation(project, operator="corrected").run()`. In this initial entry
+integration, nonlocal updates use the same raw field tensor as above.
+`DifferentiableSimulation(project, operator="hodge")` binds the same samples
+for repeated evaluations. The adapter validates a copy and reuses the
+project rasterizer, source samples, z CPML tables and monitor schedule.
+A whole external metric requires
 an empty vacuum project. This adapter supports only resident, uniform cubic
 3D grids with fixed time, periodic xy, matching z PEC or equally thick z CPML
 (κ = 1), staircase dielectrics, one full soft Ex/Ey plane, and one full
@@ -140,11 +153,19 @@ selects the paper's profile (`BoundaryDescription.symmetric_cpml`, sampled at
 integer and half nodes) to reproduce published results. At normal incidence
 (0.45–0.75 µm, 0.06 µm cells) the default reflected 1.2–2.4 times less than
 the paper's profile with 4 to 16 layers.
-With zero K₀ and N₀ a PEC project reproduces `Simulation` to rounding, but
-a CPML project does not exactly: Hodge closes the outer CPML edge with PEC
-(relative difference 2e-4 with four layers, 8e-9 with ten). The raw output
-is in fs-scaled DFT units and keeps Ex and Ey on their own edges, without
-the cell-centre interpolation of standard monitors.
+### Zero-coefficient control
+
+On CPU and CUDA the identity `Fit` in `Simulation` gives bit-identical
+fields, snapshots, traces and DFTs to Yee for PEC and CPML. The raw tensor
+schedule still has an extra z node and closes the outer CPML edge with PEC.
+The project curl instead omits the outgoing difference at the last half
+cell. The CPML recurrence coefficients agree. For the FP64 plane wave in
+[the example](../examples/hodge.py), the relative L2 differences between
+the zero-fit tensor DFT and the Yee DFT were 2.8241e-15 with z PEC,
+1.8954e-4 with four CPML layers and 7.4288e-9 with ten (z span 2.52 µm
+for ten layers). The comparison multiplies the monitor result by 1e15
+to match fs quadrature. In this laterally uniform case interpolation from
+the staggered edges to the monitor centres does not change the field.
 
 ### Low-level research interface
 

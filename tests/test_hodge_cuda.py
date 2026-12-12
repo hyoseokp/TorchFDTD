@@ -1,6 +1,7 @@
 import pytest
 import torch
-from torchfdtd.hodge import HodgeGrid, HodgeSimulation, Metric, Lorentz
+from torchfdtd import DifferentiableSimulation
+from torchfdtd.hodge import HodgeGrid, Metric, Lorentz
 
 pytestmark = [pytest.mark.cuda, pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")]
 
@@ -25,16 +26,16 @@ def poles(w):
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_cuda_forward(dtype):
     g, wave, t, w = case(dtype)
-    ref = HodgeSimulation(g, wave, polarization="y")
-    cu = HodgeSimulation(g, wave.cuda(), engine="cuda", polarization="y")
-    r = ref.run(metric=Metric(1.5, t), poles=poles(w))
-    a = cu.run(metric=Metric(1.5, t.cuda()), poles=poles(tuple(v.cuda() for v in w)))
+    ref = DifferentiableSimulation(g, operator="hodge", wave=wave, polarization="y")
+    cu = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda", polarization="y")
+    r = ref(metric=Metric(1.5, t), poles=poles(w))
+    a = cu(metric=Metric(1.5, t.cuda()), poles=poles(tuple(v.cuda() for v in w)))
     assert (a.cpu() - r).norm() / r.norm() < (5e-6 if dtype == torch.float32 else 1e-13)
 
 
 def gradients(sim, t, w, option=None):
-    args = tuple(v.to(sim.device).detach().requires_grad_() for v in (t, *w))
-    out = sim.run(metric=Metric(1.5, args[0]), poles=poles(args[1:]), cuda=option)
+    args = tuple(v.to(sim.schedule().device).detach().requires_grad_() for v in (t, *w))
+    out = sim(metric=Metric(1.5, args[0]), poles=poles(args[1:]), cuda=option)
     loss = out.abs().square().sum() + out.imag.sum()
     return (out.detach(), *torch.autograd.grad(loss, args))
 
@@ -42,8 +43,8 @@ def gradients(sim, t, w, option=None):
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_transpose_cuda(dtype):
     g, wave, t, w = case(dtype)
-    ref = gradients(HodgeSimulation(g, wave, chunk=7), t, w)
-    got = gradients(HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=7), t, w)
+    ref = gradients(DifferentiableSimulation(g, operator="hodge", wave=wave, chunk=7), t, w)
+    got = gradients(DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda", chunk=7), t, w)
     for x, y in zip(ref, got):
         # Wz has norm 1.6e-5 and both FP32 paths lose ~1e-5 relatively
         # against FP64. Use an absolute floor only at that scale.
@@ -58,7 +59,7 @@ def test_reverse_cuda(trace, segments, graph):
     from torchfdtd.hodge import CUDAOptions
 
     g, wave, t, w = case(torch.double)
-    sim = HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=9)
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda", chunk=9)
     options = CUDAOptions((7, 17), trace, segments, graph)
     for k in range(3 if graph else 1):
         t = t * 0.999
@@ -68,16 +69,16 @@ def test_reverse_cuda(trace, segments, graph):
         for x, y in zip(ref[1:], got[1:]):
             a, b = x[:, 8:17], y[:, 8:17]
             assert (a - b).norm() / a.norm() < 2e-10
-        assert sim._cuda[1].last_drift < 1e-11
+        assert sim._planes._cuda[1].last_drift < 1e-11
     if graph:
-        assert any(sim._cuda[1]._graphs.values())
+        assert any(sim._planes._cuda[1]._graphs.values())
 
 
 def test_cuda_active():
     from torchfdtd.hodge import CUDAOptions
 
     g, wave, t, w = case(torch.double)
-    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
     with pytest.raises(ValueError, match="cover"):
         gradients(sim, t, w, CUDAOptions(active=(6, 18)))
     t[:, :9, :, 3:] = t[:, 15:, :, 3:] = 0
@@ -88,7 +89,7 @@ def test_cuda_active():
         torch.testing.assert_close(x[:, 9:15], y[:, 9:15], rtol=1e-10, atol=1e-12)
     # Octants on the lowest active plane would lose their coupling to the Ez half plane below it.
     with pytest.raises(ValueError, match="lowest plane"):
-        sim.run(metric=Metric(1.5, t.cuda()), cuda=CUDAOptions(active=(9, 14)))
+        sim(metric=Metric(1.5, t.cuda()), cuda=CUDAOptions(active=(9, 14)))
 
 
 def test_two_strips_intermediate_halos():
@@ -96,14 +97,14 @@ def test_two_strips_intermediate_halos():
     from torchfdtd.hodge.strips import LocalComm, ghosted, run_strips
 
     g, wave, t, w = case(torch.double)
-    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
     ref = gradients(sim, t, w, CUDAOptions((7, 17)))
     t = t.cuda().requires_grad_()
     w = tuple(v.cuda().requires_grad_() for v in w)
-    s, o, _ = Metric(1.5, t).assemble(sim)
+    s, o, _ = Metric(1.5, t).assemble(sim._planes)
     cys, inputs = [], []
     for start in (0, 3):
-        cy = HodgeSimulation(g, wave.cuda(), engine="cuda")._backend(poles(w))
+        cy = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")._planes._backend(poles(w))
         cy.ny = 7
         cys.append(cy)
 
@@ -125,7 +126,7 @@ def test_bloch_profile_adjoint():
 
     g, wave, t, _ = case(torch.double)
     g = HodgeGrid((6, 6, g.nz), g.dx, g.steps, g.source_z, g.monitor_z, g.wavelengths, g.pml)
-    data = HodgeSimulation(g, wave.cuda(), engine="cuda")._backend(None).sim
+    data = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda").schedule()
     sim = ProfiledCUDA(data, g.fit.k0, g.fit.n0, 9, dx=g.dx, sponge=0.06)
     t = t[..., :6].cuda().requires_grad_()
     profile = torch.ones((2, 2, 6, 6), device="cuda", dtype=t.dtype)
@@ -155,15 +156,15 @@ def test_inference_schedule_and_invalid_intervals():
 
     g, wave, t, _ = case(torch.float32)
     with torch.inference_mode():
-        sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+        sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
         material = Metric(1.5, t.cuda())
-        first = sim.run(metric=material)
+        first = sim(metric=material)
         assert first.abs().max() > 0
-        sim.wave.zero_()
-        assert sim.run(metric=material).count_nonzero() == 0
+        sim.schedule().wave.zero_()
+        assert sim(metric=material).count_nonzero() == 0
         for options in (CUDAOptions(reverse=(7, 17.5)), CUDAOptions(active=(True, 20))):
             with pytest.raises(ValueError, match="integer plane"):
-                sim.run(metric=material, cuda=options)
+                sim(metric=material, cuda=options)
 
 
 def test_staggered_permittivity_gradient_cuda():
@@ -172,11 +173,11 @@ def test_staggered_permittivity_gradient_cuda():
     eps = tuple(
         (1.4 + torch.rand(s, dtype=wave.dtype, generator=gen)).requires_grad_() for s in g.edge_shapes()
     )
-    cpu = HodgeSimulation(g, wave, chunk=10)
-    gpu = HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=10)
+    cpu = DifferentiableSimulation(g, operator="hodge", wave=wave, chunk=10)
+    gpu = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda", chunk=10)
 
     def grad(sim):
-        y = sim.run(epsilon=tuple(v.to(sim.device) for v in eps))
+        y = sim(epsilon=tuple(v.to(sim.schedule().device) for v in eps))
         return torch.autograd.grad(y.abs().square().sum(), eps)
 
     for a, b in zip(grad(cpu), grad(gpu)):
@@ -188,10 +189,10 @@ def test_coupled_ritz_screen(dtype):
     from torchfdtd.hodge.stability import pole_ratio
 
     g, wave, t, w = case(dtype)
-    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
-    s, o, _ = Metric(1.5, t.cuda()).assemble(sim)
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
+    s, o, _ = Metric(1.5, t.cuda()).assemble(sim._planes)
     pole = poles(tuple(v.cuda() for v in w))
-    backend = sim._backend(pole)
+    backend = sim._planes._backend(pole)
     expected = pole_ratio(g, s, o, pole, iterations=24)
     backend.active = (7, 17)
     for graph in (False, True):
@@ -206,11 +207,11 @@ def test_low_level_schedule_and_edges():
     from torchfdtd.hodge import cuda
 
     g, wave, _, _ = case(torch.double)
-    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
     data = sim.schedule()
     cy = cuda.CudaYee(data, g.fit.k0, g.fit.n0)
-    eps = tuple(sim.wave.new_full(s, 1.4) for s in g.edge_shapes())
-    expected = sim.run(epsilon=eps)
+    eps = tuple(sim.schedule().wave.new_full(s, 1.4) for s in g.edge_shapes())
+    expected = sim(epsilon=eps)
     y = cuda.run_edges(cy, *(v.reciprocal() for v in eps))
     torch.testing.assert_close(y, expected, rtol=1e-12, atol=1e-14)
     with pytest.raises(ValueError, match="positive finite"):
@@ -223,13 +224,13 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
 
     grid, wave, t, _ = case(torch.double)
     grid = replace(grid, pml=pml)
-    ref = HodgeSimulation(grid, wave, chunk=9)
-    sim = HodgeSimulation(grid, wave.cuda(), engine="cuda", chunk=9)
+    ref = DifferentiableSimulation(grid, operator="hodge", wave=wave, chunk=9)
+    sim = DifferentiableSimulation(grid, operator="hodge", wave=wave.cuda(), engine="cuda", chunk=9)
     if irregular:
         for obj in (ref, sim):
-            obj.cpml[1][2].zero_()
-            obj.cpml[3][-2].zero_()
-    cy = sim._backend(None)
+            obj.schedule().cpml[1][2].zero_()
+            obj.schedule().cpml[3][-2].zero_()
+    cy = sim._planes._backend(None)
     assert (cy.ne, cy.nh) == (ne, nh)
     state = cy.new_state(2)
     assert sum(state[k].numel() for k in ("Pex", "Pey", "Phx", "Phy")) == 2 * 2 * (ne + nh) * 6 * 7
@@ -238,8 +239,8 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
     assert all(x.is_contiguous() for v in buf.values() for x in v)
 
     def solve(obj):
-        coeff = t.to(obj.device).detach().requires_grad_()
-        y = obj.run(metric=Metric(1.5, coeff))
+        coeff = t.to(obj.schedule().device).detach().requires_grad_()
+        y = obj(metric=Metric(1.5, coeff))
         return y.detach(), torch.autograd.grad(y.abs().square().sum(), coeff)[0]
 
     for a, b in zip(solve(ref), solve(sim)):
@@ -250,7 +251,7 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
 def test_staggered_mirror_halo(axis):
     # Two ghost cells, an odd node, an even half cell and an odd half cell.
     g = HodgeGrid((11, 10, 16), 0.06, 8, 4, 12, (0.55,))
-    cy = HodgeSimulation(g, torch.ones(8, device="cuda", dtype=torch.float64), engine="cuda")._backend(None)
+    cy = DifferentiableSimulation(g, operator="hodge", wave=torch.ones(8, device="cuda", dtype=torch.float64), engine="cuda")._planes._backend(None)
     st = cy.new_state(2)
     arrays = (st["Ex"], st["Ey"], st["Ez"])
     kinds = (4, 2, 7)

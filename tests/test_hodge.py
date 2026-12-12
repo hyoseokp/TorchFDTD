@@ -274,8 +274,22 @@ def test_project_roundtrip_and_refusals():
     field = sim.run().frequency_fields[0]["fields"]
     assert field.shape == (3, 100, 2) and np.max(abs(field)) > 1e-16
     p.sources[0].kind = "point"
+    with pytest.raises(ValueError, match="sheet"):
+        DifferentiableSimulation(p, operator="corrected")
     p.monitors[0].record_flux = True
     assert Simulation(p, operator="corrected").run().frequency_fields[0]["flux"] is not None
+    p.sources[0].kind = "plane"
+    with pytest.raises(ValueError, match="full xy"):
+        DifferentiableSimulation(p, operator="hodge")
+    p = project()
+    p.monitors.append(p.monitors[0].model_copy(update={"id": "second"}))
+    with pytest.raises(ValueError, match="one enabled sheet"):
+        DifferentiableSimulation(p, operator="corrected")
+    p = project()
+    p.sources[0].size = (.3, .3, 0)
+    with pytest.raises(ValueError, match="full plane"):
+        DifferentiableSimulation(p, operator="corrected")
+    p = project()
     p.region.courant_factor = 0.99
     with pytest.raises(ValueError, match="Fit requires"):
         Simulation(p, operator="corrected")

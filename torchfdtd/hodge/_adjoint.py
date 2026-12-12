@@ -497,7 +497,7 @@ class RevRun:
 
     def backward(self, G):
         cy, S, XY, OD, W, pol = self.cy, self.S, self.XY, self.OD, self.W, self.pol
-        (a, b), Sx, Sy, Sz = self.interval, *S
+        a, b = self.interval
         cy.active = self.active
         B, P, N = self.B, cy.g.nz + 1, cy.nx
         st = self.final

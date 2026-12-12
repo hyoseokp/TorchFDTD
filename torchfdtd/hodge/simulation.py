@@ -209,10 +209,13 @@ class HodgeSimulation:
         from .cuda import CudaYee
 
         g = self.grid
+        # An inference tensor has no version counter. Never cache its CPU
+        # waveform or graph, even when the next call uses the same storage.
+        schedule = (self.wave, self.dft, *self.cpml)
+        versions = tuple((id(v), object() if v.is_inference() else v._version) for v in schedule)
         key = (
             None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
-            self.wave._version,
-            self.dft._version,
+            versions,
         )
         if self._cuda is None or self._cuda[0] != key:
             grid = SimpleNamespace(

@@ -19,11 +19,15 @@ class CUDAOptions:
     active: tuple[int, int] | None = None
 
     def apply(self, cy):
-        for interval in (self.reverse, self.active):
-            if interval is not None and (
-                not isinstance(interval, tuple)
-                or len(interval) != 2
-                or any(type(k) is not int for k in interval)
-            ):
-                raise ValueError("Provide explicit integer plane intervals")
+        if self.reverse is not None:
+            plane_interval(self.reverse)
+        if type(self.graph) is not bool:
+            raise ValueError("graph must be a boolean")
         cy.graph = self.graph
+
+
+def plane_interval(interval):
+    """Check before converting any low-level kernel argument."""
+    if not isinstance(interval, tuple) or len(interval) != 2 or any(type(k) is not int for k in interval):
+        raise ValueError("Provide explicit integer plane intervals")
+    return interval

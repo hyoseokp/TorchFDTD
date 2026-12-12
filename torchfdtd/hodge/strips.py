@@ -23,6 +23,7 @@ import torch
 
 from . import cuda as cu
 from ._adjoint import RevRun
+from .options import plane_interval
 
 GH = 2
 
@@ -189,16 +190,26 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
         not cys
         or len(cys) != len(inputs)
         or trace not in ("cpu", "auto", "device")
+        or type(segments) is not int
         or not 1 <= segments <= cys[0].g.steps
     ):
         raise ValueError("Check strip count, trace and segments")
     if active is not None:
         raise ValueError("Active-plane skipping is available on single-domain runs only")
+    interval = cu.interior_interval(cys[0]) if reverse == "auto" else plane_interval(reverse)
     for cy, (x, y, z, o, w) in zip(cys, inputs):
         with torch.cuda.device(cy.dev):
             cu._check(cy, (x, y, z), None, o, w, pol)
+        low, high = cu.interior_interval(cy)
+        if not low <= interval[0] < interval[1] <= high:
+            raise ValueError("Invalid reconstruction interval")
         if (
             cy.ny < 3 * GH
+            or x.shape[0] != inputs[0][0].shape[0]
+            or cy.nq != cys[0].nq
+            or cy.dtype != cys[0].dtype
+            or cy.dft.shape != cys[0].dft.shape
+            or (o is None) != (inputs[0][3] is None)
             or cy.nx != cys[0].nx
             or cy.ny != cys[0].ny
             or cy.g.steps != cys[0].g.steps
@@ -206,10 +217,6 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
         ):
             raise ValueError("Need matching local shapes, steps and two or more owned rows")
         cy.active = None
-    interval = cu.interior_interval(cys[0]) if reverse == "auto" else tuple(reverse)
-    low, high = cu.interior_interval(cys[0])
-    if not low <= interval[0] < interval[1] <= high:
-        raise ValueError("Invalid reconstruction interval")
     flat = []
     for Sx, Sy, Sz, OD, W in inputs:
         flat += [Sx, Sy, Sz, OD, *(W if W is not None else (None, None, None))]

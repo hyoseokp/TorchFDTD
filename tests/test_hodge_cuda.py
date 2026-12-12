@@ -143,3 +143,36 @@ def test_bloch_profile_adjoint():
         h = 1e-5
         fd = (objective(t + h * d) - objective(t - h * d)) / (2 * h)
         torch.testing.assert_close((grad * d).sum(), fd, rtol=1e-6, atol=1e-10)
+
+
+def test_inference_schedule_and_invalid_intervals():
+    from torchfdtd.hodge import CUDAOptions
+
+    g, wave, t, _ = case(torch.float32)
+    with torch.inference_mode():
+        sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+        material = Metric(1.5, t.cuda())
+        first = sim.run(metric=material)
+        assert first.abs().max() > 0
+        sim.wave.zero_()
+        assert sim.run(metric=material).count_nonzero() == 0
+        for options in (CUDAOptions(reverse=(7, 17.5)), CUDAOptions(active=(True, 20))):
+            with pytest.raises(ValueError, match="integer plane"):
+                sim.run(metric=material, cuda=options)
+
+
+def test_staggered_permittivity_gradient_cuda():
+    g, wave, _, _ = case(torch.double)
+    gen = torch.Generator().manual_seed(552)
+    eps = tuple(
+        (1.4 + torch.rand(s, dtype=wave.dtype, generator=gen)).requires_grad_() for s in g.edge_shapes()
+    )
+    cpu = HodgeSimulation(g, wave, chunk=10)
+    gpu = HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=10)
+
+    def grad(sim):
+        y = sim.run(epsilon=tuple(v.to(sim.device) for v in eps))
+        return torch.autograd.grad(y.abs().square().sum(), eps)
+
+    for a, b in zip(grad(cpu), grad(gpu)):
+        torch.testing.assert_close(a, b, atol=1e-14, rtol=1e-11)

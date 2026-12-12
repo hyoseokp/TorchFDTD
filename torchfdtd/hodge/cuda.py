@@ -22,6 +22,7 @@ import torch
 from ..cuda_bootstrap import prepare_cuda_kernels
 from ._adjoint import _Run, _RunRev, interior_interval
 from .stencils import weights
+from .options import plane_interval
 from .metrics import oct_diagonals, octant_pairs
 from ._kernels import _module, _REGCAP, _KERNELS, _RESTRICTED
 
@@ -61,7 +62,14 @@ class CudaYee:
             raise ValueError("Select the input CUDA device before constructing the solver")
         if sim.wave.requires_grad or sim.dft.requires_grad:
             raise ValueError("Source and DFT gradients require the torch engine")
-        if sim.g.n < 2 or sim.g.nz < 2 or not isinstance(chunk, int) or chunk < 1:
+        if (
+            sim.g.n < 2
+            or sim.g.nz < 2
+            or sim.g.steps < 1
+            or not 0 < sim.g.courant <= 1
+            or type(chunk) is not int
+            or chunk < 1
+        ):
             raise ValueError("Invalid CUDA grid or chunk")
         if (
             sim.wave.shape != (sim.g.steps,)
@@ -77,7 +85,10 @@ class CudaYee:
             )
         ):
             raise ValueError("Malformed CUDA time, CPML or DFT arrays")
-        if not all(0 < sim.g.spec[k] < sim.g.nz for k in ("k_src", "k_mon")):
+        if not all(
+            isinstance(sim.g.spec[k], (int, np.integer)) and 0 < sim.g.spec[k] < sim.g.nz
+            for k in ("k_src", "k_mon")
+        ):
             raise ValueError("Source and monitor must be interior nodes")
         self.dtype, self.dev = sim.dtype, sim.wave.device
         t = lambda a: torch.as_tensor(np.asarray(a), device=self.dev, dtype=self.dtype).contiguous()
@@ -361,7 +372,7 @@ def run_planes(
     if cy.graph and (segments != 1 or trace != "device"):
         raise ValueError("Graph replay requires one segment and a GPU record")
     if active is not None:
-        lo, hi = active
+        lo, hi = plane_interval(active)
         if not 0 <= lo <= hi <= cy.g.nz:
             raise ValueError("Invalid active plane range")
         for t in (OD,) + tuple(W or ()):
@@ -374,11 +385,16 @@ def run_planes(
                 raise ValueError("Active interval must cover all O and W support, including M radius")
     cy.active = active
     Wx, Wy, Wz = (None, None, None) if W is None else W
+    if not torch.is_grad_enabled():
+        # ctx.needs_input_grad can be true under no_grad for leaf inputs.
+        Sx, Sy, Sz, XY, OD, Wx, Wy, Wz = (
+            None if x is None else x.detach() for x in (Sx, Sy, Sz, XY, OD, Wx, Wy, Wz)
+        )
     if reverse is None:
         acc = _Run.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol)
     else:
         low, high = interior_interval(cy)
-        interval = (low, high) if reverse == "auto" else tuple(reverse)
+        interval = (low, high) if reverse == "auto" else plane_interval(reverse)
         a, b = interval
         if not low <= a < b <= high:
             raise ValueError(f"Use a reconstruction interval within [{low},{high}]")

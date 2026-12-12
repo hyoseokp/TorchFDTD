@@ -1,0 +1,180 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5080",
+  "torch": "2.11.0+cu128",
+  "cuda": "12.8",
+  "calibration": {
+    "nop_enqueue_us": 8.13700002618134,
+    "copy_read_write_GBs": 626.5298501961796
+  },
+  "shape": [
+    96,
+    96,
+    48
+  ],
+  "steps_per_replay": 32,
+  "median_samples": 7,
+  "sweep": [
+    {
+      "dtype": "torch.float32",
+      "setup_ms": 60.64499984495342,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 104,
+          "num_regs": 48
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 36
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 5.2717437744140625,
+          "ns_per_cell_step": 0.37240938076542485
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 4.3073601722717285,
+          "ns_per_cell_step": 0.3042828716893887
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 3.8089280128479004,
+          "ns_per_cell_step": 0.26907235695506204
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 4.004511833190918,
+          "ns_per_cell_step": 0.28288889518956206
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 3.9759039878845215,
+          "ns_per_cell_step": 0.28086796427723365
+        }
+      ]
+    },
+    {
+      "dtype": "torch.float64",
+      "setup_ms": 4.643699852749705,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 64
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 86
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 36
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 56
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 17.419679641723633,
+          "ns_per_cell_step": 1.2305704499508634
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 13.138943672180176,
+          "ns_per_cell_step": 0.9281683796197521
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 18.7139835357666,
+          "ns_per_cell_step": 1.3220033670896318
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 12.950624465942383,
+          "ns_per_cell_step": 0.9148650321919747
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 18.50499153137207,
+          "ns_per_cell_step": 1.307239640650719
+        }
+      ]
+    }
+  ],
+  "stability": [
+    {
+      "dtype": "torch.float32",
+      "steps": 60000,
+      "sample_stride": 100,
+      "peak": 1.1400493055330885,
+      "end": 1.1346750916293515
+    },
+    {
+      "dtype": "torch.float64",
+      "steps": 60000,
+      "sample_stride": 100,
+      "peak": 1.1376925376543778,
+      "end": 1.1275798139031168
+    }
+  ]
+}

@@ -716,26 +716,47 @@ class Simulation:
         self.fit = _operator_fit(operator, fit)
         _check_operator_inputs(operator, metric, poles)
         self.metric, self.poles = metric, poles
-        self._planes = None
-        if operator == "hodge" or (operator == "corrected" and not self.fit.identity):
-            from .differentiable import DifferentiableSimulation
-            self._planes = DifferentiableSimulation(self.project, operator=operator, fit=self.fit)
-            self.project = self._planes.project
+        self._filtered = operator == "hodge" or (operator == "corrected" and not self.fit.identity)
+        if self._filtered:
+            from .hodge.resident import validate_project
+            validate_project(self.project, self.fit, metric, poles)
 
     @cached_property
-    def plan(self):
-        """The resolved plan of this project (torchfdtd.plan.resolve_plan), shared with every entry point."""
+    def _project_plan(self):
         from .plan import resolve_plan
-        return resolve_plan(self.project)
+        return resolve_plan(self.project, live_oneway=self._filtered)
+
+    @property
+    def plan(self):
+        """Cache the resolved plan until the external tensor coefficients change."""
+        if "plan" in self.__dict__:
+            return self.__dict__["plan"]
+        if not self._filtered:
+            return self._project_plan
+        from .hodge.resident import coefficient_revision, operator_plan
+        key = self.operator, self.fit, coefficient_revision(self.metric, self.poles)
+        cached = self.__dict__.get("_filtered_plan")
+        if cached is None or cached[0] != key:
+            resolved = operator_plan(self._project_plan, self.operator, self.fit, self.metric, self.poles)
+            self._filtered_plan = key, resolved
+        return self._filtered_plan[1]
+
+    @plan.setter
+    def plan(self, value):
+        # Retain the assignment and deletion contract of the old cached_property.
+        self.__dict__["plan"] = value
+
+    @plan.deleter
+    def plan(self):
+        for name in ("plan", "_filtered_plan", "_project_plan"):
+            self.__dict__.pop(name, None)
 
     @property
     def plan_hash(self):
         return self.plan.plan_hash
 
     def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False):
-        """Run the project. The experimental plane adapter returns a raw complex DFT.
-
-        Yee returns a Result, or a compact MonitorResult with monitors_only=True.
+        """Return a Result, or a compact MonitorResult with monitors_only=True.
 
         The compact path skips display frames and final E/H copies. It supports
         resident Cartesian grids without tensor materials or endpoint storage.
@@ -747,10 +768,6 @@ class Simulation:
             raise TypeError('fused_ade must be a boolean.')
         if not isinstance(monitors_only, bool):
             raise TypeError('monitors_only must be a boolean.')
-        if self._planes is not None:
-            if progress is not None or cancel is not None or monitors_only or fused_ade or cuda_graph_steps != 1:
-                raise ValueError('The nonlocal plane adapter requires a fixed run without resident options.')
-            return self._planes(metric=self.metric, poles=self.poles)
         if monitors_only:
             if progress is not None:
                 raise ValueError('Frame progress callbacks require monitors_only=False.')
@@ -773,7 +790,7 @@ class Simulation:
             from .tensor_native import run_tensor
             return run_tensor(self.project, progress, cancel)
         from .endpoint_native import uses_endpoint, run_endpoint
-        if uses_endpoint(self.project.region):
+        if uses_endpoint(self.project.region) and not self._filtered:
             if monitors_only or fused_ade:
                 raise ValueError('monitors_only and fused_ade do not support endpoint storage.')
             return run_endpoint(self.project,progress,cancel)
@@ -840,6 +857,12 @@ class Simulation:
         if r.pml_dispersion == 'absorber':
             stats['absorber_faces'] = ['xyz'[a]+('_max' if s else '_min') for a, s in faces]
         g = YeeGrid(r, faces)
+        if g.pmc_upper:
+            from .boundaries import face_slices
+            slices = face_slices(r.shape, g.pmc_blocks["E"])
+            for dst, loc, (comp, _, _) in zip(g.face_inverse_permittivity, slices, g.pmc_blocks["E"]):
+                dst[:] = g._coefficient(1 / eps[loc + (comp,)])
+            eps = eps[tuple(slice(n) for n in r.shape)]
         if use_cuda:
             g.inverse_permittivity[:] = torch.as_tensor(1/(eps if eps.ndim == 4 else eps[..., None]), device='cuda', dtype=dtype)
         else:
@@ -851,23 +874,35 @@ class Simulation:
             if not use_cuda or cuda_kernel != 'fused' or r.complex_fields:
                 raise ValueError('fused_ade requires the real fused CUDA kernel.')
             stats['fused_ade'] = True
+        if self._filtered:
+            from .hodge.resident import Constitutive
+            g.constitutive = Constitutive(g, self.fit, self.metric, self.poles)
         configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
         from .run_control import StateDiagnostics, DecayDecision, source_end_time
         control = r.run_control
         diagnostics = StateDiagnostics(g) if control.auto_shutoff or control.divergence_check else None
-        source_end = source_end_time(p)
+        source_end = source_end_time(p, live_oneway=self._filtered)
         decision = DecayDecision(control, source_end, g.time_step)
         if control.auto_shutoff and not math.isfinite(source_end):
             stats['warnings'].append('Automatic decay shutoff is inactive while a continuous source is enabled.')
+        def field_location(name, loc):
+            family, comp = name[0], 'xyz'.index(name[1].lower())
+            if g.pmc_upper and any(i == n for i, n in zip(loc, r.shape)):
+                from .boundaries import face_index
+                block, index = face_index(g.pmc_blocks, r.shape, family, comp, loc)
+                return g.faces[family][block].reshape(-1), index
+            return (g.E if family == "E" else g.H), loc + (comp,)
+
         sources = {'E': [], 'H': []}
         for field, loc, values, profile in plan.source_terms:
             if isinstance(profile, np.ndarray):
                 profile = torch.tensor(profile, device='cuda', dtype=g.E.dtype) if use_cuda else profile.astype(g.E.dtype)
             values = torch.tensor(values, device='cuda', dtype=dtype) if use_cuda else values.astype(g.E.real.dtype)
-            sources[field[0]].append((values, loc, 'xyz'.index(field[1].lower()), profile))
-        monitors = [(m, index_at(m.center, r, m.component), 'xyz'.index(m.component[1].lower())) for m in p.monitors if m.enabled and m.kind=='point']
+            sources[field[0]].append((values, *field_location(field, loc), profile))
+        monitors = [field_location(m.component, index_at(m.center, r, m.component))
+                    for m in p.monitors if m.enabled and m.kind=='point']
         frequency_monitors=[FrequencyPlane(g,p.resolved_monitor(m)) for m in p.monitors if m.enabled and m.kind=='field']
         frequency_updates=FrequencyUpdates(frequency_monitors)
         plan.verify_planes(frequency_monitors)
@@ -881,10 +916,9 @@ class Simulation:
         tfsf=TfsfInjection([g],counter,fused=use_cuda and cuda_kernel=='fused')
 
         def inject(family):
-            field=g.E if family=='E' else g.H
-            for values, loc, component, profile in sources[family]:
+            for values, field, loc, profile in sources[family]:
                 value = values.index_select(0, counter)[0] if use_cuda else values[counter[0]]
-                field[loc+(component,)] += value if profile is None else value*profile
+                field[loc] += value if profile is None else value*profile
             tfsf.inject(family)
 
         def step():
@@ -894,7 +928,7 @@ class Simulation:
             inject('H')
             frequency_updates.update(counter)
             if monitors:
-                values = [(g.E if m.component[0] == 'E' else g.H)[loc+(comp,)] for m,loc,comp in monitors]
+                values = [field[loc] for field, loc in monitors]
                 if use_cuda:
                     traces.index_copy_(0, counter, torch.stack(values).reshape(1, -1))
                 else:
@@ -911,6 +945,8 @@ class Simulation:
             graph = CudaStepGraphs(step, states, r.steps, cuda_graph_steps)
         axis = 'xyz'.index(r.slice_axis)
         plane_index = index_at(tuple(r.slice_position if i == axis else 0 for i in range(3)), r, r.field)[axis]
+        if g.pmc_upper:
+            plane_index = min(plane_index, r.shape[axis] - 1)
         component = 'xyz'.index(r.field[1].lower())
         display_indices = None
         if not monitors_only and r.mesh_type != 'uniform':
@@ -919,7 +955,7 @@ class Simulation:
                 if i == axis: continue
                 count = min(256, r.base_shape[i])
                 pixels = (np.arange(count)+.5)*r.actual_size[i]/count-r.actual_size[i]/2
-                nearest = np.abs(coords[:,None]-pixels).argmin(axis=0)
+                nearest = np.abs(coords[:r.shape[i],None]-pixels).argmin(axis=0)
                 display_indices.append(torch.as_tensor(nearest,device='cuda') if use_cuda else nearest)
         def host(a):
             return a.detach().cpu().numpy().copy() if use_cuda else np.asarray(a).copy()
@@ -1025,12 +1061,31 @@ class Simulation:
                      epsilon_definition=interface_plan.metadata['epsilon_image'] if interface_plan is not None else 'instantaneous relative permittivity (epsilon-infinity for dispersive cells)',
                      boundaries=r.boundaries.model_dump(), bloch_phase=r.bloch_phase,
                      units='geometry: um; time: s; E/H: reduced fields; Bloch phase: rad', engine='TorchFDTD Yee/CPML on fdtd grid')
+        if self._filtered:
+            stats["engine"] = f"TorchFDTD resident {self.operator}/CPML"
+            if self.metric is not None:
+                stats["epsilon_definition"] = "Project background only. The external metric supplies the electric update."
+            if self.poles is not None:
+                stats["material_update"] = "lossless staggered Lorentz"
+                stats["dispersive_samples"] = 3 * math.prod(r.shape) * len(self.poles.coefficients)
         frequency_results = [m.result(reduce_flux=monitors_only) for m in frequency_monitors]
         if frequency_results:
             signature=run_signature(p,completed)
+            if self._filtered:
+                from .plan import _digest
+                signature = _digest((signature, self.operator, stats["fit"]))
             for m in frequency_results:m['run_signature']=signature
         if monitors_only:
             return MonitorResult(p, stats, host(traces[:completed]),
                                  np.arange(1, completed+1)*g.time_step, frequency_results)
+        endpoints = None
+        if g.pmc_upper or g.pmc_lower:
+            endpoints = {f + "_upper": (np.concatenate([host(a).ravel() for a in blocks])
+                                         if blocks else np.empty(0, dtype=e.dtype))
+                         for f, blocks in g.faces.items()}
+            if not all(np.isfinite(a).all() for a in endpoints.values()):
+                raise FloatingPointError("Non-finite PMC endpoint fields detected.")
+            stats["endpoint_view"] = "Volume fields and plots crop upper faces. endpoint_fields retains them."
+            stats["endpoint_blocks"] = g.pmc_blocks
         return Result(p, stats, np.array(frames), np.array(frame_steps), eps_plane,
-                      host(traces[:completed]), np.arange(1,completed+1)*g.time_step, e,h,frequency_results)
+                      host(traces[:completed]), np.arange(1,completed+1)*g.time_step, e,h,frequency_results, endpoints)

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import pi
 
 import torch
@@ -12,7 +12,7 @@ from torch.utils.checkpoint import checkpoint
 from ..boundaries import BoundaryDescription
 from ..solver import C0
 from .options import CUDAOptions
-from .metrics import Metric, Lorentz, electric, current, advance_poles
+from .metrics import Metric, Lorentz, electric, current, advance_poles, check_edges, edge_shapes, tensor_versions
 from .stability import check_poles
 from .stencils import Fit, GENERAL, filtered
 
@@ -59,12 +59,16 @@ class HodgeGrid:
         return self.shape[2]
 
     @property
+    def open_cpml(self):
+        # The paper grid closes both ends with PEC, even behind its PML.
+        return self.pml > 0 and self.pml_profile == "default"
+
+    @property
     def dt_s(self):
         return self.courant * self.dx * 1e-6 / C0
 
     def edge_shapes(self, batch=1):
-        x, y, z = self.shape
-        return tuple((batch, k, y, x) for k in (z + 1, z + 1, z))
+        return edge_shapes(self.shape, batch)
 
     def cpml(self, device, dtype, *, description=None):
         """Get node and half-plane recurrences from the common boundary module."""
@@ -77,14 +81,19 @@ class HodgeGrid:
         return tuple(torch.as_tensor(x, device=device, dtype=dtype)[:, None, None] for x in tables)
 
 
-def _pec(x):
-    return pad(x[:, 1:-1], (0, 0, 0, 0, 1, 1))
+def _pec(x, open_cpml=False):
+    # The extra upper node is absent on the project grid. A project PML
+    # retains the lower node and omits only the out-of-domain derivative.
+    lo = int(not open_cpml)
+    return pad(x[:, lo:-1], (0, 0, 0, 0, lo, 1))
 
 
-def curl_e(e, psi=None, ab=None):
+def curl_e(e, psi=None, ab=None, *, open_cpml=False):
     """Forward edge incidence. CPML stretches only the z differences."""
     x, y, z = e
     dy, dx = y.diff(dim=1), x.diff(dim=1)
+    if open_cpml:
+        dy, dx = _pec(dy, True), _pec(dx, True)
     if psi is not None:
         b, a = ab
         psi = (b * psi[0] + a * dy, b * psi[1] + a * dx)
@@ -95,8 +104,8 @@ def curl_e(e, psi=None, ab=None):
     )
 
 
-def curl_h(h, psi=None, ab=None):
-    """Transpose incidence on the PEC subspace."""
+def curl_h(h, psi=None, ab=None, *, open_cpml=False):
+    """Backward incidence on the active nodes."""
     x, y, z = h
     dy, dx = (pad(u.diff(dim=1), (0, 0, 0, 0, 1, 1)) for u in (y, x))
     if psi is not None:
@@ -105,8 +114,8 @@ def curl_h(h, psi=None, ab=None):
         dy, dx = dy + psi[0], dx + psi[1]
     return (
         (
-            _pec(z - z.roll(1, -2) - dy),
-            _pec(dx - (z - z.roll(1, -1))),
+            _pec(z - z.roll(1, -2) - dy, open_cpml),
+            _pec(dx - (z - z.roll(1, -1)), open_cpml),
             y - y.roll(1, -1) - (x - x.roll(1, -2)),
         ),
         psi,
@@ -159,13 +168,6 @@ class _PlaneSchedule:
     def _tapered(self, taper):
         return (self._dft if taper is None else self._dft * taper.cpu()[:, None, None]).to(self.wave)
 
-    def _check_edges(self, edges):
-        if len(edges) != 3 or edges[0].ndim != 4 or edges[0].shape[0] == 0:
-            raise ValueError("Supply three staggered edge tensors (B,z,y,x)")
-        for x, shape in zip(edges, self.grid.edge_shapes(edges[0].shape[0])):
-            if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
-                raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
-
     def apply(
         self,
         *,
@@ -186,6 +188,10 @@ class _PlaneSchedule:
             poles.validate(self)
             if poles.weights[0].shape != scales[0].shape:
                 raise ValueError("Pole batch must match the material")
+            if self.grid.pml_profile == "default":
+                x, y, z = poles.weights
+                keep_lower = self.grid.open_cpml
+                poles = replace(poles, weights=(_pec(x, keep_lower), _pec(y, keep_lower), z))
             if self.engine != "cuda":
                 check_poles(self.grid, scales, pairs, poles, upper)
         if self.engine == "cuda":
@@ -229,6 +235,7 @@ class _PlaneSchedule:
             courant=g.courant,
             steps=g.steps,
             dt_s=g.dt_s,
+            open_cpml=g.open_cpml,
             spec=dict(k_src=g.source_z, k_mon=g.monitor_z),
         )
         return SimpleNamespace(
@@ -242,7 +249,7 @@ class _PlaneSchedule:
         # An inference tensor has no version counter. Never cache its CPU
         # waveform or graph, even when the next call uses the same storage.
         schedule = (self.wave, self.dft, *self.cpml)
-        versions = tuple((id(v), object() if v.is_inference() else v._version) for v in schedule)
+        versions = tensor_versions(schedule)
         key = (
             None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
             versions,
@@ -256,7 +263,7 @@ class _PlaneSchedule:
         return self._cuda[1]
 
     def _diagonal(self, epsilon):
-        self._check_edges(epsilon)
+        check_edges(epsilon, self.grid.shape, self.device, self.dtype)
         with torch.no_grad():
             extrema = torch.stack([torch.stack(torch.aminmax(x)) for x in epsilon])
             if not torch.isfinite(extrema).all() or extrema.min() < 1:
@@ -283,20 +290,20 @@ class _PlaneSchedule:
         def advance(lo, hi, state):
             e, h, pe, ph, acc, pj = state
             for n in range(lo, hi):
-                u, pe = curl_h(h, pe, self.cpml[:2])
+                u, pe = curl_h(h, pe, self.cpml[:2], open_cpml=g.open_cpml)
                 if pj:
                     u = current(u, pj, poles)
-                    u = (_pec(u[0]), _pec(u[1]), u[2])
+                    u = (_pec(u[0], g.open_cpml), _pec(u[1], g.open_cpml), u[2])
                 e = _add(e, electric(u, scales, g.fit, pairs), g.courant)
                 src = self.wave[n] * self.sheet
                 e = (
-                    _pec(e[0]) + (src if self.polarization == "x" else 0),
-                    _pec(e[1]) + (src if self.polarization == "y" else 0),
+                    _pec(e[0], g.open_cpml) + (src if self.polarization == "x" else 0),
+                    _pec(e[1], g.open_cpml) + (src if self.polarization == "y" else 0),
                     e[2],
                 )
                 if pj:
                     pj = advance_poles(e, pj, poles, g.courant)
-                v, ph = curl_e(e, ph, self.cpml[2:])
+                v, ph = curl_e(e, ph, self.cpml[2:], open_cpml=g.open_cpml)
                 h = _add(h, filtered(v, g.fit.n0), -g.courant)
                 mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)
                 acc = acc + dft[n][None, :, :, None, None, None] * mon[:, None, None]

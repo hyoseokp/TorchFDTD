@@ -26,7 +26,35 @@ SOFTWARE.
 from ..cuda_bootstrap import prepare_cuda_kernels
 import torch
 
-_SRC = r"""
+# The tensor and resident CUDA layouts differ in strides and boundary conditions.
+# Both use this unrolled polynomial with their own neighbour accessor.
+_STENCIL_SUM = r"""
+__device__ __forceinline__ bool center_only(const REAL* w) {
+    return w[1] == 0 && w[2] == 0 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0;
+}
+template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(REAL s, const Read& read, const REAL* w) {
+    // unit (dk, dj, di) of the axis p and of the transverse a = p + 1, b = p + 2 (x, y, z cyclic)
+    constexpr int pk = AX == 2, pj = AX == 1, pi = AX == 0;
+    constexpr int ak = AX == 1, aj = AX == 0, ai = AX == 2;
+    constexpr int bk = AX == 0, bj = AX == 2, bi = AX == 1;
+    const REAL w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4], w5 = w[5], w6 = w[6];
+    #pragma unroll
+    for (int sg = -1; sg <= 1; sg += 2) {
+        s += w1 * read(sg*pk, sg*pj, sg*pi);
+        s += w2 * read(2*sg*pk, 2*sg*pj, 2*sg*pi);
+        s += w3 * (read(sg*ak, sg*aj, sg*ai) + read(sg*bk, sg*bj, sg*bi));
+        s += w4 * (read(2*sg*ak, 2*sg*aj, 2*sg*ai) + read(2*sg*bk, 2*sg*bj, 2*sg*bi));
+        #pragma unroll
+        for (int sh = -1; sh <= 1; sh += 2) {
+            s += w5 * (read(sg*pk + sh*ak, sg*pj + sh*aj, sg*pi + sh*ai) + read(sg*pk + sh*bk, sg*pj + sh*bj, sg*pi + sh*bi));
+            s += w6 * read(sg*ak + sh*bk, sg*aj + sh*bj, sg*ai + sh*bi);
+        }
+    }
+    return s;
+}
+"""
+
+_SRC = _STENCIL_SUM + r"""
 #define IDX(b,k,j,i) ((((long long)(b)*Kp + (k))*NY + (j))*N + (i))
 __device__ __forceinline__ int wrap(int a, int n) { return a < 0 ? a + n : (a >= n ? a - n : a); }
 __device__ __forceinline__ REAL at(const REAL* u, int b, int k, int j, int i, int Kp, int N, int NY) {
@@ -47,34 +75,17 @@ template <class A> __device__ __forceinline__ REAL spt(const A& u, long long c0,
 }
 // 25-point stencil along axis AX (0 x, 1 y, 2 z); a, b the transverse axes. w: c, p1, p2, t1, t2, pt, tt.
 template <int AX, class A> __device__ __forceinline__ REAL stencil_t(const A& u, int b, int k, int j, int i, int Kp, int N, int NY, const REAL* w) {
-    // unit (dk, dj, di) of the axis p and of the transverse a = p + 1, b = p + 2 (x, y, z cyclic)
-    constexpr int pk = AX == 2, pj = AX == 1, pi = AX == 0;
-    constexpr int ak = AX == 1, aj = AX == 0, ai = AX == 2;
-    constexpr int bk = AX == 0, bj = AX == 2, bi = AX == 1;
     const long long c0 = IDX(b, k, j, i);
-    const REAL w0 = w[0];
-    REAL s = w0 * u(c0);
-    const REAL w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4], w5 = w[5], w6 = w[6];
-    if (w1 == 0 && w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0 && w6 == 0) return s;   // plain Yee
+    // Keep the tensor kernel's original evaluation order for the paper fit.
+    // A local filter needs neither the offsets nor the neighbouring reads.
+    const REAL center = w[0] * u(c0);
+    if (center_only(w)) return center;
     const int PS = NY * N;
     int ox[5], oy[5];
     #pragma unroll
     for (int d = -2; d <= 2; ++d) { ox[d + 2] = wrap(i + d, N) - i; oy[d + 2] = (wrap(j + d, NY) - j) * N; }
-    #define SP(dk, dj, di) spt(u, c0, k, Kp, PS, oy, ox, dk, dj, di)
-    #pragma unroll
-    for (int sg = -1; sg <= 1; sg += 2) {
-        s += w1 * SP(sg*pk, sg*pj, sg*pi);
-        s += w2 * SP(2*sg*pk, 2*sg*pj, 2*sg*pi);
-        s += w3 * (SP(sg*ak, sg*aj, sg*ai) + SP(sg*bk, sg*bj, sg*bi));
-        s += w4 * (SP(2*sg*ak, 2*sg*aj, 2*sg*ai) + SP(2*sg*bk, 2*sg*bj, 2*sg*bi));
-        #pragma unroll
-        for (int sh = -1; sh <= 1; sh += 2) {
-            s += w5 * (SP(sg*pk + sh*ak, sg*pj + sh*aj, sg*pi + sh*ai) + SP(sg*pk + sh*bk, sg*pj + sh*bj, sg*pi + sh*bi));
-            s += w6 * SP(sg*ak + sh*bk, sg*aj + sh*bj, sg*ai + sh*bi);
-        }
-    }
-    #undef SP
-    return s;
+    auto read = [&](int dk, int dj, int di) { return spt(u, c0, k, Kp, PS, oy, ox, dk, dj, di); };
+    return stencil_sum<AX>(center, read, w);
 }
 template <class A> __device__ __forceinline__ REAL stencil_a(const A& u, int b, int k, int j, int i, int Kp, int N, int NY, int p, const REAL* w) {
     return p == 0 ? stencil_t<0>(u, b, k, j, i, Kp, N, NY, w) : p == 1 ? stencil_t<1>(u, b, k, j, i, Kp, N, NY, w)
@@ -96,6 +107,7 @@ extern "C" __global__ void f3(int B, int P, int N, int NY, const REAL* __restric
     if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
       long long n1 = (((long long)b*P + k + 1)*NY + j)*N + i, n0 = (((long long)b*P + k)*NY + j)*N + i;
       REAL dey = Ey[n1] - Ey[n0], dex = Ex[n1] - Ex[n0];
+      if (OPEN_CPML && k == Q - 1) dey = dex = 0;
       REAL px = 0, py = 0;
       if (ah[k] != 0 && rows[k] >= 0) {
         long long slot = (((long long)b*rows[Q] + rows[k])*NY + j)*N + i;
@@ -148,9 +160,9 @@ extern "C" __global__ void a3b(int B, int P, int N, int NY, REAL* __restrict__ E
       REAL sx = cbz[id] - cbz[IDX(b,k,wrap(j-1, NY),i)];
       REAL sy = cbz[IDX(b,k,j,wrap(i-1,N))] - cbz[id];
       { int Kq = Q;
-        if (k - 1 >= 0) { long long m = (((long long)b*Kq + k - 1)*NY + j)*N + i; bool c = ah[k - 1] != 0;
+        if (k - 1 >= 0 && k - 1 < Q - OPEN_CPML) { long long m = (((long long)b*Kq + k - 1)*NY + j)*N + i; bool c = ah[k - 1] != 0;
                           sx += c ? dbex[m] : cby[m]; sy += c ? dbey[m] : -cbx[m]; }
-        if (k < Q)      { long long m = (((long long)b*Kq + k)*NY + j)*N + i;     bool c = ah[k] != 0;
+        if (k < Q - OPEN_CPML) { long long m = (((long long)b*Kq + k)*NY + j)*N + i;     bool c = ah[k] != 0;
                           sx -= c ? dbex[m] : cby[m]; sy -= c ? dbey[m] : -cbx[m]; } }
       if (k == km) {
         for (int f = 0; f < F; ++f) {
@@ -188,7 +200,7 @@ extern "C" __global__ void a2c(int B, int P, int N, int NY, REAL dt, const REAL*
         oy = (REAL)0.25 * (XYQ(0,j,i) * vx + XYQ(1,j,i) * VX(j,i-1) + XYQ(2,j+1,i) * VX(j+1,i) + XYQ(3,j+1,i) * VX(j+1,i-1));
         #undef XYQ
       }
-      bool in = (k > 0 && k < P - 1);
+      bool in = ((OPEN_CPML || k > 0) && k < P - 1);
       gbx[id] = in ? Sx[id] * kx_t + ox : (REAL)0;
       gby[id] = in ? Sy[id] * ky_t + oy : (REAL)0;
       if (gd) {
@@ -302,7 +314,7 @@ extern "C" __global__ void o3a(int B, int P, int N, int NY, const REAL* __restri
     GRID_IDX_R
     REAL ox, oy, oz;
     apply_o3(OD, vx, vy, vz, b, k, j, i, P, N, NY, &ox, &oy, &oz);
-    if (k > 0 && k < P - 1) { PN(gbx,k,j,i) += sv * ox; PN(gby,k,j,i) += sv * oy; }
+    if ((OPEN_CPML || k > 0) && k < P - 1) { PN(gbx,k,j,i) += sv * ox; PN(gby,k,j,i) += sv * oy; }
     if (k < P - 1) QN(gbz,k,j,i) += sv * oz;
     REAL vxe[2], gxe[2], vye[2], gye[2], vze[2], gze[2];
     const O3Idx o = o3idx(b, k, j, i, P, N, NY);
@@ -508,11 +520,10 @@ extern "C" __global__ void fe1(int B, int P, int N, int NY, const REAL* __restri
     bool pq = JSx != nullptr && k >= K0 && k <= K1;
     { int Kp = P; long long id = IDX(b,k,j,i);
       REAL vx = 0, vy = 0;
-      if (k > 0 && k < P - 1) {
-        int Kq = Q;
-        REAL hy1 = Hy[(((long long)b*Kq + k)*NY + j)*N + i], hy0 = Hy[(((long long)b*Kq + k - 1)*NY + j)*N + i];
-        REAL hx1 = Hx[(((long long)b*Kq + k)*NY + j)*N + i], hx0 = Hx[(((long long)b*Kq + k - 1)*NY + j)*N + i];
-        REAL dhy = hy1 - hy0, dhx = hx1 - hx0;
+      if ((OPEN_CPML || k > 0) && k < P - 1) {
+        long long h = (((long long)b*Q + k)*NY + j)*N + i;
+        REAL dhy = k ? Hy[h] - Hy[h-NY*N] : (REAL)0;
+        REAL dhx = k ? Hx[h] - Hx[h-NY*N] : (REAL)0;
         REAL px = 0, py = 0;
         if (ae[k] != 0 && rows[k] >= 0) {
         long long slot = (((long long)b*rows[P] + rows[k])*NY + j)*N + i;
@@ -543,7 +554,7 @@ extern "C" __global__ void fe2(int B, int P, int N, int NY, REAL dt, REAL* __res
     REAL o3x = 0, o3y = 0, o3z = 0;
     if (o3) apply_o3(OD, gx, gy, gz, b, k, j, i, P, N, NY, &o3x, &o3y, &o3z);
     { int Kp = P; long long id = IDX(b,k,j,i);
-      if (k > 0 && k < P - 1) {
+      if ((OPEN_CPML || k > 0) && k < P - 1) {
         REAL ox = o3x, oy = o3y;
         if (XY != nullptr) {
           long long q0 = (((long long)b*P + k)*4)*NY*N;
@@ -646,12 +657,12 @@ _REGCAP = {
 }
 
 
-def _module(dtype, cap=None):
+def _module(dtype, cap=None, *, open_cpml=False):
     cp = prepare_cuda_kernels()
-    key = (torch.cuda.current_device(), str(dtype), cap)
+    key = (torch.cuda.current_device(), str(dtype), cap, open_cpml)
     if key not in _MOD:
         real = "double" if dtype == torch.float64 else "float"
-        opts = ("--std=c++14",) + (
+        opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}") + (
             () if cap is None or dtype == torch.float64 else (f"--maxrregcount={cap}",)
         )
         _MOD[key] = cp.RawModule(code=_SRC.replace("REAL", real), options=opts)

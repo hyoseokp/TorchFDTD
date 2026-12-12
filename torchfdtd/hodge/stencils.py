@@ -8,7 +8,10 @@ from itertools import product
 from math import comb, isfinite, isclose
 
 import numpy as np
+import torch
 from torch.nn.functional import pad
+
+from ..boundaries import is_nodal
 
 
 def symbol(c, p, a, b):
@@ -39,14 +42,26 @@ def weights(c):
     )
 
 
-def _shift(x, axis, offset):
-    if axis != 2:
-        return x.roll(-offset, -1 - axis)
-    n = x.shape[1]
-    return pad(x, (0, 0, 0, 0, 2, 2))[:, 2 + offset : 2 + offset + n]
+def _shift(x, axis, offset, wrap=None):
+    """Neighbour in (B,z,y,x). Cut outside open faces and phase a Bloch seam once."""
+    if wrap is None:
+        if axis != 2:
+            return x.roll(-offset, -1 - axis)
+        n = x.shape[1]
+        return pad(x, (0, 0, 0, 0, 2, 2))[:, 2 + offset : 2 + offset + n]
+    dim = -1 - axis
+    y = x.roll(-offset, dim)
+    phase = wrap.get(axis, 0)
+    if phase != 1:
+        edge = y.narrow(dim, -offset if offset > 0 else 0, abs(offset))
+        if not phase:
+            edge.zero_()
+        else:
+            edge.mul_(phase if offset > 0 else 1 / phase)
+    return y
 
 
-def stencil(x, c, axis):
+def stencil(x, c, axis, *, wrap=None):
     """Apply a self-adjoint 25-point component filter to (B,z,y,x)."""
     if not 0 <= axis < 3:
         raise ValueError("axis must be 0, 1 or 2")
@@ -56,19 +71,62 @@ def stencil(x, c, axis):
     a, b = (axis + 1) % 3, (axis + 2) % 3
     out = w[0] * x
     for sign in (-1, 1):
-        u = _shift(x, axis, sign)
-        v = _shift(x, a, sign)
-        out = out + w[1] * u + w[2] * _shift(x, axis, 2 * sign)
-        out = out + w[3] * (v + _shift(x, b, sign))
-        out = out + w[4] * (_shift(x, a, 2 * sign) + _shift(x, b, 2 * sign))
+        u = _shift(x, axis, sign, wrap)
+        v = _shift(x, a, sign, wrap)
+        out = out + w[1] * u + w[2] * _shift(x, axis, 2 * sign, wrap)
+        out = out + w[3] * (v + _shift(x, b, sign, wrap))
+        out = out + w[4] * (_shift(x, a, 2 * sign, wrap) + _shift(x, b, 2 * sign, wrap))
         for other in (-1, 1):
-            out = out + w[5] * (_shift(u, a, other) + _shift(u, b, other))
-            out = out + w[6] * _shift(v, b, other)
+            out = out + w[5] * (_shift(u, a, other, wrap) + _shift(u, b, other, wrap))
+            out = out + w[6] * _shift(v, b, other, wrap)
     return out
 
 
-def filtered(vector, coefficients):
-    return tuple(stencil(x, coefficients, i) for i, x in enumerate(vector))
+def _mirror(x, family, component, walls):
+    """Extend a weighted curl by its two ghost samples on each mirror axis.
+
+    PMC keeps the end node, while an antisymmetric upper node is an
+    omitted zero. Nodal and half-cell components have opposite parity.
+    """
+    window = [slice(None)] * 4
+    for axis, low, high in walls:
+        dim = -axis - 1
+        node = int(is_nodal(family, component, axis))
+        n = x.shape[dim]
+        if node and high == -1:
+            x = torch.cat((x, torch.zeros_like(x.narrow(dim, 0, 1))), dim=dim)
+        count = min(2, x.shape[dim] - node)
+        parity = 1 if node else -1
+        parts = [x]
+        if low:
+            parts.insert(0, x.narrow(dim, node, count).flip(dim) * (low * parity))
+        if high:
+            start = x.shape[dim] - node - count
+            parts.append(x.narrow(dim, start, count).flip(dim) * (high * parity))
+        start = count if low else 0
+        window[dim] = slice(start, start + n)
+        x = torch.cat(parts, dim=dim)
+    return x, tuple(window)
+
+
+def filtered(vector, coefficients, *, wrap=None, mirrors=(), family="E"):
+    if not mirrors or not any(coefficients):
+        return tuple(stencil(x, coefficients, i, wrap=wrap) for i, x in enumerate(vector))
+    out = []
+    for i, x in enumerate(vector):
+        extended, window = _mirror(x, family, i, mirrors)
+        out.append(stencil(extended, coefficients, i, wrap=wrap)[window])
+    return tuple(out)
+
+
+@lru_cache(maxsize=64)
+def taps(c, axis):
+    """Infinite-lattice offsets for sparse incident surfaces, from the actual stencil."""
+    impulse = torch.zeros((1, 5, 5, 5), dtype=torch.float64, device="cpu")
+    impulse[0, 2, 2, 2] = 1
+    kernel = stencil(impulse, c, axis)[0].numpy()
+    return tuple(((int(i)-2, int(j)-2, int(k)-2), kernel[k, j, i])
+                 for k, j, i in zip(*np.nonzero(kernel)))
 
 
 @lru_cache(maxsize=128)
@@ -145,7 +203,9 @@ class Fit:
         if not isfinite(dx) or dx <= 0 or not 1 <= index <= self.max_index + 1e-6:
             raise ValueError(f"Check dx and the fitted index range [1, {self.max_index}]")
         lower = dx * max(self.min_vacuum_cells, self.min_medium_cells * index)
-        if not len(wavelengths) or any(not isfinite(v) or v < lower * (1 - 1e-7) for v in wavelengths):
+        if wavelengths is not None and (
+            not len(wavelengths) or any(not isfinite(v) or v < lower * (1 - 1e-7) for v in wavelengths)
+        ):
             raise ValueError(f"Outside fit band, need vacuum wavelength >= {lower:g} um at n={index:g}")
 
     def cfl(self, local_upper=1.0):

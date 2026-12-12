@@ -146,14 +146,22 @@ def test_tfsf_incident_energy_is_checked_and_delayed_drive_cannot_stop():
         fdtd.set_backend('numpy');fdtd.backend.float=np.float64;torch.set_default_dtype(old)
 
 
-def test_tfsf_sphere_mie_reference_and_measured_scattering():
+@pytest.mark.parametrize("operator", ["yee", "corrected"])
+def test_tfsf_sphere_mie_reference_and_measured_scattering(operator):
     from examples.tfsf_sphere import mie_cross_section,make_project,evaluate
     wavelengths=np.array([1.3,1.55,1.8]);radius=.001;m=1.5
     rayleigh=8*np.pi/3*(2*np.pi/wavelengths)**4*radius**6*((m*m-1)/(m*m+2))**2
     np.testing.assert_allclose(mie_cross_section(wavelengths,radius,m),rayleigh,rtol=1e-5)
     np.testing.assert_array_equal(mie_cross_section(wavelengths,.3,1),0)
     if not torch.cuda.is_available():pytest.skip('CUDA unavailable for sphere integration')
-    p=make_project(.05,'cuda');sample=Simulation(p).run();p.structures=[];ref=Simulation(p).run()
+    p = make_project(.05, "cuda")
+    if operator == "corrected":
+        from torchfdtd.hodge import GENERAL
+        p.region.courant_factor = GENERAL.courant * np.sqrt(3)
+        p.region.steps = int(np.ceil(120e-15 / p.region.time_step))
+    sample = Simulation(p, operator=operator).run()
+    p.structures = []
+    ref = Simulation(p, operator=operator).run()
     report=evaluate(sample,ref)
     assert report['max_relative_error']<.025
     assert report['max_empty_box_cross_section_um2']<1e-9

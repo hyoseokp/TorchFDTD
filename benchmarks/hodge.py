@@ -98,7 +98,7 @@ def sweep(n, dtype):
         cy.block = cuda.BLOCK
         graphs, samples = [], []
         for cap in (40, 48, 56, 64, None):
-            cy.k["fe2"] = _module(dtype, cap).get_function("fe2")
+            cy.k["fe2"] = _module(dtype, cap, open_cpml=cy.open_cpml).get_function("fe2")
             graph = capture(advance)
             clear()
             graph.replay()

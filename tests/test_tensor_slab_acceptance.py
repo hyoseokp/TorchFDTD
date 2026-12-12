@@ -6,6 +6,9 @@ collected as gate evidence. The oracle is the per-eigenpolarization
 transfer-matrix transmission of docs/TENSOR_CPML_SLAB_ACCEPTANCE.md; the
 benchmark's CRITERIA are not restated here.
 """
+import multiprocessing
+from concurrent.futures import ProcessPoolExecutor
+
 import numpy as np
 import pytest
 import torch
@@ -22,10 +25,18 @@ def test_transfer_matrix_oracle_limits():
     assert all(np.angle(v) < 0 for v in oracle(weak)[0])
 
 
+def _run_slab_meshes():
+    torch.set_num_threads(1)
+    return [run(dz, gradient=(i == 0)) for i, dz in enumerate(SPEC['normal_meshes_um'])]
+
+
 @CUDA
 def test_birefringent_slab_channels_refine_toward_transfer_matrix_and_index_vjp():
-    torch.set_num_threads(1)
-    coarse, fine = (run(dz, gradient=(i == 0)) for i, dz in enumerate(SPEC['normal_meshes_um']))
+    # reset_peak_memory_stats() includes live tensors from other tests in this
+    # process. Measure both meshes in one fresh CUDA process so the peak and
+    # the solver's reservation cover the same workload.
+    with ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context('spawn')) as pool:
+        coarse, fine = pool.submit(_run_slab_meshes).result()
     checks = dict(
         coarse_accuracy=coarse['channel_vector_relative_error'] <= CRITERIA['coarse_channel_vector_relative_error_max'],
         fine_accuracy=fine['channel_vector_relative_error'] <= CRITERIA['fine_channel_vector_relative_error_max'],

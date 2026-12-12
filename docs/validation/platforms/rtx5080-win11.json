@@ -1,0 +1,24 @@
+{
+  "platform_id": "rtx5080-win11",
+  "record_version": 1,
+  "recorded_at": "2026-12-12T11:56:03+00:00",
+  "os": "Windows-10-10.0.22631-SP0",
+  "machine": "AMD64",
+  "python": "3.11.9",
+  "python_executable": "<user home>\\<validation>\\venvs\\g8-cuda\\Scripts\\python.exe",
+  "torch": "2.11.0+cu128",
+  "cupy": "13.6.0",
+  "numpy": "2.4.6",
+  "cuda_runtime": "12.8",
+  "torch_cuda_available": true,
+  "driver": "617.42",
+  "gpus": [
+    {
+      "index": 0,
+      "name": "NVIDIA GeForce RTX 5080",
+      "compute_capability": "12.0",
+      "total_memory_bytes": 17066033152,
+      "free_memory_bytes_at_record": 15712911360
+    }
+  ]
+}

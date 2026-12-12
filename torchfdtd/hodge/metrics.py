@@ -138,7 +138,7 @@ class Lorentz:
             raise ValueError("Positive lossless poles require dt*omega0 < 2")
         if len(self.m) != 6 or not all(map(isfinite, self.m)):
             raise ValueError("M requires six finite coefficients")
-        if not all((torch.isfinite(w) & (w >= 0)).all() for w in self.weights):
+        if not torch.stack([(torch.isfinite(w) & (w >= 0)).all() for w in self.weights]).all():
             raise ValueError("Need finite, nonnegative pole weights")
 
 

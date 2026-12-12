@@ -198,7 +198,7 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
     for cy, (x, y, z, o, w) in zip(cys, inputs):
         with torch.cuda.device(cy.dev):
             cu._check(cy, (x, y, z), None, o, w, pol)
-            cu._check_active(cy, o, w, active)
+            cu._check_support(cy, o, w, active, interval)
         low, high = cu.interior_interval(cy)
         if not low <= interval[0] < interval[1] <= high:
             raise ValueError("Invalid reconstruction interval")

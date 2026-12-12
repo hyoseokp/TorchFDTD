@@ -271,8 +271,7 @@ def interior_interval(cy):
     (E side on node planes a-2..b+2, H side on half planes a-3..b+2) see no CPML, and the record planes
     a-HALO..b+HALO exclude the PEC planes."""
     P = cy.g.nz + 1
-    free_e = (cy.ae == 0).cpu().numpy()
-    free_h = (cy.ah == 0).cpu().numpy()
+    free_e, free_h = cy.free_e, cy.free_h
     ok = [
         k
         for k in range(HALO + 1, P - 2 - HALO)

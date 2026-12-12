@@ -108,6 +108,8 @@ def test_two_strips_intermediate_halos():
             return ghosted(v, start, start + 3)
 
         inputs.append((*map(cut, s), cut(o), tuple(map(cut, w))))
+    with pytest.raises(ValueError, match="pole support"):
+        run_strips(LocalComm(), cys, inputs, reverse=(9, 17))
     y = torch.cat(run_strips(LocalComm(), cys, inputs, reverse=(7, 17)), dim=-2)
     grads = torch.autograd.grad(y.abs().square().sum() + y.imag.sum(), (t, *w))
     torch.testing.assert_close(y, ref[0], rtol=1e-12, atol=1e-14)

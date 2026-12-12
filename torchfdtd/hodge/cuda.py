@@ -46,8 +46,13 @@ def plane_inputs(t):
         x, y, z = oct_diagonals(t)
         return x.sqrt(), y.sqrt(), z.sqrt(), None, octant_pairs(t)
     xx, xy, yy, zz = t.unbind(3)
-    q = torch.stack((xx, yy, zz, xy, torch.zeros_like(xy), torch.zeros_like(xy)), 3)
-    x, y, z = oct_diagonals(torch.cat((q, q), 2))
+    # The upper and lower quadrants agree. Reduce the four incidences
+    # directly to avoid expanding 16 entries into 48 and preserve the
+    # paper's FP32 summation order at interfaces.
+    x = (xx[:, :, 0] + xx[:, :, 2] + xx[:, :, 1].roll(-1, -1) + xx[:, :, 3].roll(-1, -1)) / 4
+    y = (yy[:, :, 0] + yy[:, :, 1] + yy[:, :, 2].roll(-1, -2) + yy[:, :, 3].roll(-1, -2)) / 4
+    planes = zz.sum(2)
+    z = (planes[:, :-1] + planes[:, 1:]) / 8
     return x.sqrt(), y.sqrt(), z.sqrt(), xy.contiguous(), None
 
 
@@ -96,7 +101,9 @@ class CudaYee:
         self.dtype, self.dev = sim.dtype, sim.wave.device
         t = lambda a: torch.as_tensor(np.asarray(a), device=self.dev, dtype=self.dtype).contiguous()
         be, ae, bh, ah = [c.reshape(-1) for c in sim.cpml]
-        self.be, self.ae, self.bh, self.ah = [x.to(self.dtype).contiguous() for x in (be, ae, bh, ah)]
+        self.be, self.ae, self.bh, self.ah = [
+            x.to(self.dtype, copy=True).contiguous() for x in (be, ae, bh, ah)
+        ]
 
         # Both passes use identical packed rows. Build this small table once,
         # before capture, including irregular/project-specific CPML grading.
@@ -108,15 +115,19 @@ class CudaYee:
             offset = np.full(len(use), -1, dtype=np.int32)
             offset[rows] = np.arange(len(rows))
             table = np.concatenate((offset, [len(rows)], rows))
-            return len(rows), torch.as_tensor(table, device=self.dev, dtype=torch.int32)
+            return len(rows), torch.as_tensor(table, device=self.dev, dtype=torch.int32), ~use
 
-        self.ne, self.e_rows = cpml_rows(self.ae, True)
-        self.nh, self.h_rows = cpml_rows(self.ah, False)
+        self.ne, self.e_rows, self.free_e = cpml_rows(self.ae, True)
+        self.nh, self.h_rows, self.free_h = cpml_rows(self.ah, False)
         self.wk = t(_weights(k0 if k0 is not None else np.zeros(6)))
         self.wn = t(_weights(n0 if n0 is not None else np.zeros(6)))
         self.wave = sim.wave.to(self.dtype).cpu().numpy().astype(np.float64)
         self.dft = sim.dft.to(self.dtype).contiguous()  # (steps, F, 2)
         caps = _REGCAP.get(torch.cuda.get_device_capability(self.dev)[0], _REGCAP[None])
+        # FE2 has 104 local bytes per thread at 48 registers on this board.
+        # Five width sweeps favour uncapped code without an extra NVRTC variant.
+        if self.dtype == torch.float32 and torch.cuda.get_device_name(self.dev) == "NVIDIA GeForce RTX 5080":
+            caps = dict(caps, fe2=None)
         self.k = {n: _module(self.dtype, caps.get(n)).get_function(n) for n in _KERNELS}
         self._stream, self._stream_ptr = None, None
         self.nq, self.ade_coef, self.wm = 0, None, None
@@ -388,19 +399,32 @@ def _check(cy, S, XY, OD, W, pol):
             tensor(t, (B, P, k, ny, nx))
 
 
-def _check_active(cy, OD, W, active):
-    if active is not None:
-        lo, hi = plane_interval(active)
-        if not 0 <= lo <= hi <= cy.g.nz:
-            raise ValueError("Invalid active plane range")
-        for t in (OD,) + tuple(W or ()):
-            if t is None:
-                continue
-            margin = 2 if t is not OD and cy.wm is not None else 0
-            if (t[:, : lo + margin].count_nonzero() if lo else 0) or (
-                t[:, hi + 1 - margin :].count_nonzero() if hi < cy.g.nz else 0
-            ):
-                raise ValueError("Active interval must cover all O and W support, including M radius")
+def _check_support(cy, OD, W, active, interval):
+    """Reduce all unsupported material entries before one device-to-host check."""
+    lo, hi = (0, cy.g.nz) if active is None else plane_interval(active)
+    if not 0 <= lo <= hi <= cy.g.nz:
+        raise ValueError("Invalid active plane range")
+    outside = []
+    for t in (OD,) + tuple(W or ()):
+        if t is None:
+            continue
+        lower, upper = lo, hi
+        if t is not OD:
+            if cy.wm is not None:
+                lower += 2 if lo else 0
+                upper -= 2 if hi < cy.g.nz else 0
+            if interval is not None:
+                lower = max(lower, interval[0] + 1)
+                upper = min(upper, interval[1] - 1)
+        if lower:
+            outside.append(t[:, :lower].count_nonzero())
+        if upper + 1 < t.shape[1]:
+            outside.append(t[:, max(upper + 1, 0) :].count_nonzero())
+    if outside and torch.stack(outside).any():
+        raise ValueError(
+            "Active planes must cover O and W including the M radius. "
+            "Keep pole support strictly inside the reconstruction interval."
+        )
 
 
 def run(cy: CudaYee, T, pol="x", reverse=None, trace="device", W=None, active=None, segments=1):
@@ -426,7 +450,14 @@ def run_planes(
         raise ValueError("Records, segmentation and graph replay require reverse reconstruction")
     if cy.graph and (segments != 1 or trace != "device"):
         raise ValueError("Graph replay requires one segment and a GPU record")
-    _check_active(cy, OD, W, active)
+    interval = None
+    if reverse is not None:
+        low, high = interior_interval(cy)
+        interval = (low, high) if reverse == "auto" else plane_interval(reverse)
+        a, b = interval
+        if not low <= a < b <= high:
+            raise ValueError(f"Use a reconstruction interval within [{low},{high}]")
+    _check_support(cy, OD, W, active, interval)
     cy.active = active
     Wx, Wy, Wz = (None, None, None) if W is None else W
     if not torch.is_grad_enabled():
@@ -437,13 +468,6 @@ def run_planes(
     if reverse is None:
         acc = _Run.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol)
     else:
-        low, high = interior_interval(cy)
-        interval = (low, high) if reverse == "auto" else plane_interval(reverse)
-        a, b = interval
-        if not low <= a < b <= high:
-            raise ValueError(f"Use a reconstruction interval within [{low},{high}]")
-        if W is not None and not all((w[:, : a + 1] == 0).all() and (w[:, b:] == 0).all() for w in W):
-            raise ValueError("Pole support must be strictly inside the reconstruction interval")
         acc = _RunRev.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol, interval, trace, segments)
     return torch.complex(acc[:, :, 0], acc[:, :, 1])
 

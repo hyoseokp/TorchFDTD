@@ -136,7 +136,7 @@ def pole_ratio(grid, scales, pairs, poles, iterations=48, *, backend=None):
 
 def check_poles(grid, scales, pairs, poles, local_upper, *, backend=None):
     """Bound the coupled block by its diagonal resonance plus a rank-one update."""
-    wmax = max(float(w.detach().max()) for w in poles.weights)
+    wmax = float(torch.stack([w.detach().max() for w in poles.weights]).max())
     mmax = max(map(abs, bounds(tuple(poles.m))))
     v = np.sqrt([curl_bound(grid.fit.n0)] + [s * wmax * mmax**2 for s, _ in poles.coefficients])
     mat = np.diag([0.0] + [w2 for _, w2 in poles.coefficients])

@@ -273,6 +273,11 @@ Per-example device and fixture tables, all criteria, timing with load notes, fig
 
 ## Execution modes
 
+For parameter sweeps, `Simulation(project).run(monitors_only=True)` returns point
+traces and frequency planes while skipping display frames and the final E/H volume
+copies. See [monitor-only outputs and the experimental CUDA material
+correction](docs/MONITOR_OUTPUTS.md) for an example and measured timings.
+
 The workbench's FDTD panel has a **GPU** switch and a **Memory** selector; `/api/validate` reports the resolved mode before a run and the results panel reports what ran.
 
 | Mode | When | What it costs | Limits |

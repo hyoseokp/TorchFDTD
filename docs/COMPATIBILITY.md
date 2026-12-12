@@ -1,6 +1,6 @@
 # Compatibility and support policy
 
-Version of record: **1.5.0** (`pyproject.toml`, `torchfdtd.server` and `/api/health`
+Version of record: **1.6.0** (`pyproject.toml`, `torchfdtd.server` and `/api/health`
 carry the same string). This document fixes what the public API is, how it may change,
 which persisted formats exist and which reader accepts which version, how a numerical
 bug is graded, and how a fix that changes results is announced. The rules are checked by
@@ -10,7 +10,7 @@ against gate task G9-04. User-visible changes are listed in [CHANGELOG.md](CHANG
 ## Public API surface
 
 The public API is exactly the set of names exported by `torchfdtd/__init__.py` through
-`__all__`: 245 names at this version, listed below by area and defining module.
+`__all__`: 246 names at this version, listed below by area and defining module.
 Anything else, including every `torchfdtd.<module>` not named here, the `torchfdtd.server`
 routes, the CLI flags and the browser workbench, is an internal interface that may change
 without a deprecation period. The HTTP routes are stable only for the bundled workbench of
@@ -21,7 +21,7 @@ the same version; a client that targets `/api/...` pins the package version.
 | Project model | `torchfdtd.models` | `Project`, `Region`, `MeshRefinement`, `Structure`, `Source`, `SourceTimeSettings`, `TimeSignal`, `Monitor`, `FieldMonitor`, `Material`, `BoundaryFace`, `Boundaries`, `SpectrumSettings`, `LorentzPole`, `RunControl`, `MaterialProvenance` |
 | Mesh | `torchfdtd.mesh` | `freeze_refinements` |
 | Monitors | `torchfdtd.field_monitors` | `normalize_flux` |
-| Forward solver | `torchfdtd.solver` | `Simulation`, `Result` |
+| Forward solver | `torchfdtd.solver` | `Simulation`, `Result`, `MonitorResult` |
 | Session helper | `torchfdtd.session` | `FDTD` |
 | Batches | `torchfdtd.batch` | `BatchCase`, `BatchItem`, `BatchReport`, `BatchRunner`, `run_batch`, `parameter_case`, `parameter_sweep` |
 | Design | `torchfdtd.design` | `DesignResult`, `optimize` |

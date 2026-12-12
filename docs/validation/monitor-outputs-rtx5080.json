@@ -1,0 +1,231 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5080",
+  "torch": "2.11.0+cu128",
+  "cupy": "13.6.0",
+  "settings": {
+    "size": 96,
+    "steps": 800,
+    "repeats": 5
+  },
+  "dielectric": {
+    "full": {
+      "wall_median_s": 0.07678460003808141,
+      "loop_median_s": 0.046773700043559074,
+      "runs": [
+        {
+          "wall_s": 0.07858589990064502,
+          "loop_s": 0.04733580001629889,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.08036599983461201,
+          "loop_s": 0.04686750005930662,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.07675580005161464,
+          "loop_s": 0.04604719998314977,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.07655020011588931,
+          "loop_s": 0.04499630001373589,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.07678460003808141,
+          "loop_s": 0.046773700043559074,
+          "diagnostic_readbacks": 16
+        }
+      ]
+    },
+    "monitors": {
+      "wall_median_s": 0.06978370016440749,
+      "loop_median_s": 0.043345400132238865,
+      "runs": [
+        {
+          "wall_s": 0.07063370011746883,
+          "loop_s": 0.04469499993138015,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06986290006898344,
+          "loop_s": 0.043345400132238865,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06524599995464087,
+          "loop_s": 0.042377399979159236,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06528150010854006,
+          "loop_s": 0.042677100049331784,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06978370016440749,
+          "loop_s": 0.04383209999650717,
+          "diagnostic_readbacks": 1
+        }
+      ]
+    },
+    "monitors_graph8": {
+      "wall_median_s": 0.06890950002707541,
+      "loop_median_s": 0.042084200074896216,
+      "runs": [
+        {
+          "wall_s": 0.06969969999045134,
+          "loop_s": 0.042316699866205454,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.0687915999442339,
+          "loop_s": 0.04158089985139668,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.07033050013706088,
+          "loop_s": 0.042084200074896216,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06461200001649559,
+          "loop_s": 0.041266300017014146,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.06890950002707541,
+          "loop_s": 0.04221880016848445,
+          "diagnostic_readbacks": 1
+        }
+      ]
+    }
+  },
+  "dispersive": {
+    "full": {
+      "wall_median_s": 0.11084530013613403,
+      "loop_median_s": 0.0737622999586165,
+      "runs": [
+        {
+          "wall_s": 0.11924319993704557,
+          "loop_s": 0.07597650005482137,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.10364650003612041,
+          "loop_s": 0.07231630012392998,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.11144409980624914,
+          "loop_s": 0.07477379986084998,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.10768730007112026,
+          "loop_s": 0.07250580005347729,
+          "diagnostic_readbacks": 16
+        },
+        {
+          "wall_s": 0.11084530013613403,
+          "loop_s": 0.0737622999586165,
+          "diagnostic_readbacks": 16
+        }
+      ]
+    },
+    "monitors": {
+      "wall_median_s": 0.1003556998912245,
+      "loop_median_s": 0.06990330014377832,
+      "runs": [
+        {
+          "wall_s": 0.0982499998062849,
+          "loop_s": 0.07008840003982186,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.11128710000775754,
+          "loop_s": 0.07640039990656078,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.09707919997163117,
+          "loop_s": 0.0691493998747319,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.10253110015764832,
+          "loop_s": 0.06990330014377832,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.1003556998912245,
+          "loop_s": 0.06966809998266399,
+          "diagnostic_readbacks": 1
+        }
+      ]
+    },
+    "monitors_graph8": {
+      "wall_median_s": 0.09941689996048808,
+      "loop_median_s": 0.06756639992818236,
+      "runs": [
+        {
+          "wall_s": 0.10493670008145273,
+          "loop_s": 0.06934819999150932,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.09846180002205074,
+          "loop_s": 0.06620929995551705,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.10035429988056421,
+          "loop_s": 0.06756639992818236,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.09941689996048808,
+          "loop_s": 0.06804059981368482,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.09590260009281337,
+          "loop_s": 0.06727660004980862,
+          "diagnostic_readbacks": 1
+        }
+      ]
+    },
+    "monitors_graph8_ade": {
+      "wall_median_s": 0.07777630002237856,
+      "loop_median_s": 0.04825909994542599,
+      "runs": [
+        {
+          "wall_s": 0.0817617999855429,
+          "loop_s": 0.04983600019477308,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.07430800003930926,
+          "loop_s": 0.04636300005950034,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.08307640021666884,
+          "loop_s": 0.05180700006894767,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.07477480010129511,
+          "loop_s": 0.04809099994599819,
+          "diagnostic_readbacks": 1
+        },
+        {
+          "wall_s": 0.07777630002237856,
+          "loop_s": 0.04825909994542599,
+          "diagnostic_readbacks": 1
+        }
+      ]
+    }
+  }
+}

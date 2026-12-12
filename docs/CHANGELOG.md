@@ -9,6 +9,13 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+## 1.6.0 (2026-12-12)
+
+### Added
+
+- `Simulation.run(monitors_only=True)` returns a `MonitorResult` with point traces and frequency planes. Resident runs skip snapshots and final E/H downloads. CUDA flux-only planes integrate on the GPU and eligible fixed-step runs batch diagnostic readbacks. See [monitor outputs](MONITOR_OUTPUTS.md) for supported grids and failure reporting (dc5f3dc).
+- Experimental `Simulation.run(fused_ade=True)` combines the updates of dispersive poles and the electric-field correction on real CUDA staircase grids. Both new options default to off. Device reductions and pole sums can differ at roundoff from the standard path (dc5f3dc).
+
 ## 1.5.0 (2026-12-11)
 
 ### Added

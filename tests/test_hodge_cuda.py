@@ -217,7 +217,7 @@ def test_low_level_schedule_and_edges():
         cuda.run_edges(cy, -eps[0], eps[1], eps[2])
 
 
-@pytest.mark.parametrize("pml,irregular,ne,nh", [(0, False, 0, 0), (3, False, 4, 6), (3, True, 3, 5)])
+@pytest.mark.parametrize("pml,irregular,ne,nh", [(0, False, 0, 0), (3, False, 5, 4), (3, True, 4, 3)])
 def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
     from dataclasses import replace
 

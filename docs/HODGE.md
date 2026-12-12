@@ -131,11 +131,15 @@ Set `cuda_kernel="fused"` with CUDA to request CuPy. The project adapter
 does not implement TFSF, finite apertures, mode launches, lossy ADEs,
 anisotropic project materials, flux, time traces, nonuniform meshes,
 automatic run termination, streaming, or arbitrary Bloch/PML faces.
-Unsupported options raise errors. The tensor interface uses the paper's
-z CPML grading. Both paths use the recurrence in the shared boundary module.
-`BoundaryDescription.symmetric_cpml` samples the paper profile at integer
-and half nodes. `BoundaryDescription.endpoint_cpml` places the project's
-own derivative coefficients on the two staggerings. Profiles can differ.
+Unsupported options raise errors. Both paths take z CPML coefficients from
+the shared boundary module. `BoundaryDescription.endpoint_cpml` places the
+project's own derivative coefficients on the two staggerings. The tensor
+interface defaults to the same grading as a default project PML face
+(`BoundaryDescription.uniform_cpml`). `HodgeGrid(..., pml_profile="symmetric")`
+selects the paper's profile (`BoundaryDescription.symmetric_cpml`, sampled at
+integer and half nodes) to reproduce published results. At normal incidence
+(0.45–0.75 µm, 0.06 µm cells) the default reflected 1.2–2.4 times less than
+the paper's profile with 4 to 16 layers.
 With zero K₀ and N₀ a PEC project reproduces `Simulation` to rounding, but
 a CPML project does not exactly: Hodge closes the outer CPML edge with PEC
 (relative difference 2e-4 with four layers, 8e-9 with ten). The raw output

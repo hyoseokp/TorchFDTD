@@ -1,5 +1,6 @@
 """Checks independent of CuPy and of the research repository."""
 
+import dataclasses
 import math
 
 import numpy as np
@@ -300,3 +301,13 @@ def test_shared_cpml_endpoints():
             stop = span.stop + int(not forward)
             np.testing.assert_array_equal(b[start:stop], segment["b"].ravel())
             np.testing.assert_array_equal(c[start:stop], segment["c"].ravel())
+    # The tensor default is the grading of a default project face, without a Region.
+    r = project().region
+    uniform = BoundaryDescription.uniform_cpml(r.shape[2], r.pml_layers(2, 0), r.rectangular_courant)
+    for a, b in zip(uniform, tables):
+        np.testing.assert_array_equal(a, b)
+    sim = HodgeSimulation.from_project(project())
+    for a, b in zip(sim.grid.cpml(sim.device, sim.dtype), sim.cpml):
+        np.testing.assert_array_equal(a.numpy(), b.numpy())
+    paper = dataclasses.replace(sim.grid, pml_profile="symmetric").cpml(sim.device, sim.dtype)
+    assert not np.array_equal(paper[0].numpy(), sim.cpml[0].numpy())

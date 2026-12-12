@@ -31,6 +31,27 @@ def _cpml_recurrence(sigma, kappa, alpha, courant):
     return decay, coupling
 
 
+def _cpml_rows(face, layers, n, side, forward):
+    """Derivative rows [lo, hi) of one uniform PML face on n cells, with depth rho and conductivity sigma.
+
+    E derivatives are backward (rows 1..n-1) and H derivatives forward (rows 0..n-2).
+    """
+    base = 0 if side == 0 else n - layers
+    active_start, active_stop = (0, n-1) if forward else (1, n)
+    lo, hi = max(base, active_start), min(base+layers, active_stop)
+    target = np.arange(lo, hi) - base
+    depth = layers - target - (1 if forward else .5) if side == 0 else target + (1 if forward else .5)
+    rho = depth / (layers + 1)
+    return lo, hi, rho, face.sigma_scale * 40 * rho**face.polynomial / (layers + 1)
+
+
+def _cpml_profile(face, rho, sigma, courant):
+    """kappa, alpha, decay and coupling of graded CPML rows."""
+    kappa = 1 + (face.kappa-1) * rho**face.polynomial
+    alpha = face.alpha * (1-rho)**face.alpha_polynomial
+    return (kappa, alpha, *_cpml_recurrence(sigma, kappa, alpha, courant))
+
+
 def _slice(axis, value, component=None):
     parts = [slice(None)] * 3
     parts[axis] = value
@@ -326,15 +347,10 @@ class YeeGrid(fdtd.Grid):
                         continue
                     layers = region.pml_layers(axis, side)
                     base = 0 if side == 0 else n - layers
-                    # E derivatives are backward and H derivatives forward.
-                    active_start, active_stop = (0, n-1) if forward else (1, n)
-                    lo, hi = max(base, active_start), min(base+layers, active_stop)
+                    active_start = 0 if forward else 1
+                    lo, hi, rho, sigma = _cpml_rows(face, layers, n, side, forward)
                     if lo >= hi:
                         continue
-                    target = np.arange(lo, hi) - base
-                    depth = layers - target - (1 if forward else .5) if side == 0 else target + (1 if forward else .5)
-                    rho = depth / (layers + 1)
-                    sigma = face.sigma_scale * 40 * rho**face.polynomial / (layers + 1)
                     if region.mesh_type=='explicit' or region.mesh_steps is not None:
                         nodes=region.mesh_nodes[axis];widths=np.diff(nodes)
                         location=nodes[lo+1:hi+1] if forward else (nodes[lo:hi]+nodes[lo+1:hi+1])/2
@@ -342,9 +358,7 @@ class YeeGrid(fdtd.Grid):
                         length=(nodes[layers]-nodes[0]+widths[layers]) if side==0 else (nodes[-1]-nodes[base]+widths[base-1])
                         rho=((interface-location) if side==0 else (location-interface))/length
                         sigma=face.sigma_scale*40*region.reference_step/length*rho**face.polynomial
-                    kappa = 1 + (face.kappa-1) * rho**face.polynomial
-                    alpha = face.alpha * (1-rho)**face.alpha_polynomial
-                    decay, coupling = _cpml_recurrence(sigma, kappa, alpha, self.courant_number)
+                    kappa, alpha, decay, coupling = _cpml_profile(face, rho, sigma, self.courant_number)
                     coeff_shape = [1, 1, 1]
                     coeff_shape[axis] = hi-lo
                     shape = list(target_shape)
@@ -473,6 +487,24 @@ class BoundaryDescription:
                 span = segment['slice'][axis]
                 target = slice(span.start + offset, span.stop + offset)
                 b[target], c[target] = segment['b'].ravel(), segment['c'].ravel()
+            arrays.extend((b, c))
+        return tuple(arrays)
+
+    @staticmethod
+    def uniform_cpml(n, layers, courant, face=None):
+        """endpoint_cpml of equal uniform PML faces at both ends of n cells, without a Region.
+
+        face defaults to BoundaryFace(), the grading of a default project PML face.
+        """
+        face = BoundaryFace() if face is None else face
+        if not 0 <= layers < n/2 or face.kappa != 1 or not courant > 0:
+            raise ValueError('Uniform endpoint CPML needs 0 <= layers < n/2, kappa=1 and a positive Courant number')
+        arrays = []
+        for forward in (False, True):
+            b, c = np.ones(n + (not forward)), np.zeros(n + (not forward))
+            for side in (0, 1) if layers else ():
+                lo, hi, rho, sigma = _cpml_rows(face, layers, n, side, forward)
+                _, _, b[lo:hi], c[lo:hi] = _cpml_profile(face, rho, sigma, courant)
             arrays.extend((b, c))
         return tuple(arrays)
 

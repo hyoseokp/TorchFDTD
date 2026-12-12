@@ -86,6 +86,9 @@ def test_cuda_active():
     torch.testing.assert_close(ref[0], got[0])
     for x, y in zip(ref[1:], got[1:]):
         torch.testing.assert_close(x[:, 9:15], y[:, 9:15], rtol=1e-10, atol=1e-12)
+    # Octants on the lowest active plane would lose their coupling to the Ez half plane below it.
+    with pytest.raises(ValueError, match="lowest plane"):
+        sim.run(metric=Metric(1.5, t.cuda()), cuda=CUDAOptions(active=(9, 14)))
 
 
 def test_two_strips_intermediate_halos():

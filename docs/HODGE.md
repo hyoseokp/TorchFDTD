@@ -127,6 +127,11 @@ anisotropic project materials, flux, time traces, nonuniform meshes,
 automatic run termination, streaming, or arbitrary Bloch/PML faces.
 Unsupported options raise errors. The tensor interface uses the paper's
 z CPML grading. The two ways of specifying CPML need not agree.
+With zero K₀ and N₀ a PEC project reproduces `Simulation` to rounding, but
+a CPML project does not exactly: Hodge closes the outer CPML edge with PEC
+(relative difference 2e-4 with four layers, 8e-9 with ten). The raw output
+is in fs-scaled DFT units and keeps Ex and Ey on their own edges, without
+the cell-centre interpolation of standard monitors.
 
 ## Material and transpose
 
@@ -177,7 +182,8 @@ Use only **a+1 through b** for trainable octants, since an octant touches
 the previous z half-edge. Keep all W support strictly inside the interval.
 Include the entire dependence of any material preprocessing in this region.
 A separate `active=(lo,hi)` restricts pair and pole work and their gradients.
-It must include nonzero O and W plus the two-plane M radius for W.
+It must include nonzero O and W plus the two-plane M radius for W, and O
+must vanish on plane lo, whose octants couple to the z half-edge below it.
 Use checkpoints for gradients throughout the domain.
 
 The curl reaches one plane beyond the radius-two stencil. Save six field

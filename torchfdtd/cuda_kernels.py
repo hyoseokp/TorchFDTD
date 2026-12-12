@@ -365,11 +365,11 @@ class FusedYeeCUDA:
                 for kernel in self.material_kernels:
                     kernel.correct()
             return
-        prepared = [state.prepare(g.E) for state in g.material_states]
+        prepared = [(state, *state.prepare(g.E)) for state in g.material_states if not state.post_source]
         self.update(False)
         if self.interface_update is not None:self.interface_update.update()
         if getattr(getattr(g, 'subpixel', None), 'dispersive', None) is not None:g.subpixel.dispersive.apply(g.subpixel.curl_buffer)
-        for state, (old, response) in zip(g.material_states, prepared):
+        for state, old, response in prepared:
             state.correct(g.E, old, response)
 
     def update_H(self):
@@ -377,11 +377,14 @@ class FusedYeeCUDA:
 
 
 def configure_cuda_kernel(grid, choice, *, fused_ade=False):
+    # A trapezoidal solve completes before injection. Spatial staggered
+    # poles take the injected E as their drive, before advancing H.
+    grid.after_source_ade = tuple(s.advance for s in grid.material_states if s.post_source)
     if choice == 'torch':
         return
     if getattr(grid, 'constitutive', None) is not None:
         from .hodge.resident_cuda import FilteredCUDA
-        implementation = FilteredCUDA(grid)
+        implementation = FilteredCUDA(grid, fused_ade=fused_ade)
     else:
         implementation = FusedYeeCUDA(grid)
     if fused_ade:
@@ -391,6 +394,8 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
             raise ValueError('fused_ade requires staircase interfaces without dispersive absorber samples.')
         from .cuda_material import FusedMaterial
         with implementation.cp.cuda.Device(implementation.device), implementation._stream():
-            implementation.material_kernels = tuple(FusedMaterial(grid, s) for s in grid.material_states)
+            kernels = tuple(FusedMaterial(grid, s) for s in grid.material_states)
+            implementation.material_kernels = tuple(k for k in kernels if not k.state.post_source)
+            grid.after_source_ade = tuple(k.advance for k in kernels if k.state.post_source)
     grid.update_E = implementation.update_E
     grid.update_H = implementation.update_H

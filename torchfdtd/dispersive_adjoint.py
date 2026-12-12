@@ -10,6 +10,7 @@ import torch
 
 from .differentiable import AdjointOptions, DifferentiableSimulation, _System
 from .cuda_memory import cuda_budget_limit
+from .materials import ade_response, ade_state_transpose, trapezoidal_state
 
 
 @dataclass(frozen=True)
@@ -114,11 +115,11 @@ class _DispersiveSystem(_System):
     def _ade(self, e, curl, p, q, coefficients):
         """Coupled trapezoidal update of one E array with its pole banks."""
         eps, a, d, k = coefficients
-        response = (q-a*p)/d
+        response = ade_response(p, q, a, d)
         k_sum = k.sum(0)
         new = ((eps-k_sum)*e + self.grid.courant_number*curl - response.sum(0))/(eps+k_sum)
-        delta = response + k*(new+e)
-        return new, p+delta, -q+2*delta, response
+        p, q = trapezoidal_state(p, q, response, k, new, e)
+        return new, p, q, response
 
     def electric_step(self, state, parameters):
         """Volume (new E, P, Q, psis, response) plus the same tuple for every stored E face."""
@@ -158,7 +159,7 @@ class _DispersiveSystem(_System):
         """Transpose of _ade for one array: state cotangents and parameter cotangents."""
         eps, a, d, k = coefficients
         # Source injection follows ADE correction and does not enter P or Q.
-        delta_bar = p_bar + 2*q_bar
+        p_bar, q_bar, delta_bar, _ = ade_state_transpose(p_bar, q_bar)
         common = (k*delta_bar).sum(0)
         new_bar = e_bar + common
         denominator = eps+k.sum(0)
@@ -169,7 +170,7 @@ class _DispersiveSystem(_System):
         k_bar = (delta_bar.conj()*(new+old)).real - (numerator_bar.conj()*old).real + denominator_bar
         response_bar = delta_bar - numerator_bar
         previous_p_bar = p_bar - a*response_bar/d
-        previous_q_bar = -q_bar + response_bar/d
+        previous_q_bar = q_bar + response_bar/d
         a_bar = -(response_bar.conj()*p).real/d
         d_bar = -(response_bar.conj()*response).real/d - k_bar*k/d
         strength_bar = k_bar/(4*d)

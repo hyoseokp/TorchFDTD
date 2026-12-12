@@ -91,9 +91,9 @@ def _loss(y):
 
 
 @torch.no_grad()
-def _resident_dft(op, dispersion, x):
+def _resident_dft(op, dispersion, x, *, fused_ade=False):
     """Reference through the xyz project engine, including interpolation and SI DFT."""
-    p = _sheet("cpu")
+    p = _sheet(x.device.type)
     if op in ("yee", "corrected"):
         p.region.material_sampling = "cell"
         p.structures = [Structure(kind="rectangle", size=(.36, .36, .24), material="layer")]
@@ -101,7 +101,9 @@ def _resident_dft(op, dispersion, x):
         data = {}
     else:
         data = _inputs(op, dispersion, x)
-    plane = Simulation(p, operator=op, **data).run().frequency_fields[0]
+    result = Simulation(p, operator=op, **data).run(fused_ade=fused_ade)
+    assert result.summary.get("fused_ade", False) == fused_ade
+    plane = result.frequency_fields[0]
     return torch.from_numpy(plane["fields"]).reshape(3, 6, 6, 2).permute(0, 3, 2, 1)[None] * 1e15
 
 
@@ -135,6 +137,9 @@ def _planes(solver, op, dispersion, gradient, device):
     if gradient == "graph":
         assert any(model._planes._cuda[1]._graphs.values())
     if device == "cuda":
+        if dispersion == "lorentz":
+            resident = _resident_dft(op, dispersion, x.detach(), fused_ade=True)
+            torch.testing.assert_close(resident, reference, rtol=2e-11, atol=1e-13)
         cpu_model = solver(_sheet("cpu"), CUDAOptions(), operator=op, chunk=8)
         cpu_x = torch.zeros_like(fd, requires_grad=True)
         cpu_fields = cpu_model(**_inputs(op, dispersion, cpu_x))

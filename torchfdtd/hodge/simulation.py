@@ -1,0 +1,320 @@
+"""Experimental sheet-to-plane Maxwell calculation. Time unit h/c, lengths in um."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from math import pi
+
+import torch
+from torch.nn.functional import pad
+from torch.utils.checkpoint import checkpoint
+
+from ..boundaries import BoundaryDescription
+from ..solver import C0
+from .options import CUDAOptions
+from .metrics import Metric, Lorentz, electric, current, advance_poles
+from .stability import check_poles
+from .stencils import Fit, GENERAL, filtered
+
+
+@dataclass(frozen=True)
+class HodgeGrid:
+    shape: tuple[int, int, int]  # cell counts x,y,z
+    dx: float
+    steps: int
+    source_z: int
+    monitor_z: int
+    wavelengths: tuple[float, ...]
+    pml: int = 0
+    courant: float = 0.42
+    fit: Fit = GENERAL
+    # "default": the grading of a default project PML face; "symmetric": the SPLG paper profile, for reproduction.
+    pml_profile: str = "default"
+
+    def __post_init__(self):
+        object.__setattr__(self, "shape", tuple(self.shape))
+        object.__setattr__(self, "wavelengths", tuple(self.wavelengths))
+        if (
+            len(self.shape) != 3
+            or any(
+                type(v) is not int for v in (*self.shape, self.steps, self.pml, self.source_z, self.monitor_z)
+            )
+            or min(self.shape) < 2
+            or self.steps < 1
+        ):
+            raise ValueError("Expected integer (nx,ny,nz) >= 2 and a positive step count")
+        if not 0 <= self.pml < self.nz / 2:
+            raise ValueError("pml must leave an interior")
+        if self.pml_profile not in ("default", "symmetric"):
+            raise ValueError('pml_profile must be "default" or "symmetric"')
+        if any(
+            not max(1, self.pml) <= k <= self.nz - max(1, self.pml) for k in (self.source_z, self.monitor_z)
+        ):
+            raise ValueError("Both sheet and monitor must be outside the CPML and PEC")
+        self.fit.validate(self.dx, self.courant, self.wavelengths, 1.0)
+        self.fit.cfl()
+
+    @property
+    def nz(self):
+        return self.shape[2]
+
+    @property
+    def dt_s(self):
+        return self.courant * self.dx * 1e-6 / C0
+
+    def edge_shapes(self, batch=1):
+        x, y, z = self.shape
+        return tuple((batch, k, y, x) for k in (z + 1, z + 1, z))
+
+    def cpml(self, device, dtype, *, description=None):
+        """Get node and half-plane recurrences from the common boundary module."""
+        if description is not None:
+            tables = description.endpoint_cpml(2)
+        elif self.pml_profile == "symmetric":
+            tables = BoundaryDescription.symmetric_cpml(self.nz, self.pml, self.courant)
+        else:
+            tables = BoundaryDescription.uniform_cpml(self.nz, self.pml, self.courant)
+        return tuple(torch.as_tensor(x, device=device, dtype=dtype)[:, None, None] for x in tables)
+
+
+def _pec(x):
+    return pad(x[:, 1:-1], (0, 0, 0, 0, 1, 1))
+
+
+def curl_e(e, psi=None, ab=None):
+    """Forward edge incidence. CPML stretches only the z differences."""
+    x, y, z = e
+    dy, dx = y.diff(dim=1), x.diff(dim=1)
+    if psi is not None:
+        b, a = ab
+        psi = (b * psi[0] + a * dy, b * psi[1] + a * dx)
+        dy, dx = dy + psi[0], dx + psi[1]
+    return (
+        (z.roll(-1, -2) - z - dy, dx - (z.roll(-1, -1) - z), y.roll(-1, -1) - y - (x.roll(-1, -2) - x)),
+        psi,
+    )
+
+
+def curl_h(h, psi=None, ab=None):
+    """Transpose incidence on the PEC subspace."""
+    x, y, z = h
+    dy, dx = (pad(u.diff(dim=1), (0, 0, 0, 0, 1, 1)) for u in (y, x))
+    if psi is not None:
+        b, a = ab
+        psi = (b * psi[0] + a * dy, b * psi[1] + a * dx)
+        dy, dx = dy + psi[0], dx + psi[1]
+    return (
+        (
+            _pec(z - z.roll(1, -2) - dy),
+            _pec(dx - (z - z.roll(1, -1))),
+            y - y.roll(1, -1) - (x - x.roll(1, -2)),
+        ),
+        psi,
+    )
+
+
+def _add(x, y, d):
+    return tuple(a + d * b for a, b in zip(x, y))
+
+
+class HodgeSimulation:
+    """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
+
+    def __init__(
+        self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32, engine="torch", _boundary=None
+    ):
+        if polarization not in ("x", "y") or type(chunk) is not int or chunk < 1:
+            raise ValueError("Choose polarization x or y and a positive integer chunk")
+        if (
+            wave.shape != (grid.steps,)
+            or wave.dtype not in (torch.float32, torch.float64)
+            or not torch.isfinite(wave).all()
+        ):
+            raise ValueError("wave must contain one finite FP32/FP64 sample per step")
+        if engine not in ("torch", "cuda") or (engine == "cuda" and not wave.is_cuda):
+            raise ValueError("Choose torch, or cuda with a CUDA wave")
+        if engine == "cuda" and any(v is not None and v.requires_grad for v in (wave, taper)):
+            raise ValueError(
+                "The CUDA adjoint differentiates materials only. Use engine='torch' for drive gradients."
+            )
+        self.engine, self._cuda = engine, None
+        self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
+        self.device, self.dtype = wave.device, wave.dtype
+        self.cpml = grid.cpml(self.device, self.dtype, description=_boundary)
+        t = torch.arange(1, grid.steps + 1, dtype=torch.float64) * grid.dt_s
+        freq = C0 / torch.tensor(grid.wavelengths, dtype=torch.float64) * 1e6
+        phase = 2 * pi * freq[None, :] * t[:, None]
+        dft = torch.stack([phase.cos(), phase.sin()], -1) * (grid.dt_s * 1e15)
+        if taper is not None:
+            if taper.shape != wave.shape or not torch.isfinite(taper).all():
+                raise ValueError("taper must have one finite value per step")
+        # A differentiable taper is applied again in each torch run, so every run has its own graph.
+        self.taper, self._dft = taper, dft
+        self.dft = self._tapered(None if taper is None else taper.detach())
+        self.sheet = wave.new_zeros((1, grid.nz + 1, 1, 1))
+        self.sheet[:, grid.source_z] = 1
+
+    def _tapered(self, taper):
+        return (self._dft if taper is None else self._dft * taper.cpu()[:, None, None]).to(self.wave)
+
+    @classmethod
+    def from_project(cls, project, *, fit=GENERAL, metric=None, chunk=32):
+        """Bind one full-plane Project. Returns the same raw DFT as the tensor API."""
+        from .project import from_project
+
+        return from_project(project, fit, metric, chunk)
+
+    def _check_edges(self, edges):
+        if len(edges) != 3 or edges[0].ndim != 4 or edges[0].shape[0] == 0:
+            raise ValueError("Supply three staggered edge tensors (B,z,y,x)")
+        for x, shape in zip(edges, self.grid.edge_shapes(edges[0].shape[0])):
+            if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
+                raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
+
+    def run(
+        self,
+        *,
+        epsilon=None,
+        metric: Metric | None = None,
+        poles: Lorentz | None = None,
+        cuda: CUDAOptions | None = None,
+    ):
+        if hasattr(self, "_project_input"):
+            if epsilon is not None or metric is not None or poles is not None:
+                raise ValueError("Project material is already bound")
+            epsilon, metric = self._project_input
+        if (epsilon is None) == (metric is None):
+            raise ValueError("Specify exactly one of epsilon or metric")
+        if metric is None:
+            scales, pairs, upper = self._diagonal(epsilon)
+        else:
+            scales, pairs, upper = metric.assemble(self)
+        if poles is not None:
+            poles.validate(self)
+            if poles.weights[0].shape != scales[0].shape:
+                raise ValueError("Pole batch must match the material")
+            if self.engine != "cuda":
+                check_poles(self.grid, scales, pairs, poles, upper)
+        if self.engine == "cuda":
+            from .cuda import run_planes
+
+            with torch.cuda.device(self.device):
+                cy = self._backend(poles)
+                options = cuda or CUDAOptions()
+                options.apply(cy)
+                if poles is not None:
+                    check_poles(self.grid, scales, pairs, poles, upper, backend=cy)
+                return run_planes(
+                    cy,
+                    *scales,
+                    None,
+                    pairs,
+                    pol=self.polarization,
+                    reverse=options.reverse,
+                    trace=options.trace,
+                    segments=options.segments,
+                    active=options.active,
+                    W=None if poles is None else poles.weights,
+                )
+        if cuda is not None:
+            raise ValueError("CUDA options require engine='cuda'")
+        return self._solve(scales, pairs, poles)
+
+    def schedule(self):
+        """Expose the fixed samples and CPML tables for low-level kernel experiments.
+
+        Tensor storage is shared. Treat it as read-only during each solve and
+        its backward pass. This adapter does not create a CUDA context.
+        """
+        from types import SimpleNamespace
+
+        g = self.grid
+        grid = SimpleNamespace(
+            n=g.shape[0],
+            ny=g.shape[1],
+            nz=g.nz,
+            courant=g.courant,
+            steps=g.steps,
+            dt_s=g.dt_s,
+            spec=dict(k_src=g.source_z, k_mon=g.monitor_z),
+        )
+        return SimpleNamespace(
+            g=grid, device=self.device, dtype=self.dtype, wave=self.wave, dft=self.dft, cpml=self.cpml
+        )
+
+    def _backend(self, poles):
+        from .cuda import CudaYee
+
+        g = self.grid
+        # An inference tensor has no version counter. Never cache its CPU
+        # waveform or graph, even when the next call uses the same storage.
+        schedule = (self.wave, self.dft, *self.cpml)
+        versions = tuple((id(v), object() if v.is_inference() else v._version) for v in schedule)
+        key = (
+            None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
+            versions,
+            self.chunk,
+        )
+        if self._cuda is None or self._cuda[0] != key:
+            cy = CudaYee(self.schedule(), g.fit.k0, g.fit.n0, self.chunk)
+            if poles is not None:
+                cy.set_poles(poles.coefficients, poles.m)
+            self._cuda = key, cy
+        return self._cuda[1]
+
+    def _diagonal(self, epsilon):
+        self._check_edges(epsilon)
+        with torch.no_grad():
+            extrema = torch.stack([torch.stack(torch.aminmax(x)) for x in epsilon])
+            if not torch.isfinite(extrema).all() or extrema.min() < 1:
+                raise ValueError("Need finite relative permittivity >= 1")
+            self.grid.fit.validate(
+                self.grid.dx, self.grid.courant, self.grid.wavelengths, float(extrema.max().sqrt())
+            )
+        return tuple(x.rsqrt() for x in epsilon), None, 1.0 / float(extrema.min())
+
+    def _solve(self, scales, pairs, poles):
+        g = self.grid
+        x, y, z = (torch.zeros_like(a) for a in scales)
+        e, h = (x, y, z), (z, z, x)
+        acc = x.new_zeros((x.shape[0], len(g.wavelengths), 2, 2, *x.shape[-2:]))
+        oscillators = () if poles is None else ((e, e),) * len(poles.coefficients)
+        state = (e, h, (x, y), (z, z), acc, oscillators)
+        dft = self._tapered(self.taper) if self.taper is not None and self.taper.requires_grad else self.dft
+        inputs = (
+            (*scales, self.wave, dft)
+            + (() if pairs is None else (pairs,))
+            + (() if poles is None else tuple(poles.weights))
+        )
+
+        def advance(lo, hi, state):
+            e, h, pe, ph, acc, pj = state
+            for n in range(lo, hi):
+                u, pe = curl_h(h, pe, self.cpml[:2])
+                if pj:
+                    u = current(u, pj, poles)
+                    u = (_pec(u[0]), _pec(u[1]), u[2])
+                e = _add(e, electric(u, scales, g.fit, pairs), g.courant)
+                src = self.wave[n] * self.sheet
+                e = (
+                    _pec(e[0]) + (src if self.polarization == "x" else 0),
+                    _pec(e[1]) + (src if self.polarization == "y" else 0),
+                    e[2],
+                )
+                if pj:
+                    pj = advance_poles(e, pj, poles, g.courant)
+                v, ph = curl_e(e, ph, self.cpml[2:])
+                h = _add(h, filtered(v, g.fit.n0), -g.courant)
+                mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)
+                acc = acc + dft[n][None, :, :, None, None, None] * mon[:, None, None]
+            return e, h, pe, ph, acc, pj
+
+        for lo in range(0, g.steps, self.chunk):
+            args = lo, min(g.steps, lo + self.chunk), state
+            state = (
+                checkpoint(advance, *args, use_reentrant=False)
+                if torch.is_grad_enabled() and any(v.requires_grad for v in inputs)
+                else advance(*args)
+            )
+        acc = state[4]
+        return torch.complex(acc[:, :, 0], acc[:, :, 1])

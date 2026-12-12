@@ -271,7 +271,7 @@ next electric curl. The sum is checked for finiteness and does not add a
 second contribution to the diagnostic norm. Captured steps reset those
 same storage addresses. Use `fused_ade=True` with the real fused CUDA
 kernel to combine the pole update, the filtered drive and current sum.
-On a mirror grid Torch supplies the reflected drive to the fused update.
+The fused post-source drive uses the same mirror taps as the current.
 
 The time discretization is part of the input contract. Project poles
 store `Q = dt dP/dt` and solve the trapezoidal correction before injecting
@@ -287,8 +287,9 @@ the complete output and seven input gradients at symmetric CPML, and
 both precisions of a project ADE case before consolidation. Run
 `python -m benchmarks.operator_timing --output timing.json` on an idle
 CUDA device to measure setup-independent bulk and lens-size field loops.
-Use the same script with `--without-fused-weights` for revisions before
-this option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
+For pre-tile comparisons use the script at `fc1972e`. Add
+`--without-fused-weights` when testing earlier revisions without the
+spatial fusion option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
 two oscillator weights, with the extent of a 10 µm diameter, 3.84 µm
 stack on a 60 nm grid with 2 µm lateral margins. It measures solver
 throughput and does not load a network or evaluate a design objective.
@@ -375,11 +376,14 @@ Use checkpoints for gradients throughout the domain.
 
 Each CUDA plane update and its field transpose launch one tile kernel
 per half step. The post-source pole update remains a separate operation
-because it needs the new electric field. A block uses 8×8×8 threads
-in FP32 (up to 37,120 bytes of shared memory) or 8×4×4 in FP64
+because it needs the new electric field. A block uses 16×6×6 threads
+in FP32 (up to 48,000 bytes of shared memory) or 8×4×4 in FP64
 (up to 36,864 bytes).
 The inner tile holds three components with two halo cells per side.
 A scalar scratch tile with four halo cells covers nested stencils.
+Once the current has been filtered, its storage holds the three inner
+scales. Retaining the scales separately from the curl preserves the
+order of multiplication and addition during reverse reconstruction.
 Propagation needs no volume-sized curl workspace. During the backward
 pass, chunk replay retains the electric driving field for material
 gradients. Pole transposes can also require a three-component temporary.

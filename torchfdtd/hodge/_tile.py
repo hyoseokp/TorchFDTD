@@ -4,17 +4,21 @@ import torch
 
 
 def tile_shape(dtype):
-    # Three radius-two components and a reusable radius-four scalar tile
-    # fit in the 48 KiB static shared-memory allowance at either precision.
-    return (8, 8, 8) if dtype == torch.float32 else (8, 4, 4)
+    # A radius-four scalar tile aliases the three scale tiles. Both
+    # layouts fit in 48 KiB of static shared memory at either precision.
+    return (16, 6, 6) if dtype == torch.float32 else (8, 4, 4)
 
 
 _TILE = r"""
-constexpr int TX = 8, TY = sizeof(REAL) == 4 ? 8 : 4, TZ = TY;
+constexpr int TX = sizeof(REAL) == 4 ? 16 : 8, TY = sizeof(REAL) == 4 ? 6 : 4, TZ = TY;
 constexpr int THREADS = TX*TY*TZ;
 constexpr int IX = TX+4, IY = TY+4, IZ = TZ+4, IC = IX*IY*IZ;
 constexpr int OX = TX+8, OY = TY+8, OZ = TZ+8, OC = OX*OY*OZ;
-struct FilterTile { REAL g[3][IC], v[OC]; };
+struct FilterTile {
+    REAL g[3][IC];
+    // M consumes the outer current before K0 needs the inner scales.
+    union { REAL v[OC], s[3][IC]; };
+};
 static_assert(sizeof(FilterTile) <= 48*1024, "Shared tile exceeds 48 KiB");
 __device__ __forceinline__ int tile_lane() {
     return (threadIdx.z*TY + threadIdx.y)*TX + threadIdx.x;
@@ -43,9 +47,20 @@ __device__ __forceinline__ REAL tile_filter(int c, const Sample& sample, const R
            c == 1 ? stencil_sum<1>(center,read,w) : stencil_sum<2>(center,read,w);
 }
 
+// Explicit rounding preserves the split plane kernels' evaluation order
+// through reconstruction. Keep the resident --fmad=false convention.
+__device__ __forceinline__ float rounded_product(float a, float b) { return __fmul_rn(a,b); }
+__device__ __forceinline__ double rounded_product(double a, double b) { return __dmul_rn(a,b); }
+__device__ __forceinline__ float paired_product(float a, float b, float c, float d) {
+    return __fmaf_rn(a,b,c*d);
+}
+__device__ __forceinline__ double paired_product(double a, double b, double c, double d) {
+    return __fma_rn(a,b,c*d);
+}
+
 // A node's pair channels couple both incident edges. Accessors implement
 // the boundary and data layout. Preserve the packed tensor summation order.
-template<class Field, class Coeff>
+template<bool PLANE = false, class Field, class Coeff>
 __device__ __forceinline__ void tile_pairs(const Field& field, const Coeff& coeff,
                                           REAL& ox, REAL& oy, REAL& oz) {
     ox = oy = oz = 0;
@@ -55,7 +70,9 @@ __device__ __forceinline__ void tile_pairs(const Field& field, const Coeff& coef
         for (int v=0; v<2; ++v) {
             ox += coeff(u+2*v,u,0,0)*field(1,u,-v,0) + coeff(4+u+2*v,u,0,0)*field(2,u,0,-v);
             oy += coeff(v+2*u,0,u,0)*field(0,-v,u,0) + coeff(8+u+2*v,0,u,0)*field(2,0,u,-v);
-            oz += coeff(4+v+2*u,0,0,u)*field(0,-v,0,u) + coeff(8+v+2*u,0,0,u)*field(1,0,-v,u);
+            const REAL a = coeff(4+v+2*u,0,0,u), b = field(0,-v,0,u);
+            const REAL c = coeff(8+v+2*u,0,0,u), d = field(1,0,-v,u);
+            oz += PLANE ? paired_product(a,b,c,d) : a*b + c*d;
         }
     }
 }
@@ -74,7 +91,7 @@ __device__ __forceinline__ void plane_pairs(
             const long long row = (((long long)b*P+k+dz)*12+channel)*NY + periodic(j+dy,NY);
             return od[row*N + periodic(i+dx,N)];
         };
-        tile_pairs(field,coeff,ox,oy,oz);
+        tile_pairs<true>(field,coeff,ox,oy,oz);
     }
     if (xy) {
         auto q = [&](int channel, int dx, int dy) -> REAL {

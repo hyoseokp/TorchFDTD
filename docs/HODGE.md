@@ -444,6 +444,11 @@ uses the result's time loop, which includes sources and monitor updates.
 Compare like schedules across revisions. The synthetic lens has the
 target grid size and uses deterministic coefficients.
 
+[RTX 3060 results for the shared tiles](validation/tiles-rtx3060.md)
+include the step times, peak allocation, long PEC run and cross-revision
+comparison of 104 output and derivative arrays. The weighted plane runs
+used less memory and took longer on that GPU.
+
 ### Earlier split-kernel measurements
 
 The [historical RTX 5080 sample](validation/hodge-rtx5080.json) predates

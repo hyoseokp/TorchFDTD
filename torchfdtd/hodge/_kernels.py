@@ -29,15 +29,15 @@ import torch
 # The tensor and resident CUDA layouts differ in strides and boundary conditions.
 # Both use this unrolled polynomial with their own neighbour accessor.
 _STENCIL_SUM = r"""
-template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(const Read& read, const REAL* w) {
+__device__ __forceinline__ bool center_only(const REAL* w) {
+    return w[1] == 0 && w[2] == 0 && w[3] == 0 && w[4] == 0 && w[5] == 0 && w[6] == 0;
+}
+template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(REAL s, const Read& read, const REAL* w) {
     // unit (dk, dj, di) of the axis p and of the transverse a = p + 1, b = p + 2 (x, y, z cyclic)
     constexpr int pk = AX == 2, pj = AX == 1, pi = AX == 0;
     constexpr int ak = AX == 1, aj = AX == 0, ai = AX == 2;
     constexpr int bk = AX == 0, bj = AX == 2, bi = AX == 1;
-    const REAL w0 = w[0];
-    REAL s = w0 * read(0,0,0);
     const REAL w1 = w[1], w2 = w[2], w3 = w[3], w4 = w[4], w5 = w[5], w6 = w[6];
-    if (w1 == 0 && w2 == 0 && w3 == 0 && w4 == 0 && w5 == 0 && w6 == 0) return s;   // plain Yee
     #pragma unroll
     for (int sg = -1; sg <= 1; sg += 2) {
         s += w1 * read(sg*pk, sg*pj, sg*pi);
@@ -76,12 +76,16 @@ template <class A> __device__ __forceinline__ REAL spt(const A& u, long long c0,
 // 25-point stencil along axis AX (0 x, 1 y, 2 z); a, b the transverse axes. w: c, p1, p2, t1, t2, pt, tt.
 template <int AX, class A> __device__ __forceinline__ REAL stencil_t(const A& u, int b, int k, int j, int i, int Kp, int N, int NY, const REAL* w) {
     const long long c0 = IDX(b, k, j, i);
+    // Keep the tensor kernel's original evaluation order for the paper fit.
+    // A local filter needs neither the offsets nor the neighbouring reads.
+    const REAL center = w[0] * u(c0);
+    if (center_only(w)) return center;
     const int PS = NY * N;
     int ox[5], oy[5];
     #pragma unroll
     for (int d = -2; d <= 2; ++d) { ox[d + 2] = wrap(i + d, N) - i; oy[d + 2] = (wrap(j + d, NY) - j) * N; }
     auto read = [&](int dk, int dj, int di) { return spt(u, c0, k, Kp, PS, oy, ox, dk, dj, di); };
-    return stencil_sum<AX>(read, w);
+    return stencil_sum<AX>(center, read, w);
 }
 template <class A> __device__ __forceinline__ REAL stencil_a(const A& u, int b, int k, int j, int i, int Kp, int N, int NY, int p, const REAL* w) {
     return p == 0 ? stencil_t<0>(u, b, k, j, i, Kp, N, NY, w) : p == 1 ? stencil_t<1>(u, b, k, j, i, Kp, N, NY, w)

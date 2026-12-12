@@ -54,6 +54,17 @@ per target. The line uses the same transverse polynomial as the volume.
 The [resident tests](../tests/test_resident_hodge.py) check empty-box
 leakage, both one-way directions and scattering on CPU and CUDA.
 
+For a physical check, the [sphere example](../examples/tfsf_sphere.py)
+compares the integrated scattered flux to the Mie series. The sphere has
+radius 0.3 µm and index 1.5. On RTX 3060 with `operator="corrected"`,
+`GENERAL`, FP32, 120 fs and nine wavelengths from 1.3 to 1.8 µm, the largest
+relative error was 3.588% at 100 nm spacing, 1.962% at 50 nm and 0.432% at
+25 nm. The largest empty-box cross section was 3.108e-13 µm². The
+[50 nm regression](../tests/test_tfsf.py) uses the same 2.5% tolerance as
+the Yee calculation. To repeat the sweep, set the example's Courant factor
+before recomputing `steps = math.ceil(120e-15 / region.time_step)`. Measure
+the sample and the empty box with the same operator and settings.
+
 ### Yee regression check
 
 The [RTX 3060 measurements](validation/resident-operators-rtx3060.json)

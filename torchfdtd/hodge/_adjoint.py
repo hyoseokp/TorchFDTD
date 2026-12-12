@@ -691,6 +691,8 @@ class _RunRev(torch.autograd.Function):
     def backward(ctx, G):
         _ = ctx.saved_tensors  # check tensor versions before reusing the record
         run, ctx.run = ctx.run, None
+        if run is None:
+            raise RuntimeError("The reverse record supports one backward pass. Run the forward pass again.")
         if isinstance(run, GraphRun):
             run.backward(G.contiguous())
             return (*[None if g is None else g.clone() for g in run.grads], None, None, None, None, None)

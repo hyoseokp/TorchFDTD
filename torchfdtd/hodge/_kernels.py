@@ -90,14 +90,16 @@ __device__ __forceinline__ REAL stencil(const REAL* u, int b, int k, int j, int 
 
 // F3: c = curl E with CPML (updates Ph).  Hx, Hy faces on half planes, Hz on node planes.
 extern "C" __global__ void f3(int B, int P, int N, int NY, const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez,
-        REAL* __restrict__ Phx, REAL* __restrict__ Phy, const REAL* __restrict__ bh, const REAL* __restrict__ ah, REAL* __restrict__ cx, REAL* __restrict__ cy, REAL* __restrict__ cz) {
+        REAL* __restrict__ Phx, REAL* __restrict__ Phy, const REAL* __restrict__ bh, const REAL* __restrict__ ah, REAL* __restrict__ cx, REAL* __restrict__ cy, REAL* __restrict__ cz, const int* __restrict__ rows) {
     GRID_IDX
     int Q = P - 1;
     if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
       long long n1 = (((long long)b*P + k + 1)*NY + j)*N + i, n0 = (((long long)b*P + k)*NY + j)*N + i;
       REAL dey = Ey[n1] - Ey[n0], dex = Ex[n1] - Ex[n0];
       REAL px = 0, py = 0;
-      if (ah[k] != 0) { px = bh[k] * Phx[id] + ah[k] * dey; Phx[id] = px; py = bh[k] * Phy[id] + ah[k] * dex; Phy[id] = py; }
+      if (ah[k] != 0 && rows[k] >= 0) {
+        long long slot = (((long long)b*rows[Q] + rows[k])*NY + j)*N + i;
+        px = bh[k] * Phx[slot] + ah[k] * dey; Phx[slot] = px; py = bh[k] * Phy[slot] + ah[k] * dex; Phy[slot] = py; }
       cx[id] = (Ez[IDX(b,k,wrap(j+1, NY),i)] - Ez[id]) - (dey + px);
       cy[id] = (dex + py) - (Ez[IDX(b,k,j,wrap(i+1,N))] - Ez[id]); }
     { int Kp = P; long long id = IDX(b,k,j,i);
@@ -121,13 +123,18 @@ extern "C" __global__ void f4(int B, int P, int N, int NY, REAL dt, REAL* __rest
 // A3a (faces): transpose of F3's CPML: q = Pbar_h + (-cbar_x | +cbar_y); Pbar_h <- bh q; d_ey = -cbar_x + ah q_x,
 // d_ex = cbar_y + ah q_y (stored in place of cbar_x, cbar_y as dEy_bar, dEx_bar).
 extern "C" __global__ void a3a(int B, int P, int N, int NY, REAL* Pbhx, REAL* Pbhy, const REAL* bh, const REAL* ah,
-        REAL* cbx, REAL* cby, REAL* dbey, REAL* dbex) {
-    GRID_IDX
+        REAL* cbx, REAL* cby, REAL* dbey, REAL* dbex, const int* __restrict__ rows) {
+    int i = blockIdx.x*blockDim.x + threadIdx.x, j = blockIdx.y*blockDim.y + threadIdx.y;
+    int u = blockIdx.z*blockDim.z + threadIdx.z;
+    int count = rows[P-1];
+    if (i >= N || j >= NY || u >= B*count) return;
+    int b = u/count, k = rows[P-1+1+u%count];
+    long long slot = ((long long)u*NY+j)*N+i;
     int Q = P - 1;
     if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
       if (ah[k] == 0) return;                                    // A3b forms -cbar_x, cbar_y inline
-      REAL qx = Pbhx[id] - cbx[id], qy = Pbhy[id] + cby[id];
-      Pbhx[id] = bh[k] * qx; Pbhy[id] = bh[k] * qy;
+      REAL qx = Pbhx[slot] - cbx[id], qy = Pbhy[slot] + cby[id];
+      Pbhx[slot] = bh[k] * qx; Pbhy[slot] = bh[k] * qy;
       dbey[id] = -cbx[id] + ah[k] * qx; dbex[id] = cby[id] + ah[k] * qy; }
 }
 
@@ -210,12 +217,17 @@ extern "C" __global__ void a2c(int B, int P, int N, int NY, REAL dt, const REAL*
 
 // A1a (edges): transpose of F1's CPML: q = Pbar_e + (-gbar_x | +gbar_y); Pbar_e <- be q; dHy_bar, dHx_bar.
 extern "C" __global__ void a1a(int B, int P, int N, int NY, REAL* Pbex, REAL* Pbey, const REAL* be, const REAL* ae,
-        const REAL* gbx, const REAL* gby, REAL* dbhy, REAL* dbhx) {
-    GRID_IDX
+        const REAL* gbx, const REAL* gby, REAL* dbhy, REAL* dbhx, const int* __restrict__ rows) {
+    int i = blockIdx.x*blockDim.x + threadIdx.x, j = blockIdx.y*blockDim.y + threadIdx.y;
+    int u = blockIdx.z*blockDim.z + threadIdx.z;
+    int count = rows[P];
+    if (i >= N || j >= NY || u >= B*count) return;
+    int b = u/count, k = rows[P+1+u%count];
+    long long slot = ((long long)u*NY+j)*N+i;
     { int Kp = P; long long id = IDX(b,k,j,i);
       if (k > 0 && k < P - 1 && ae[k] != 0) {                     // CPML planes only; A1b inlines the rest
-        REAL qx = Pbex[id] - gbx[id], qy = Pbey[id] + gby[id];
-        Pbex[id] = be[k] * qx; Pbey[id] = be[k] * qy;
+        REAL qx = Pbex[slot] - gbx[id], qy = Pbey[slot] + gby[id];
+        Pbex[slot] = be[k] * qx; Pbey[slot] = be[k] * qy;
         dbhy[id] = -gbx[id] + ae[k] * qx; dbhx[id] = gby[id] + ae[k] * qy; } }
 }
 
@@ -490,7 +502,7 @@ extern "C" __global__ void jsubam(int B, int P, int N, int NY, int NQ, const REA
 // JS = sum_q J_q (null: no poles; wm = null: no M).
 extern "C" __global__ void fe1(int B, int P, int N, int NY, const REAL* __restrict__ Hx, const REAL* __restrict__ Hy, const REAL* __restrict__ Hz,
         REAL* __restrict__ Pex, REAL* __restrict__ Pey, const REAL* __restrict__ be, const REAL* __restrict__ ae, REAL* __restrict__ gx, REAL* __restrict__ gy, REAL* __restrict__ gz,
-        const REAL* __restrict__ JSx, const REAL* __restrict__ JSy, const REAL* __restrict__ JSz, const REAL* __restrict__ wm, int K0, int K1) {
+        const REAL* __restrict__ JSx, const REAL* __restrict__ JSy, const REAL* __restrict__ JSz, const REAL* __restrict__ wm, int K0, int K1, const int* __restrict__ rows) {
     GRID_IDX
     int Q = P - 1;
     bool pq = JSx != nullptr && k >= K0 && k <= K1;
@@ -502,7 +514,9 @@ extern "C" __global__ void fe1(int B, int P, int N, int NY, const REAL* __restri
         REAL hx1 = Hx[(((long long)b*Kq + k)*NY + j)*N + i], hx0 = Hx[(((long long)b*Kq + k - 1)*NY + j)*N + i];
         REAL dhy = hy1 - hy0, dhx = hx1 - hx0;
         REAL px = 0, py = 0;
-        if (ae[k] != 0) { px = be[k] * Pex[id] + ae[k] * dhy; Pex[id] = px; py = be[k] * Pey[id] + ae[k] * dhx; Pey[id] = py; }
+        if (ae[k] != 0 && rows[k] >= 0) {
+        long long slot = (((long long)b*rows[P] + rows[k])*NY + j)*N + i;
+        px = be[k] * Pex[slot] + ae[k] * dhy; Pex[slot] = px; py = be[k] * Pey[slot] + ae[k] * dhx; Pey[slot] = py; }
         REAL hz = Hz[id];
         vx = (hz - Hz[IDX(b,k,wrap(j-1, NY),i)]) - (dhy + px);
         vy = (dhx + py) - (hz - Hz[IDX(b,k,j,wrap(i-1,N))]);

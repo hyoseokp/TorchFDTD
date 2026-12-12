@@ -23,10 +23,10 @@ class _Adjoint:
             Hx=z(P - 1),
             Hy=z(P - 1),
             Hz=z(P),
-            Pex=z(P),
-            Pey=z(P),
-            Phx=z(P - 1),
-            Phy=z(P - 1),
+            Pex=z(cy.ne),
+            Pey=z(cy.ne),
+            Phx=z(cy.nh),
+            Phy=z(cy.nh),
         )
         self.dS = [z(P), z(P), z(P - 1)]
         self.dXY = None if XY is None else torch.zeros_like(XY)
@@ -504,7 +504,7 @@ class RevRun:
         F6 = [st[k] for k in (*_E, *_H)]
         H6 = (False, False, True, True, True, False)  # Ez, Hx, Hy live on half planes
         z = lambda p: torch.zeros((B, p, cy.ny, N), device=cy.dev, dtype=cy.dtype)
-        Pe, Ph = (z(P), z(P)), (z(P - 1), z(P - 1))  # CPML auxiliaries: zero off the CPML
+        Pe, Ph = (z(cy.ne), z(cy.ne)), (z(cy.nh), z(cy.nh))  # CPML auxiliaries: zero off the CPML
         buf = cy.buffers(B)
         g = buf["g"]
         cx, cyy, cz = buf["c"]
@@ -537,7 +537,7 @@ class RevRun:
                     yield "JS", (st["JSX"], st["JSY"], st["JSZ"])
                 rec.get(n, st, "H")  # h^{n+1/2} on the record planes
                 src = -float(cy.wave[n]) if a <= ks <= b else 0.0
-                for name, arrs in cy.e_half_gen(st, n, S, XY, OD, W, g, -dt, src, -1, cx, pol, Pe=Pe, q=q):
+                for name, arrs in cy.e_half_gen(st, n, S, XY, OD, W, g, -dt, src, -1, None, pol, Pe=Pe, q=q):
                     if name == "g":  # g of step n: exact on a-2..b+2
                         cy.clear_outside(a - 2, b + 2, g, (False, False, True))
                     else:

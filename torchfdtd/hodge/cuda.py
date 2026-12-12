@@ -97,6 +97,21 @@ class CudaYee:
         t = lambda a: torch.as_tensor(np.asarray(a), device=self.dev, dtype=self.dtype).contiguous()
         be, ae, bh, ah = [c.reshape(-1) for c in sim.cpml]
         self.be, self.ae, self.bh, self.ah = [x.to(self.dtype).contiguous() for x in (be, ae, bh, ah)]
+
+        # Both passes use identical packed rows. Build this small table once,
+        # before capture, including irregular/project-specific CPML grading.
+        def cpml_rows(a, nodes):
+            use = (a != 0).cpu().numpy()
+            if nodes:
+                use[0] = use[-1] = False
+            rows = np.flatnonzero(use)
+            offset = np.full(len(use), -1, dtype=np.int32)
+            offset[rows] = np.arange(len(rows))
+            table = np.concatenate((offset, [len(rows)], rows))
+            return len(rows), torch.as_tensor(table, device=self.dev, dtype=torch.int32)
+
+        self.ne, self.e_rows = cpml_rows(self.ae, True)
+        self.nh, self.h_rows = cpml_rows(self.ah, False)
         self.wk = t(_weights(k0 if k0 is not None else np.zeros(6)))
         self.wn = t(_weights(n0 if n0 is not None else np.zeros(6)))
         self.wave = sim.wave.to(self.dtype).cpu().numpy().astype(np.float64)
@@ -164,7 +179,16 @@ class CudaYee:
 
     def _launch(self, name, B, P, N, *args):
         nz, args = self._range(name, P, args)
-        self._launch_z(name, B * nz, B, P, N, *args)
+        if name in ("fe1", "a1a"):
+            args = (*args, self.e_rows)
+            if name == "a1a":
+                nz = self.ne
+        elif name in ("f3", "a3a"):
+            args = (*args, self.h_rows)
+            if name == "a3a":
+                nz = self.nh
+        if nz:
+            self._launch_z(name, B * nz, B, P, N, *args)
 
     def _launch_q(self, name, B, P, N, *args):
         self._launch(name, B, P, N, self.nq, *args)
@@ -211,10 +235,10 @@ class CudaYee:
             Hx=z(P - 1),
             Hy=z(P - 1),
             Hz=z(P),
-            Pex=z(P),
-            Pey=z(P),
-            Phx=z(P - 1),
-            Phy=z(P - 1),
+            Pex=z(self.ne),
+            Pey=z(self.ne),
+            Phx=z(self.nh),
+            Phy=z(self.nh),
         )
         if self.nq:
             zq = lambda p: torch.zeros((B, self.nq, p, self.ny, N), device=self.dev, dtype=self.dtype)
@@ -320,8 +344,21 @@ class CudaYee:
 
     def buffers(self, B):
         P, N = self.g.nz + 1, self.nx
-        z = lambda p: torch.zeros((B, p, self.ny, N), device=self.dev, dtype=self.dtype)
-        return dict(g=[z(P), z(P), z(P - 1)], c=[z(P - 1), z(P - 1), z(P)])
+        # C^T H is dead as soon as FE2 finishes. C E is dead before the
+        # next FE1. Reuse one contiguous allocation with two staggerings.
+        # The checkpoint path supplies keep_g separately for retained curls.
+        scratch = torch.empty((B * (3 * P - 1), self.ny, N), device=self.dev, dtype=self.dtype)
+
+        def view(lengths):
+            start = 0
+            out = []
+            for p in lengths:
+                stop = start + B * p
+                out.append(scratch[start:stop].view(B, p, self.ny, N))
+                start = stop
+            return out
+
+        return dict(g=view((P, P, P - 1)), c=view((P - 1, P - 1, P)))
 
 
 def _check(cy, S, XY, OD, W, pol):

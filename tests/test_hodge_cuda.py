@@ -210,3 +210,32 @@ def test_low_level_schedule_and_edges():
     torch.testing.assert_close(y, expected, rtol=1e-12, atol=1e-14)
     with pytest.raises(ValueError, match="positive finite"):
         cuda.run_edges(cy, -eps[0], eps[1], eps[2])
+
+
+@pytest.mark.parametrize("pml,irregular,ne,nh", [(0, False, 0, 0), (3, False, 4, 6), (3, True, 3, 5)])
+def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
+    from dataclasses import replace
+
+    grid, wave, t, _ = case(torch.double)
+    grid = replace(grid, pml=pml)
+    ref = HodgeSimulation(grid, wave, chunk=9)
+    sim = HodgeSimulation(grid, wave.cuda(), engine="cuda", chunk=9)
+    if irregular:
+        for obj in (ref, sim):
+            obj.cpml[1][2].zero_()
+            obj.cpml[3][-2].zero_()
+    cy = sim._backend(None)
+    assert (cy.ne, cy.nh) == (ne, nh)
+    state = cy.new_state(2)
+    assert sum(state[k].numel() for k in ("Pex", "Pey", "Phx", "Phy")) == 2 * 2 * (ne + nh) * 6 * 7
+    buf = cy.buffers(2)
+    assert buf["g"][0].data_ptr() == buf["c"][0].data_ptr()
+    assert all(x.is_contiguous() for v in buf.values() for x in v)
+
+    def solve(obj):
+        coeff = t.to(obj.device).detach().requires_grad_()
+        y = obj.run(metric=Metric(1.5, coeff))
+        return y.detach(), torch.autograd.grad(y.abs().square().sum(), coeff)[0]
+
+    for a, b in zip(solve(ref), solve(sim)):
+        torch.testing.assert_close(a, b.cpu(), rtol=2e-11, atol=1e-13)

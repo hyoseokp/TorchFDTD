@@ -111,9 +111,12 @@ def grids(monkeypatch):
         advance, = grid.after_source_ade
         if fused_ade:
             assert isinstance(advance.__self__, FusedMaterial) and advance.__self__.state is state
+            # A mirror must not put the M drive back on the Torch path.
+            if any(state.m):
+                assert advance.__self__.wm is not None
         else:
             assert advance.__self__ is state
-        assert grid.constitutive.fused_current == (choice == "fused")
+        assert grid.constitutive.kernel == ("fused_tile" if choice == "fused" else "torch")
         # Before the monitor is allocated, only CPML and the ADE own state.
         psi = [seg["psi"] for segments in grid.cpml.values() for seg in segments]
         if choice == "fused":
@@ -188,7 +191,7 @@ def test_single_ade_bank_source_timing_and_diagnostics(device, count, grids):
 @pytest.mark.cuda
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("wall,precision", [("pec", "float64"), ("pml", "float64"),
-                                            ("antisymmetric", "float32")])
+                                            ("antisymmetric", "float32"), ("antisymmetric", "float64")])
 def test_fused_spatial_ade_repeated_graph_and_eager_runs(wall, precision, grids):
     def build(device):
         p = _project(wall, device)

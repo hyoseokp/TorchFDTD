@@ -76,6 +76,26 @@ def validate_project(project, fit, metric, poles):
     fit.cfl()
 
 
+def validate_ade(project, fit, ownership):
+    """Require the material factors in the passive ADE energy to commute.
+
+    The project pole correction is local. A spatially varying pole block
+    need not commute with a nonlocal electric filter. The lossless bound
+    for K0 and N0 alone does not control that coupled iteration.
+    """
+    if fit.identity:
+        return
+    for index, material in enumerate(project.materials):
+        if not material.oscillators or not np.any(ownership == index):
+            continue
+        if any(face.kind == "pml" for axis in range(3) for face in project.region.boundaries.pair(axis)):
+            raise ValueError("Filtered project ADE requires a closed domain without CPML. "
+                             "Use operator='yee' for project poles in an absorbing domain.")
+        if any(fit.k0) and not np.all(ownership == index):
+            raise ValueError("Filtered project ADE with nonlocal K0 requires one uniform material "
+                             "on every edge. Use operator='yee' for localized project poles.")
+
+
 def coefficient_revision(metric, poles):
     values = []
     if metric is not None:

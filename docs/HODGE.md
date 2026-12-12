@@ -28,7 +28,7 @@ or, with `monitors_only=True`, a `MonitorResult`.
 | Measurements | Project monitors | Multiple time traces, interpolated frequency planes, signed flux and Poynting components. Standard units, quadrature, temporal downsampling and apodization. |
 | Exterior | Existing boundary choices | Per-face CPML on any axis. A physical `pec` wall truncates filter taps. An `antisymmetric` wall reflects them. Periodic and Bloch seams wrap, with complex NumPy or Torch fields for Bloch phases. |
 | PMC or symmetric walls | Native endpoint dispatch | Stored upper face and edge samples, point sources and monitors, nondispersive Yee material sampling. Use project materials because the external layout lacks the extra PMC rows. |
-| Dielectric and dispersive media | Existing material paths | Staircase cell or Yee sampling, project trapezoidal ADE including optional fused CUDA ADE, stretched CPML with active or frozen dispersion. Conductivity absorbers and subpixel corrections are excluded. |
+| Dielectric and dispersive media | Existing material paths | Staircase cell or Yee sampling. Project trapezoidal ADE, including fused CUDA ADE, requires a closed domain. Nonlocal K₀ additionally requires one dispersive material on every edge. Conductivity absorbers and subpixel corrections are excluded. |
 | External tensors | Separate node-tensor path | `hodge` accepts one `Metric` on an empty vacuum project and optional lossless `Lorentz` weights. Choose either project ADEs or explicit poles. |
 | Execution | Existing backend choices | CPU, Torch CUDA and real fused CUDA, CUDA step graphs, run control, snapshots, progress and cancellation. The operator keyword is Python-only. |
 
@@ -50,11 +50,13 @@ stencil on CPU and CUDA, with the fused curl when selected. The two ghost
 samples also apply to the lossless pole drive and returned current.
 Constrained tangential currents vanish at PEC walls.
 
-Project trapezoidal ADEs with a nonlocal filter are experimental. CPU and
-CUDA results have been compared for a short run, including the fused ADE
-option. An independent dispersive reference and a coupled stability bound
-remain unverified. The lossless pole bound below covers explicit `Lorentz`
-weights only.
+A local trapezoidal ADE correction need not commute with a nonlocal
+electric filter. A passive column can grow despite passing the vacuum CFL
+test. The [independent ADE check](validation/filtered-ade.md) describes the
+counterexample and the admitted cases. A magnetic-only filter permits
+localized project poles on closed domains. For localized project poles
+with CPML use `operator="yee"`. The separate lossless bound below applies
+to explicit `Lorentz` weights.
 
 The plan caches external coefficient digests until a tensor's identity or
 in-place revision changes. Inference tensors have no revision counter and

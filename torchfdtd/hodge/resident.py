@@ -11,9 +11,9 @@ import weakref
 import numpy as np
 import torch
 
-from ..boundaries import FaceCurl, is_nodal, material_shape, pmc_faces
+from ..boundaries import CURL_TERMS, FaceCurl, extended_shape, is_nodal, material_shape, pmc_faces
 from ..spectra import highest_frequency
-from .metrics import electric, off_diagonal, tensor_versions
+from .metrics import electric, tensor_versions
 from .stability import pole_bound
 from .stencils import filtered
 
@@ -121,11 +121,24 @@ def operator_plan(plan, operator, fit, metric, poles):
     real = 8 if r.precision == "float64" else 4
     field = real * (2 if r.complex_fields else 1)
     resources = resources_copy(plan)
-    # A shared curl and three scales. Tensor stencils also need rolls,
-    # scaled inputs and partial sums. Account for graph replay temporaries.
-    extra = 3 * cells * (real + field)
-    if resources["memory_model"] != "fused_cuda" or any(_mirror_walls(r)):
-        extra += 32 * cells * field
+    # A fused tile stores curls in shared memory. Its overlapping halo
+    # reads need a second bank of CPML slabs only. Stored PMC faces
+    # extend the derivative target along its transverse nodal axes.
+    fused = resources["memory_model"] == "fused_cuda"
+    stored_faces = pmc_faces(r)[1]
+    bank = 0
+    extra = 3 * cells * real
+    if fused:
+        outputs = {(axis, comp): out for axis, comp, out, _ in CURL_TERMS}
+        for s in plan.boundaries.cpml:
+            target = extended_shape(r.shape, stored_faces, "H" if s.forward else "E",
+                                    outputs[s.axis, s.component])
+            bank += field * (s.stop - s.start) * (math.prod(target) // target[s.axis])
+        extra += bank
+    else:
+        # Tensor stencils also retain rolls, scaled inputs and partial
+        # sums in the graph replay pools.
+        extra += 35 * cells * field
     if metric is not None:
         extra += cells * (24 * real + 24 * field)
     if poles is not None:
@@ -143,7 +156,8 @@ def operator_plan(plan, operator, fit, metric, poles):
             maps += faces * area * 6 * 3 * 2 * (8 + 6*(8 + real))
     extra += maps
     resources["host_estimated_mb"] += 2 * maps / 2**20
-    resources.update(operator=operator, fit=_canonical(fit), operator_estimated_bytes=extra)
+    resources.update(operator=operator, fit=_canonical(fit), operator_estimated_bytes=extra,
+                     operator_cpml_extra_bytes=bank)
     resources["estimated_memory_mb"] += extra / 2**20
     # The reference key includes the exterior but skips material. This
     # distinguishes filters while still allowing a scatterer-free reference.
@@ -198,8 +212,6 @@ class _ResidentFaces(FaceCurl):
                 self.segments.append(dict(slice=seg["slice"], **{k: torch.as_tensor(seg[k])
                                                               for k in ("b", "c", "inv_k")}))
                 self.psi.append(torch.as_tensor(seg["psi"]))
-        for family in self.faces:
-            grid.memory_states.extend(grid.faces[family])
 
     def curl(self, field, forward):
         source, target = ("E", "H") if forward else ("H", "E")
@@ -223,7 +235,7 @@ class Constitutive:
     """One pair of electric/magnetic maps bound to a resident grid."""
 
     @torch.no_grad()
-    def __init__(self, grid, fit, metric, poles):
+    def __init__(self, grid, fit, metric, poles, *, fused=False):
         self.fit = fit
         self.wrap = grid.wrap
         self.dt = grid.courant_number
@@ -235,6 +247,8 @@ class Constitutive:
         self.pec = [a for a in range(3) if r.boundaries.pair(a)[0].kind in ("pec", "antisymmetric")]
         self.pairs = None
         self.ade = None
+        self.kernel = "torch"
+        self.cpml_extra_bytes = 0
         self.fused_current = False
         grid.extra_diagnostics = [v for family in grid.faces.values() for v in family]
         if metric is None:
@@ -264,8 +278,11 @@ class Constitutive:
 
         self.pmc = None
         if grid.pmc_upper or grid.pmc_lower:
-            self.pmc = _ResidentFaces(grid, self.scales)
-            grid.curl = self.pmc.curl
+            for faces in grid.faces.values():
+                grid.memory_states.extend(faces)
+            if not fused:
+                self.pmc = _ResidentFaces(grid, self.scales)
+                grid.curl = self.pmc.curl
 
     def check_incident(self, box, index):
         """The commutator assumes a scalar homogeneous shell, including the filter radius."""
@@ -291,20 +308,16 @@ class Constitutive:
         self._project(out, forward)
         return out
 
-    def __call__(self, curl, forward, cuda_filter=None):
+    def __call__(self, curl, forward):
+        """Torch material map, also used for the staggered mirror extension."""
         volume = torch.as_tensor(curl)
         u = _edges(volume)
-        if self.ade is not None and not forward and not self.fused_current:
+        if self.ade is not None and not forward:
             for dst, src in zip(u, self.ade.subtract_current(u)):
                 dst.copy_(src)
         self._project(u, forward)
         if self.pmc is not None:
             self.pmc.apply(volume, forward, self)
-            return
-        if cuda_filter is not None:
-            pairs = None if forward or self.pairs is None else _volume(off_diagonal(u, self.pairs, wrap=self.wrap))
-            cuda_filter(forward, pairs)
-            self._project(_edges(self.fields[forward]), forward)
             return
         out = self.map_curl(u, forward, _edges(self.scales))
         for dst, src in zip(_edges(self.fields[forward]), out):

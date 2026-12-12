@@ -85,6 +85,28 @@ def resolve_cuda_kernel(region, field='cuda_kernel'):
     return 'fused' if supported and fused_kernels_available() else 'torch'
 
 
+def _face_slot(upper, shape, coords):
+    """Mask and packed offset of one stored upper endpoint block."""
+    q = ['0' if a in upper else v for a, v in enumerate(coords)]
+    return sum(1 << a for a in upper), f'(({q[0]})*{shape[1]}+({q[1]}))*{shape[2]}+({q[2]})'
+
+
+def _stretch(real, coord, lo, hi, index, slab, psi, b, c, inv_k, *, banked, write=True):
+    """One CPML derivative, for either a volume sample or a stored face."""
+    if banked:
+        # Tile halos reread old inputs. Only the owner advances the next bank.
+        size = math.prod(slab)
+        read = f'{psi}[parity*{size}+p]'
+        save = [f'if (owner) {psi}[(1-parity)*{size}+p] = memory;']
+    else:
+        read = f'{psi}[p]'
+        save = [f'{psi}[p] = memory;'] if write else []
+    return [f'if ({coord} >= {lo} && {coord} < {hi}) {{',
+            f'const int p = {index};', f'const int q = {coord}-{lo};',
+            f'{real} memory = {read}*{b}[q] + {c}[q]*d;',
+            *save, f'd = d*{inv_k}[q] + memory;', '}']
+
+
 class FusedYeeCUDA:
     """Specialize a real-valued grid while retaining its CPML and ADE states."""
 
@@ -154,22 +176,25 @@ class FusedYeeCUDA:
         strides = (shape[1]*shape[2], shape[2], 1)
         real = 'double' if g.E.dtype == torch.float64 else 'float'
         tensors, parameters = [], []
+        tile_source = getattr(self, '_tile_source', None)
 
-        def argument(name, tensor, write=False):
+        def argument(name, tensor, write=False, *, counter=False):
             if not tensor.is_contiguous():
                 raise ValueError('Fused CUDA arrays must be contiguous.')
-            if tensor.dtype != g.E.dtype or tensor.device != g.E.device:
+            if tensor.dtype != (torch.long if counter else g.E.dtype) or tensor.device != g.E.device:
                 raise ValueError('Fused CUDA arrays must have one real dtype and device.')
             tensors.append(tensor)
-            parameters.append(f'{"" if write else "const "}{real}* __restrict__ {name}')
+            kind = 'long long' if counter else real
+            parameters.append(f'{"" if write else "const "}{kind}* __restrict__ {name}')
             return name
 
         argument('src', g.E if forward else g.H)
-        argument('dst', getattr(self, 'curl_buffer', g.H if forward else g.E), True)
+        argument('dst', g.H if forward else g.E, True)
         subpixel=not forward and getattr(g,'subpixel',None) is not None
         if subpixel:argument('curl_buffer',g.subpixel.curl_buffer,True)
         inverse = g.inverse_permeability if forward else g.inverse_permittivity
-        argument('inverse', inverse)
+        if tile_source is None:
+            argument('inverse', inverse)
         # PMC/symmetric walls: lower walls mirror inside the volume, upper walls
         # keep stored face/edge blocks that receive their own threads below.
         pmc_lower = getattr(g, 'pmc_lower', {})
@@ -180,17 +205,15 @@ class FusedYeeCUDA:
         faces_in = faces_out = ()
         if blocks:
             faces_in = tuple(argument(f'fin{k}', value) for k, value in enumerate(g.faces[family_in]))
-            targets = getattr(self, 'face_curls', g.faces)[family_out]
-            faces_out = tuple(argument(f'fout{k}', value, True) for k, value in enumerate(targets))
+            faces_out = tuple(argument(f'fout{k}', value, True) for k, value in enumerate(g.faces[family_out]))
             if not forward:
-                for k, value in enumerate(g.face_inverse_permittivity):argument(f'finv{k}', value)
+                for k, value in enumerate(g.face_inverse_permittivity):
+                    if tile_source is None:
+                        argument(f'finv{k}', value)
+                    else:
+                        argument(f'fscale{k}', value.sqrt())
         count = math.prod(shape)
-        lines = [f'const int i = blockIdx.x * blockDim.x + threadIdx.x;',
-                 f'if (i >= {count}) return;',
-                 f'const int x = i / {strides[0]};',
-                 f'const int y = (i / {strides[1]}) % {shape[1]};',
-                 f'const int z = i % {shape[2]};',
-                 f'{real} c0=0, c1=0, c2=0;']
+        lines = [f'{real} c0=0, c1=0, c2=0;']
         metrics, segments = {}, {}
         for term, (axis, comp, out, sign) in enumerate(CURL_TERMS):
             n, stride = shape[axis], strides[axis]
@@ -223,10 +246,8 @@ class FusedYeeCUDA:
                 slab = list(target_shape)
                 slab[axis] = hi-lo
                 index = f'({coords[0]}*{slab[1]}+{coords[1]})*{slab[2]}+{coords[2]}'
-                lines.extend([f'if ({coord} >= {lo} && {coord} < {hi}) {{',
-                              f'const int p = {index};', f'const int q = {coord}-{lo};',
-                              f'{real} memory = {psi}[p]*{b}[q] + {c}[q]*d;',
-                                  *([f'{psi}[p] = memory;'] if getattr(self,'write_cpml',True) else []), f'd = d*{inv_k}[q] + memory;', '}'])
+                lines.extend(_stretch(real, coord, lo, hi, index, slab, psi, b, c, inv_k,
+                                      banked=tile_source is not None, write=getattr(self, 'write_cpml', True)))
             lines.append('}')
             if axis in g.wrap:
                 if g.wrap[axis] != 1:
@@ -251,6 +272,18 @@ class FusedYeeCUDA:
             elif not forward and axis in pmc_lower:
                 lines.extend(['else {', f'd = 2*({real})({pmc_lower[axis]:.17g})*src[3*i+{comp}];', '}'])
             lines.extend([f'c{out} += {"-" if sign < 0 else ""}d;', '}'])
+        if tile_source is not None:
+            if pmc_upper:
+                face_lines = FusedYeeCUDA._face_threads(
+                    self, forward, shape, real, blocks, faces_in, faces_out, metrics,
+                    segments, pmc_lower, pmc_upper, getattr(g, 'pec_upper', {}), count, tiled=True)
+                lines = [lines[0], 'if (!face) {', *lines[1:], '} else {', *face_lines, '}']
+            return tile_source(forward, real, lines, argument, parameters), tensors
+        lines[:0] = ['const int i = blockIdx.x * blockDim.x + threadIdx.x;',
+                     f'if (i >= {count}) return;',
+                     f'const int x = i / {strides[0]};',
+                     f'const int y = (i / {strides[1]}) % {shape[1]};',
+                     f'const int z = i % {shape[2]};']
         finish=getattr(self,'_update_statements',None)
         # Tensor cohorts build templates from a minimal grid-only proxy.
         lines.extend(FusedYeeCUDA._update_statements(self,forward,inverse,argument,real,subpixel=subpixel)
@@ -261,8 +294,8 @@ class FusedYeeCUDA:
         return ('extern "C" __global__ void yee_update(' + ', '.join(parameters) + ') {\n' + '\n'.join(lines) + '\n}'), tensors
 
     def _face_threads(self, forward, shape, real, blocks, faces_in, faces_out, metrics, segments,
-                      pmc_lower, pmc_upper, pec_upper, count):
-        """Threads past the volume update one stored upper PMC face or edge entry each.
+                      pmc_lower, pmc_upper, pec_upper, count, *, tiled=False):
+        """Compute stored upper PMC curls at a flat thread index or tile coordinate.
 
         Every neighbour read resolves an extended Yee index to the volume, a
         stored block, or the omitted upper PEC zero. Wall derivatives use the
@@ -272,20 +305,24 @@ class FusedYeeCUDA:
         family_in, family_out = ('E', 'H') if forward else ('H', 'E')
         upper_axes = tuple(pmc_upper)
         courant = f'(({real})({g.courant_number:.17g}))'
-        lines = [f'if (i >= {count}) {{', f'auto read_in=[&](int c,int px,int py,int pz)->{real}{{',
+        lines = ['const int fx=x, fy=y, fz=z;' if tiled else f'if (i >= {count}) {{',
+                 f'auto read_in=[&](int c,int px,int py,int pz)->{real}{{',
                  f'if(px<{shape[0]}&&py<{shape[1]}&&pz<{shape[2]})return src[3*((px*{shape[1]}+py)*{shape[2]}+pz)+c];',
                  f'const int m=(px=={shape[0]}?1:0)|(py=={shape[1]}?2:0)|(pz=={shape[2]}?4:0);']
         for name, (comp, upper, block_shape) in zip(faces_in, blocks[family_in]):
-            q = ['0' if a in upper else v for a, v in enumerate(('px', 'py', 'pz'))]
-            lines.append(f'if(c=={comp}&&m=={sum(1<<a for a in upper)})return {name}[(({q[0]})*{block_shape[1]}+({q[1]}))*{block_shape[2]}+({q[2]})];')
+            mask, slot = _face_slot(upper, block_shape, ('px', 'py', 'pz'))
+            lines.append(f'if(c=={comp}&&m=={mask})return {name}[{slot}];')
         lines.append(f'return ({real})0;}};')
         offset = count
         for k, (name, (comp, upper, block_shape)) in enumerate(zip(faces_out, blocks[family_out])):
             size = math.prod(block_shape)
-            lines.append(f'if (i < {offset+size}) {{ const int j = i-{offset};')
-            decode = [f'j/{block_shape[1]*block_shape[2]}', f'(j/{block_shape[2]})%{block_shape[1]}', f'j%{block_shape[2]}']
-            for a, v in enumerate('xyz'):
-                lines.append(f'const int f{v} = {shape[a] if a in upper else decode[a]};')
+            if tiled:
+                lines.append(f'if (face == {sum(1 << a for a in upper)}) {{')
+            else:
+                lines.append(f'if (i < {offset+size}) {{ const int j = i-{offset};')
+                decode = [f'j/{block_shape[1]*block_shape[2]}', f'(j/{block_shape[2]})%{block_shape[1]}', f'j%{block_shape[2]}']
+                for a, v in enumerate('xyz'):
+                    lines.append(f'const int f{v} = {shape[a] if a in upper else decode[a]};')
             lines.append(f'{real} total=0;')
             for term, (axis, ic, out, sign) in enumerate(CURL_TERMS):
                 n = shape[axis]
@@ -310,21 +347,26 @@ class FusedYeeCUDA:
                         slab = list(target_shape)
                         slab[axis] = hi-lo
                         index = f'(({coords[0]})*{slab[1]}+({coords[1]}))*{slab[2]}+({coords[2]})'
-                        lines.extend([f'if ({coord} >= {lo} && {coord} < {hi}) {{', f'const int p = {index};', f'const int q = {coord}-{lo};',
-                                      f'{real} memory = {psi}[p]*{b}[q] + {c}[q]*d;', f'{psi}[p] = memory;', f'd = d*{inv_k}[q] + memory;', '}'])
+                        lines.extend(_stretch(real, coord, lo, hi, index, slab, psi, b, c, inv_k, banked=tiled))
                     lines.append('}')
-                    if forward and (axis in pmc_upper or axis in pec_upper):
+                    if tiled and axis in g.wrap:
+                        # A transverse periodic derivative can lie on another
+                        # axis's stored endpoint. Both samples use that block.
+                        first, last = (at(1-n), at(0)) if forward else (at(0), at(n-1))
+                        lines.append(f'else {{ d = read_in({ic},{first}) - read_in({ic},{last}); }}')
+                    elif forward and (axis in pmc_upper or axis in pec_upper):
                         factor = pmc_upper.get(axis, pec_upper.get(axis))
                         lines.append(f'else {{ d = ({real})({factor:.17g})*(read_in({ic},{at(1)}) - read_in({ic},{at(0)})); }}')
                     elif not forward and axis in pmc_lower:
                         lines.append(f'else {{ d = 2*({real})({pmc_lower[axis]:.17g})*read_in({ic},{at(0)}); }}')
                 lines.extend([f'total {"-=" if sign < 0 else "+="} d;', '}'])
-            if hasattr(self, 'face_curls'):lines.append(f'{name}[j] = total;')
+            if tiled:lines.append(f'c{comp} = total;')
             elif forward:lines.append(f'{name}[j] -= {courant}*total;')
             else:lines.append(f'{name}[j] += {courant}*finv{k}[j]*total;')
-            lines.append('return; }')
+            lines.append('}' if tiled else 'return; }')
             offset += size
-        lines.extend(['return;', '}'])
+        if not tiled:
+            lines.extend(['return;', '}'])
         return lines
 
     def _update_statements(self,forward,inverse,argument,real,*,subpixel=False):
@@ -384,7 +426,7 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
         return
     if getattr(grid, 'constitutive', None) is not None:
         from .hodge.resident_cuda import FilteredCUDA
-        implementation = FilteredCUDA(grid, fused_ade=fused_ade)
+        implementation = FilteredCUDA(grid)
     else:
         implementation = FusedYeeCUDA(grid)
     if fused_ade:

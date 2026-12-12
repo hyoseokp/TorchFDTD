@@ -38,16 +38,23 @@ cells would also invalidate the bound below. Such meshes are rejected
 before allocation. A zero-coefficient `corrected` fit uses the original
 Yee solver, including its full range of meshes and material options.
 
-The resident kernel writes the existing CPML-corrected curl once into a
-shared workspace. A second kernel reads its 25 neighbours. It applies
-`S K₀ S + O` on electric edges and `N₀` on magnetic faces. The project
-loop still owns the material correction, source injection, diagnostics,
-DFTs and field storage. Bloch taps pick up one phase factor per seam. At a `pmc` or `symmetric`
-wall the weighted curl continues evenly at nodes and oddly at half cells.
-An `antisymmetric` wall has the opposite parity, with a zero tangential E
-and normal H node at the mirror. These mirror faces use the same Torch
-stencil on CPU and CUDA, with the fused curl when selected. The two ghost
-samples also apply to the lossless pole drive and returned current.
+On the real fused CUDA path a block computes the CPML-corrected curl
+and the 25-point material filter together. It applies `S K₀ S + O` on
+electric edges and `N₀` on magnetic faces. A radius-four halo covers
+the nested pole-current and material filters. Only the owner of a
+derivative updates its next CPML value. Neighbouring blocks read the
+previous value until the entire half step finishes. The resident loop
+still owns source injection, the post-source ADE update, diagnostics,
+DFTs and field storage. `Result.summary` reports `operator_kernel`
+(`"fused_tile"` or `"torch"`) and `operator_cpml_extra_bytes`.
+
+Bloch taps pick up one phase factor per seam on the complex Torch path.
+At a `pmc` or `symmetric` wall the weighted curl continues evenly at
+nodes and oddly at half cells. An `antisymmetric` wall has the opposite
+parity, with a zero tangential E and normal H node at the mirror. The
+fused kernel reflects taps at the same staggered coordinates as Torch
+and reads stored upper PMC values from the resident face blocks.
+This parity also applies to the lossless pole drive and returned current.
 Constrained tangential currents vanish at PEC walls.
 
 A local trapezoidal ADE correction need not commute with a nonlocal
@@ -366,15 +373,24 @@ It must include nonzero O and W plus the two-plane M radius for W, and O
 must vanish on plane lo, whose octants couple to the z half-edge below it.
 Use checkpoints for gradients throughout the domain.
 
-For P = nz + 1 and e, h active node and half-plane CPML counts, CUDA
-stores 2(e+h) auxiliary planes per batch element per state. Before
-packing, these took 4P−2 planes. A single allocation of 3P−1 planes
-holds the two curls at different points in the step. Chunk replay uses
-a separate copy for retained curls. For the 96×96×48 experiment below
-the live fields, absorbers and curl workspace take 16.91 MiB in FP32
-(27.28 MiB with both curls and dense CPML). This excludes coefficients,
-DFT accumulators, gradients, poles, graphs and allocator reserves.
-Only the boundary planes launch the CPML-specific transpose.
+Each CUDA plane update and its field transpose launch one tile kernel
+per half step. The post-source pole update remains a separate operation
+because it needs the new electric field. A block uses 8×8×8 threads
+in FP32 (up to 37,120 bytes of shared memory) or 8×4×4 in FP64
+(up to 36,864 bytes).
+The inner tile holds three components with two halo cells per side.
+A scalar scratch tile with four halo cells covers nested stencils.
+Propagation needs no volume-sized curl workspace. During the backward
+pass, chunk replay retains the electric driving field for material
+gradients. Pole transposes can also require a three-component temporary.
+
+For P = nz + 1 and e, h active node and half-plane CPML counts, a
+forward state holds 6P−3 field planes and 4(e+h) auxiliary planes
+per batch element. This includes two banks of compact CPML rows.
+A plane has nx × ny real scalars. Coefficients, DFT accumulators,
+gradients, poles, snapshots, graphs and allocator reserves are extra.
+The resident project adds one bank of its own CPML slabs, including
+any stored transverse PMC endpoints.
 
 The curl reaches one plane beyond the radius-two stencil. Save six field
 components on three planes per side per step, i.e. 36 B nx ny scalar
@@ -389,10 +405,11 @@ gradient keeps its own record. Check reverse drift against checkpoint
 gradients in the intended precision, especially on long runs.
 
 `torchfdtd.hodge.strips` exposes experimental single-domain y decomposition.
-Two periodic ghost rows must be exchanged after each neighbour-dependent
-intermediate, including curls and summed pole currents and their transposes.
-A single exchange per time step is insufficient. The tests compare two
-logical strips to a full calculation on one GPU. NCCL multi-device execution
+Each side exchanges four periodic ghost rows at the field and summed
+current updates, and at the corresponding transpose operations. Two
+or three owned rows require two rounds to reach all four neighbours.
+Reconstruction exchanges the retained electric drive when needed.
+The tests compare logical strips to a full calculation on one GPU. NCCL multi-device execution
 has not been validated here. `profiles.ProfiledCUDA` supports square
 transverse profiles, optional Bloch rotations and lateral damping with
 a checkpoint adjoint. This research interface currently excludes poles,
@@ -413,11 +430,21 @@ stepping, directional derivatives and project acceptance. CUDA tests cover
 both precisions, checkpoint and reconstructed gradients, graph replay,
 segmentation, host records, strips, Bloch profiles and inference.
 
-The [RTX 5080 sample](validation/hodge-rtx5080.json) uses PyTorch 2.11.0,
-CUDA 12.8, a 96×96×48 grid with six CPML planes per side, three frequencies,
-random octants, no poles, 32 preallocated steps per graph replay and seven
-timed replays. Times are medians in ns per cell-step. They exclude setup,
-material construction and gradient recording.
+Use `python -m benchmarks.operator_timing --output timing.json` to
+measure the bulk and synthetic lens cases on an idle GPU. The plane
+benchmark times preallocated CUDA graph replays. The resident benchmark
+uses the result's time loop, which includes sources and monitor updates.
+Compare like schedules across revisions. The synthetic lens has the
+target grid size and uses deterministic coefficients.
+
+### Earlier split-kernel measurements
+
+The [historical RTX 5080 sample](validation/hodge-rtx5080.json) predates
+the shared-memory tiles. It used PyTorch 2.11.0, CUDA 12.8, a 96×96×48
+grid with six CPML planes per side, three frequencies, random octants,
+no poles, 32 preallocated steps per graph replay and seven timed replays.
+Times are medians in ns per cell-step. They exclude setup, material
+construction and gradient recording.
 
 | Thread block | FP32 | FP64 |
 | --- | ---: | ---: |
@@ -427,16 +454,8 @@ material construction and gradient recording.
 | 32×4×2 | 0.145 | 0.887 |
 | 64×2×2 | 0.169 | 0.909 |
 
-The default block remains 32×2×4. A second experiment at this block
-interleaved FE2 register caps at fixed shape. The FP32 medians with 48
-registers versus uncapped, in ns per cell-step, were 0.187/0.163 at
-width 64, 0.166/0.178 at 96, 0.329/0.299 at 144, 0.243/0.233 at 192 and
-0.274/0.265 at 256. The two 96-wide measurements show the variability
-of short runs on a desktop GPU. On this card FE2 uses 80 registers and
-zero local bytes uncapped, versus 104 local bytes at 48 registers. Only
-the RTX 5080 uses this FP32 override. FP64 uses 86 registers and zero
-local bytes. The kernels use contiguous warps and L1/L2 cache reuse.
-No explicit shared-memory tile was benchmarked.
+These values describe the previous kernels. The former FP32 FE2
+register override and block sweep do not apply to the fused tiles.
 
 A separate 256 MiB device copy measured 799.5 GB/s counting read and write,
 and enqueuing an empty CuPy kernel cost 8.75 µs. These calibrations do not

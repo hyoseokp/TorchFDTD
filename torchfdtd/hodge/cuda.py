@@ -1,17 +1,10 @@
 # Adapted from hyoseokp/SPLG-FDTD at 6a75cfc, MIT. See _kernels.py for the notice.
-"""Fused CUDA (CuPy NVRTC) Yee solver for nonlocal Hodge metrics, with its exact discrete adjoint.
+"""CUDA staggered Maxwell updates with shared-memory constitutive tiles.
 
-Staggered grid with K = S K0 S + O and N = N0:
-  S   per edge sqrt of the K_loc diagonal (inputs Sx, Sy on node planes, Sz on half planes),
-  O   in-plane quadrant couplings 0.25 * XY[q] between Ex and Ey (input XY, (B, P, 4, N, N)), or for a general 3D
-      structure the 12 edge-pair couplings per node of the octant tensors (input OD, (B, P, 12, N, N)),
-  K0, N0 global 25-point stencils (radius 2) with weights from the 6 polynomial coefficients.
-Forward step:  FE1 g = curl H (+CPML) [- M sum J] | FE2 E += dt (S K0 (S g) + O g), source, DFT [| poles] |
-               F3 c = curl E (+CPML)                | F4 H -= dt N0 c.
-u = S g and the adjoint's S vbar are formed inside the stencils, never stored; CPML auxiliaries are touched on
-CPML planes only. The backward pass either recomputes each 32-step chunk from a stored checkpoint or reconstructs
-the interior in reverse, and runs the transposed steps, accumulating dL/dS, dL/dXY, dL/dOD, dL/dW on the GPU.
-Torch owns every array; CuPy only compiles and launches.
+The electric and magnetic half steps each compute the local incidence,
+update only their own CPML slots and apply the material before returning
+to global memory. A checkpoint replay can request an electric curl for
+the coefficient VJP. Ordinary propagation has no volume curl workspace.
 """
 
 from __future__ import annotations
@@ -26,7 +19,8 @@ from .stencils import weights
 from .options import plane_interval
 from ._mirror import mirror_halo
 from .metrics import oct_diagonals, octant_pairs
-from ._kernels import _module, _REGCAP, _KERNELS, _RESTRICTED
+from ._kernels import _module, _KERNELS, _RESTRICTED, _TILED_KERNELS
+from ._tile import tile_shape
 
 __all__ = ["adjoint", "CudaYee", "interior_interval", "plane_inputs", "run", "run_edges", "run_planes"]
 
@@ -125,12 +119,6 @@ class CudaYee:
         self.wave = sim.wave.to(self.dtype).cpu().numpy().astype(np.float64)
         self.dft = sim.dft.to(self.dtype).contiguous()  # (steps, F, 2)
         self.open_cpml = getattr(self.g, "open_cpml", False)
-        caps = _REGCAP.get(torch.cuda.get_device_capability(self.dev)[0], _REGCAP[None])
-        # FE2 has 104 local bytes per thread at 48 registers on this board.
-        # Five width sweeps favour uncapped code without an extra NVRTC variant.
-        if self.dtype == torch.float32 and torch.cuda.get_device_name(self.dev) == "NVIDIA GeForce RTX 5080":
-            caps = dict(caps, fe2=None)
-        self.caps = caps
         self.k = self._kernels(self.open_cpml)
         self._stream, self._stream_ptr = None, None
         self.nq, self.ade_coef, self.wm = 0, None, None
@@ -139,7 +127,7 @@ class CudaYee:
         self.nx = self.g.n  # columns of the local planes (quarter + ghosts)
 
     def _kernels(self, open_cpml):
-        return {n: _module(self.dtype, self.caps.get(n), open_cpml=open_cpml).get_function(n)
+        return {n: _module(self.dtype, open_cpml=open_cpml).get_function(n)
                 for n in _KERNELS}
 
     mirror_halo = mirror_halo
@@ -167,11 +155,11 @@ class CudaYee:
             else torch.as_tensor(np.asarray(_weights(m)), device=self.dev, dtype=self.dtype).contiguous()
         )
 
-    def mapply(self, x, y, z, out=None, acc=False):
-        """M applied per component (fresh arrays unless out is given)."""
+    def mapply(self, x, y, z, out=None, acc=False, *, magnetic=False):
+        """Apply M to electric edges or N to magnetic faces for the Ritz screen."""
         B, P, N = x.shape[0], self.g.nz + 1, self.nx
         out = out or [torch.empty_like(x), torch.empty_like(y), torch.empty_like(z)]
-        self._launch("mst", B, P, N, x, y, z, self.wm, 1 if acc else 0, *out)
+        self._launch("mst", B, P, N, x, y, z, self.wn if magnetic else self.wm, int(acc), int(magnetic), *out)
         return out
 
     def pole_update(self, st, W, dt, inverse):
@@ -196,14 +184,6 @@ class CudaYee:
 
     def _launch(self, name, B, P, N, *args):
         nz, args = self._range(name, P, args)
-        if name in ("fe1", "a1a"):
-            args = (*args, self.e_rows)
-            if name == "a1a":
-                nz = self.ne
-        elif name in ("f3", "a3a"):
-            args = (*args, self.h_rows)
-            if name == "a3a":
-                nz = self.nh
         if nz:
             self._launch_z(name, B * nz, B, P, N, *args)
 
@@ -213,8 +193,16 @@ class CudaYee:
     def _launch_z(self, name, nz, B, P, N, *args):
         self._launch_ext(name, (N, self.ny, nz), B, P, N, self.ny, *args)
 
+    def _launch_tile(self, name, batch, *args):
+        # A block cannot straddle the final partial z tile and the next batch.
+        planes = self.g.nz + 1
+        depth = tile_shape(self.dtype)[2]
+        padded = -(-planes // depth)*depth
+        self._launch_ext(name, (self.nx, self.ny, batch*padded), batch, planes, self.nx, self.ny, *args)
+
     def _launch_ext(self, name, ext, *args):
-        grid = tuple((e + b - 1) // b for e, b in zip(ext, self.block))
+        block = tile_shape(self.dtype) if name in _TILED_KERNELS else self.block
+        grid = tuple((e + b - 1) // b for e, b in zip(ext, block))
         real = np.float64 if self.dtype == torch.float64 else np.float32
         params = tuple(
             self._ptr(a)
@@ -230,7 +218,7 @@ class CudaYee:
         if self._stream is None or self._stream_ptr != ptr:
             self._stream_ptr = ptr
             self._stream = self.cp.cuda.ExternalStream(ptr)
-        self.k[name](grid, self.block, params, stream=self._stream)
+        self.k[name](grid, block, params, stream=self._stream)
 
     def clear_outside(self, lo, hi, arrays, half):
         """Zero the planes outside [lo, hi] of up to six (B, planes, N, N) arrays; half[m]: half-plane array."""
@@ -242,21 +230,25 @@ class CudaYee:
                 "zout", B * nout, B, P, N, lo, hi, sum(1 << m for m, h in enumerate(half) if h), *arrs
             )
 
+    def boundary_state(self, B):
+        # Adjacent tiles read overlapping derivatives. Ping-pong the packed
+        # CPML rows only, keeping old data immutable until the launch ends.
+        return {
+            "P" + key + suffix: torch.zeros((B, count, self.ny, self.nx), device=self.dev, dtype=self.dtype)
+            for key, count in (("ex", self.ne), ("ey", self.ne), ("hx", self.nh), ("hy", self.nh))
+            for suffix in ("", "_next")
+        }
+
+    @staticmethod
+    def cpml_slots(st, family, n):
+        old, new = ("", "_next") if n % 2 == 0 else ("_next", "")
+        return tuple(st["P" + family + c + suffix] for suffix in (old, new) for c in "xy")
+
     def new_state(self, B):
         P, N = self.g.nz + 1, self.nx
         z = lambda p: torch.zeros((B, p, self.ny, N), device=self.dev, dtype=self.dtype)
-        st = dict(
-            Ex=z(P),
-            Ey=z(P),
-            Ez=z(P - 1),
-            Hx=z(P - 1),
-            Hy=z(P - 1),
-            Hz=z(P),
-            Pex=z(self.ne),
-            Pey=z(self.ne),
-            Phx=z(self.nh),
-            Phy=z(self.nh),
-        )
+        st = dict(Ex=z(P), Ey=z(P), Ez=z(P-1), Hx=z(P-1), Hy=z(P-1), Hz=z(P),
+                  **self.boundary_state(B))
         if self.nq:
             zq = lambda p: torch.zeros((B, self.nq, p, self.ny, N), device=self.dev, dtype=self.dtype)
             st.update(
@@ -276,107 +268,49 @@ class CudaYee:
         """Node planes of the octant couplings and poles."""
         return self.active if self.active is not None else (0, P - 1)
 
-    # The step functions are generators that yield (name, arrays) after every kernel whose output is read at
-    # y-neighbours: a single periodic domain ignores the yields, the strip decomposition (dist_yee) refreshes the
-    # ghost rows of these arrays there.
-    def e_half_gen(self, st, n, S, XY, OD, W, g, dt, src, km, acc, pol, Pe=None, q=(None, None, None)):
-        """E half step: FE1 (g = C^T h - [M] sum J) and FE2 (E += dt K g, source, DFT); Pe: CPML auxiliaries
-        (default st's), q: K0 (S g) output for the reverse pass."""
-        B, P, N = st["Ex"].shape[0], self.g.nz + 1, self.nx
-        k0, k1 = self.planes(P)
-        JS = (st["JSX"], st["JSY"], st["JSZ"]) if W is not None else (None, None, None)
-        Pe = (st["Pex"], st["Pey"]) if Pe is None else Pe
-        self._launch(
-            "fe1", B, P, N, st["Hx"], st["Hy"], st["Hz"], *Pe, self.be, self.ae, *g, *JS, self.wm, k0, k1
+    def e_half_gen(self, st, n, S, XY, OD, W, g, dt, src, km, acc, pol, *, cpml=True, q=None):
+        """Fused E half step. Only retained curls for a VJP need an exchange."""
+        batch = st["Ex"].shape[0]
+        slots = self.cpml_slots(st, "e", n) if cpml else (None,)*4
+        current = (st["JSX"], st["JSY"], st["JSZ"]) if W is not None else (None,)*3
+        self._launch_tile(
+            "tile_e", batch, dt, st["Ex"], st["Ey"], st["Ez"], st["Hx"], st["Hy"], st["Hz"],
+            *slots, self.be, self.ae, self.e_rows, *S, XY, OD, self.wk, *current, self.wm,
+            *self.planes(self.g.nz+1), self.g.spec["k_src"], int(pol == "y"), src, km,
+            0 if km < 0 else self.dft.shape[1], self.dft[n], acc,
+            *((None,)*3 if g is None else g), *((None,)*3 if q is None else q),
         )
-        yield "g", g
-        self._launch(
-            "fe2",
-            B,
-            P,
-            N,
-            dt,
-            st["Ex"],
-            st["Ey"],
-            st["Ez"],
-            *S,
-            XY,
-            OD,
-            *g,
-            self.wk,
-            self.g.spec["k_src"],
-            0 if pol == "x" else 1,
-            src,
-            km,
-            0 if km < 0 else self.dft.shape[1],
-            self.dft[n],
-            acc,
-            k0,
-            k1,
-            *q,
-        )
+        if g is not None:
+            yield "g", g
         yield "E", (st["Ex"], st["Ey"], st["Ez"])
 
     def e_half(self, *args, **kw):
         for _ in self.e_half_gen(*args, **kw):
             pass
 
-    def step_gen(self, st, n, S, XY, pol, acc, buf, keep_g=None, OD=None, W=None):
-        B, P, N = st["Ex"].shape[0], self.g.nz + 1, self.nx
-        g = (keep_g if keep_g is not None else buf["g"])[:3]
+    def h_half(self, st, n, dt, *, cpml=True, curl_only=False):
+        slots = self.cpml_slots(st, "h", n) if cpml else (None,)*4
+        self._launch_tile(
+            "tile_h", st["Ex"].shape[0], dt, st["Hx"], st["Hy"], st["Hz"],
+            st["Ex"], st["Ey"], st["Ez"], *slots, self.bh, self.ah, self.h_rows,
+            None if curl_only else self.wn,
+        )
+
+    def step_gen(self, st, n, S, XY, pol, acc, keep_g=None, OD=None, W=None):
+        dt = float(self.g.courant)
         yield from self.e_half_gen(
-            st, n, S, XY, OD, W, g, float(self.g.courant), float(self.wave[n]),
+            st, n, S, XY, OD, W, keep_g, dt, float(self.wave[n]),
             self.g.spec["k_mon"] if acc is not None else -1, acc, pol
         )
         if W is not None:
-            self.pole_update(st, W, float(self.g.courant), 0)
+            self.pole_update(st, W, dt, 0)
             yield "JS", (st["JSX"], st["JSY"], st["JSZ"])
-        cx, cy, cz = buf["c"]
-        self._launch(
-            "f3", B, P, N, st["Ex"], st["Ey"], st["Ez"], st["Phx"], st["Phy"], self.bh, self.ah, cx, cy, cz
-        )
-        yield "c", (cx, cy, cz)
-        self._launch(
-            "f4",
-            B,
-            P,
-            N,
-            float(self.g.courant),
-            st["Hx"],
-            st["Hy"],
-            st["Hz"],
-            cx,
-            cy,
-            cz,
-            self.wn,
-            0,
-            cx,
-            cy,
-            cz,
-        )
+        self.h_half(st, n, dt)
         yield "H", (st["Hx"], st["Hy"], st["Hz"])
 
     def step(self, *args, **kw):
         for _ in self.step_gen(*args, **kw):
             pass
-
-    def buffers(self, B):
-        P, N = self.g.nz + 1, self.nx
-        # C^T H is dead as soon as FE2 finishes. C E is dead before the
-        # next FE1. Reuse one contiguous allocation with two staggerings.
-        # The checkpoint path supplies keep_g separately for retained curls.
-        scratch = torch.empty((B * (3 * P - 1), self.ny, N), device=self.dev, dtype=self.dtype)
-
-        def view(lengths):
-            start = 0
-            out = []
-            for p in lengths:
-                stop = start + B * p
-                out.append(scratch[start:stop].view(B, p, self.ny, N))
-                start = stop
-            return out
-
-        return dict(g=view((P, P, P - 1)), c=view((P - 1, P - 1, P)))
 
 
 def _check(cy, S, XY, OD, W, pol):
@@ -390,6 +324,7 @@ def _check(cy, S, XY, OD, W, pol):
         min(ny, nx) < 2
         or 4 * ny * nx >= 2**31
         or B * P > 65535 * cy.block[2]
+        or B * (-(-P // tile_shape(cy.dtype)[2])) > 65535
         or cy.dev.index != torch.cuda.current_device()
     ):
         raise ValueError("Check CUDA device and Hodge grid limits")

@@ -1,0 +1,90 @@
+"""Shared CUDA neighbourhoods for packed planes and the xyz resident grid."""
+
+import torch
+
+
+def tile_shape(dtype):
+    # Three radius-two components and a reusable radius-four scalar tile
+    # fit in the 48 KiB static shared-memory allowance at either precision.
+    return (8, 8, 8) if dtype == torch.float32 else (8, 4, 4)
+
+
+_TILE = r"""
+constexpr int TX = 8, TY = sizeof(REAL) == 4 ? 8 : 4, TZ = TY;
+constexpr int THREADS = TX*TY*TZ;
+constexpr int IX = TX+4, IY = TY+4, IZ = TZ+4, IC = IX*IY*IZ;
+constexpr int OX = TX+8, OY = TY+8, OZ = TZ+8, OC = OX*OY*OZ;
+struct FilterTile { REAL g[3][IC], v[OC]; };
+static_assert(sizeof(FilterTile) <= 48*1024, "Shared tile exceeds 48 KiB");
+__device__ __forceinline__ int tile_lane() {
+    return (threadIdx.z*TY + threadIdx.y)*TX + threadIdx.x;
+}
+__device__ __forceinline__ int inner(int x, int y, int z) {
+    return ((z+2)*IY + y+2)*IX + x+2;
+}
+__device__ __forceinline__ int outer(int x, int y, int z) {
+    return ((z+4)*OY + y+4)*OX + x+4;
+}
+__device__ __forceinline__ int periodic(int x, int n) {
+    if ((unsigned)x < (unsigned)n) return x;
+    x = x < 0 ? x+n : x-n;
+    if ((unsigned)x < (unsigned)n) return x;
+    const int r = x % n;
+    return r < 0 ? r+n : r;
+}
+
+// Map a physical (dx,dy,dz) reader to the polynomial in (dk,dj,di).
+template<class Sample>
+__device__ __forceinline__ REAL tile_filter(int c, const Sample& sample, const REAL* w) {
+    const REAL center = w[0] * sample(0,0,0);
+    if (center_only(w)) return center;
+    auto read = [&](int dk, int dj, int di) { return sample(di,dj,dk); };
+    return c == 0 ? stencil_sum<0>(center,read,w) :
+           c == 1 ? stencil_sum<1>(center,read,w) : stencil_sum<2>(center,read,w);
+}
+
+// A node's pair channels couple both incident edges. Accessors implement
+// the boundary and data layout. Preserve the packed tensor summation order.
+template<class Field, class Coeff>
+__device__ __forceinline__ void tile_pairs(const Field& field, const Coeff& coeff,
+                                          REAL& ox, REAL& oy, REAL& oz) {
+    ox = oy = oz = 0;
+    #pragma unroll
+    for (int u=0; u<2; ++u) {
+        #pragma unroll
+        for (int v=0; v<2; ++v) {
+            ox += coeff(u+2*v,u,0,0)*field(1,u,-v,0) + coeff(4+u+2*v,u,0,0)*field(2,u,0,-v);
+            oy += coeff(v+2*u,0,u,0)*field(0,-v,u,0) + coeff(8+u+2*v,0,u,0)*field(2,0,u,-v);
+            oz += coeff(4+v+2*u,0,0,u)*field(0,-v,0,u) + coeff(8+v+2*u,0,0,u)*field(1,0,-v,u);
+        }
+    }
+}
+"""
+
+
+_PLANE_PAIRS = r"""
+template<class Field>
+__device__ __forceinline__ void plane_pairs(
+        const REAL* od, const REAL* xy, int b, int k, int j, int i,
+        int P, int N, int NY, const Field& field, REAL& ox, REAL& oy, REAL& oz) {
+    ox = oy = oz = 0;
+    if (od) {
+        auto coeff = [&](int channel, int dx, int dy, int dz) -> REAL {
+            if ((unsigned)(k+dz) >= (unsigned)P) return (REAL)0;
+            const long long row = (((long long)b*P+k+dz)*12+channel)*NY + periodic(j+dy,NY);
+            return od[row*N + periodic(i+dx,N)];
+        };
+        tile_pairs(field,coeff,ox,oy,oz);
+    }
+    if (xy) {
+        auto q = [&](int channel, int dx, int dy) -> REAL {
+            const long long row = (((long long)b*P+k)*4+channel)*NY + periodic(j+dy,NY);
+            return xy[row*N + periodic(i+dx,N)];
+        };
+        ox += (REAL).25 * (q(0,0,0)*field(1,0,0,0) + q(2,0,0)*field(1,0,-1,0)
+                         + q(1,1,0)*field(1,1,0,0) + q(3,1,0)*field(1,1,-1,0));
+        oy += (REAL).25 * (q(0,0,0)*field(0,0,0,0) + q(1,0,0)*field(0,-1,0,0)
+                         + q(2,0,1)*field(0,0,1,0) + q(3,0,1)*field(0,-1,1,0));
+    }
+}
+"""

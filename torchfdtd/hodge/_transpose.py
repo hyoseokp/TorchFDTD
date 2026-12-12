@@ -25,10 +25,7 @@ class _Adjoint:
             Hx=z(P - 1),
             Hy=z(P - 1),
             Hz=z(P),
-            Pex=z(cy.ne),
-            Pey=z(cy.ne),
-            Phx=z(cy.nh),
-            Phy=z(cy.nh),
+            **cy.boundary_state(B),
         )
         self.dS = [z(P), z(P), z(P - 1)]
         self.dXY = None if XY is None else torch.zeros_like(XY)
@@ -39,11 +36,7 @@ class _Adjoint:
             zq = lambda p: torch.zeros((B, cy.nq, p, cy.ny, N), device=cy.dev, dtype=cy.dtype)
             self.adj.update(PX=zq(P), JX=zq(P), PY=zq(P), JY=zq(P), PZ=zq(P - 1), JZ=zq(P - 1))
             self.dW = [torch.zeros_like(w) for w in W]
-        self.cb = [z(P - 1), z(P - 1), z(P)]
-        self.db = [z(P - 1), z(P - 1)]  # dEy_bar, dEx_bar on half planes
         self.t = [z(P), z(P), z(P - 1)] if W is not None and cy.wm is not None else None
-        self.gb = [z(P), z(P), z(P - 1)]
-        self.dh = [z(P), z(P)]  # dHy_bar, dHx_bar on node planes
 
     def step(self, n, S, XY, G, g, e=None):
         """Transpose of forward step n, given g = C^T h (- M sum J) of that step (and its new e with poles)."""
@@ -57,49 +50,12 @@ class _Adjoint:
         drain(self.part2_gen(*args, **kw))
 
     def part1_gen(self, n, G, e=None):
-        """F4^T, F3^T (with the transform adjoint) and, with poles, the pole transpose (needs the forward e^{n+1})."""
+        """Magnetic transpose and observation seed, then the post-source pole transpose."""
         cy, B, P, N, adj = self.cy, self.B, self.P, self.N, self.adj
-        cb, db = self.cb, self.db
-        # F4^T: cbar = -dt N0 Hbar
-        cy._launch(
-            "f4",
-            B,
-            P,
-            N,
-            float(cy.g.courant),
-            adj["Hx"],
-            adj["Hy"],
-            adj["Hz"],
-            adj["Hx"],
-            adj["Hy"],
-            adj["Hz"],
-            cy.wn,
-            1,
-            cb[0],
-            cb[1],
-            cb[2],
-        )
-        yield "cb", cb
-        # F3^T (+ DFT adjoint of step n on plane km)
-        cy._launch("a3a", B, P, N, adj["Phx"], adj["Phy"], cy.bh, cy.ah, cb[0], cb[1], db[0], db[1])
-        cy._launch(
-            "a3b",
-            B,
-            P,
-            N,
-            adj["Ex"],
-            adj["Ey"],
-            adj["Ez"],
-            cb[0],
-            cb[1],
-            cb[2],
-            db[0],
-            db[1],
-            cy.ah,
-            cy.g.spec["k_mon"],
-            cy.dft.shape[1],
-            cy.dft[n],
-            G,
+        cy._launch_tile(
+            "tile_h_transpose", B, float(cy.g.courant), adj["Hx"], adj["Hy"], adj["Hz"],
+            adj["Ex"], adj["Ey"], adj["Ez"], *cy.cpml_slots(adj, "h", n + 1),
+            cy.bh, cy.ah, cy.h_rows, cy.wn, cy.g.spec["k_mon"], cy.dft.shape[1], cy.dft[n], G,
         )
         if self.W is not None:
             PJb = (adj["PX"], adj["JX"], adj["PY"], adj["JY"], adj["PZ"], adj["JZ"])
@@ -115,66 +71,20 @@ class _Adjoint:
         yield "Ebar", (adj["Ex"], adj["Ey"], adj["Ez"])
 
     def part2_gen(self, n, S, XY, g, q=(None, None, None)):
-        """F2^T (+ octant couplings), the transpose of the J subtraction, F1^T."""
-        cy, B, P, N, adj = self.cy, self.B, self.P, self.N, self.adj
-        gb, dh, dS = self.gb, self.dh, self.dS
-        gx, gy, gz = g
-        dt = float(cy.g.courant)
-        for k in ("Ex", "Ey"):  # transpose of the PEC mask of F2
+        """Transpose the electric metric, CPML incidence and filtered current in one tile."""
+        cy, adj = self.cy, self.adj
+        for k in ("Ex", "Ey"):
             if not cy.open_cpml:
                 adj[k][:, 0].zero_()
             adj[k][:, -1].zero_()
-        # F2^T with vbar = dt Ebar
-        cy._launch(
-            "a2c",
-            B,
-            P,
-            N,
-            dt,
-            adj["Ex"],
-            adj["Ey"],
-            adj["Ez"],
-            *S,
-            XY,
-            gx,
-            gy,
-            gz,
-            cy.wk,
-            gb[0],
-            gb[1],
-            gb[2],
-            dS[0],
-            dS[1],
-            dS[2],
-            self.dXY,
-            *q,
-            *self.gplanes,
+        current = (adj["JX"], adj["JY"], adj["JZ"]) if self.W is not None else (None,)*3
+        cy._launch_tile(
+            "tile_e_transpose", self.B, float(cy.g.courant),
+            adj["Ex"], adj["Ey"], adj["Ez"], adj["Hx"], adj["Hy"], adj["Hz"],
+            *cy.cpml_slots(adj, "e", n + 1), cy.be, cy.ae, cy.e_rows,
+            *S, XY, self.OD, cy.wk, *g, *q, *self.dS, self.dXY, self.dOD,
+            *self.gplanes, *cy.planes(self.P), cy.nq if self.W is not None else 0, cy.wm, *current,
         )
-        if self.OD is not None:
-            cy._launch(
-                "o3a",
-                B,
-                P,
-                N,
-                self.OD,
-                adj["Ex"],
-                adj["Ey"],
-                adj["Ez"],
-                gx,
-                gy,
-                gz,
-                gb[0],
-                gb[1],
-                gb[2],
-                self.dOD,
-                dt,
-            )
-        yield "gbar", gb
-        if self.W is not None:  # Jbar_q -= M gbar
-            cy._launch_q("jsuba", B, P, N, *gb, cy.wm, adj["JX"], adj["JY"], adj["JZ"])
-        # F1^T
-        cy._launch("a1a", B, P, N, adj["Pex"], adj["Pey"], cy.be, cy.ae, gb[0], gb[1], dh[0], dh[1])
-        cy._launch("a1b", B, P, N, adj["Hx"], adj["Hy"], adj["Hz"], gb[0], gb[1], gb[2], dh[0], dh[1], cy.ae)
         yield "Hbar", (adj["Hx"], adj["Hy"], adj["Hz"])
 
 
@@ -231,22 +141,22 @@ class _CheckpointRun(_PlaneRun):
         self.profile = profile
         self.snapshots = Snapshots(cy.g.steps, width=cy.chunk)
 
-    def _step(self, st, n, acc, buf, keep=None):
+    def _step(self, st, n, acc, keep=None):
         if self.profile is not None:
-            self.cy.gstep(st, n, self.S, self.OD, self.profile, acc, buf, keep)
+            self.cy.gstep(st, n, self.S, self.OD, self.profile, acc, keep)
         else:
-            self.cy.step(st, n, self.S, self.XY, self.pol, acc, buf, keep_g=keep, OD=self.OD, W=self.W)
+            self.cy.step(st, n, self.S, self.XY, self.pol, acc, keep_g=keep, OD=self.OD, W=self.W)
 
     def forward(self):
         cy = self.cy
-        st, buf = cy.new_state(self.B), cy.buffers(self.B)
+        st = cy.new_state(self.B)
         self.acc = _accumulator(cy, self.B)
 
         def save(n):
             if n % cy.chunk == 0:
                 self.snapshots.save(n, st)
 
-        yield from forward_steps(0, cy.g.steps, lambda n, _: self._step(st, n, self.acc, buf),
+        yield from forward_steps(0, cy.g.steps, lambda n, _: self._step(st, n, self.acc),
                                  save=save if self.need else None)
         if self.profile is not None:
             cy.damp_exit(self.acc)
@@ -254,14 +164,14 @@ class _CheckpointRun(_PlaneRun):
     def backward(self, G):
         cy = self.cy
         cy.active = self.active
-        st, buf = cy.new_state(self.B), cy.buffers(self.B)
+        st = cy.new_state(self.B)
         adj = _Adjoint(cy, self.B, self.XY, self.OD, self.W)
-        curls = [tuple(torch.empty_like(g) for g in buf["g"]) for _ in range(min(cy.chunk, cy.g.steps))]
+        curls = [tuple(torch.empty_like(st[k]) for k in _E) for _ in range(min(cy.chunk, cy.g.steps))]
         electric = None if self.W is None else [tuple(torch.empty_like(st[k]) for k in _E) for _ in curls]
 
         def replay(n, _):
             row = n - start
-            self._step(st, n, None, buf, curls[row])
+            self._step(st, n, None, curls[row])
             if electric is not None:
                 for dst, k in zip(electric[row], _E):
                     dst.copy_(st[k])
@@ -308,13 +218,13 @@ class RevRun(_PlaneRun):
         cy._launch_z(name, 3*self.B*2*HALO, self.B, cy.g.nz+1, cy.nx, *self.interval,
                      HALO, half_mask, *(st[k] for k in fields), frame[offset:offset+3])
 
-    def _advance(self, start, stop, st, buf, acc, record):
+    def _advance(self, start, stop, st, acc, record):
         cy = self.cy
 
         def advance(n, frame):
             if frame is not None:
                 self._transfer("hgat", st, frame, "H")
-            yield from cy.step_gen(st, n, self.S, self.XY, self.pol, acc, buf, OD=self.OD, W=self.W)
+            yield from cy.step_gen(st, n, self.S, self.XY, self.pol, acc, OD=self.OD, W=self.W)
             if frame is not None:
                 self._transfer("hgat", st, frame, "E")
 
@@ -331,13 +241,13 @@ class RevRun(_PlaneRun):
 
     def forward(self):
         cy = self.cy
-        st, buf = cy.new_state(self.B), cy.buffers(self.B)
+        st = cy.new_state(self.B)
         self.acc = _accumulator(cy, self.B)
         segmented = len(self.snapshots.bounds) > 1
         for start, stop in self.snapshots.bounds:
             if self.need and segmented:
                 self.snapshots.save(start, st)
-            yield from self._advance(start, stop, st, buf, self.acc, self.need and not segmented)
+            yield from self._advance(start, stop, st, self.acc, self.need and not segmented)
         self.final = st if self.need else None
 
     def report_drift(self):
@@ -352,34 +262,27 @@ class RevRun(_PlaneRun):
         F6 = [st[k] for k in (*_E, *_H)]
         H6 = (False, False, True, True, True, False)  # Ez, Hx, Hy live on half planes
         z = lambda p: torch.zeros((B, p, cy.ny, N), device=cy.dev, dtype=cy.dtype)
-        Pe, Ph = (z(cy.ne), z(cy.ne)), (z(cy.nh), z(cy.nh))  # CPML auxiliaries: zero off the CPML
-        buf = cy.buffers(B)
-        g = buf["g"]
-        cx, cyy, cz = buf["c"]
+        # The material VJP needs only the reconstructed electric curl.
+        # The magnetic curl and both cotangent curls stay in shared memory.
+        g = [z(P), z(P), z(P - 1)]
         A = _Adjoint(cy, B, XY, OD, W)
         A.gplanes = (a, b)  # the returned gradients live on a..b
-        q = [z(P), z(P), z(P - 1)]  # K0 (S g) of the rebuilt step, shared with A2C
+        q = [z(P), z(P), z(P - 1)]  # K0 (S g) reused on the reverse sweep
         dt, ks = float(cy.g.courant), cy.g.spec["k_src"]
 
         def transpose(n, frame, row):
             self._transfer("hsct", st, frame, "E")  # e^{n+1} on the record planes
             yield from A.part1_gen(
                 n, G, [st[k] for k in _E]
-            )  # adjoint F4^T, F3^T (+ poles, with e^{n+1})
-            cy._launch(
-                "f3", B, P, N, st["Ex"], st["Ey"], st["Ez"], Ph[0], Ph[1], cy.bh, cy.ah, cx, cyy, cz
-            )
-            yield "c", (cx, cyy, cz)
-            cy._launch(
-                "f4", B, P, N, -dt, st["Hx"], st["Hy"], st["Hz"], cx, cyy, cz, cy.wn, 0, cx, cyy, cz
-            )
+            )  # magnetic transpose and poles at e^{n+1}
+            cy.h_half(st, n, -dt, cpml=False)
             yield "H", (st["Hx"], st["Hy"], st["Hz"])
             if W is not None:  # poles back to J^{n+1/2}, P^n
                 cy.pole_update(st, W, dt, 1)
                 yield "JS", (st["JSX"], st["JSY"], st["JSZ"])
             self._transfer("hsct", st, frame, "H")  # h^{n+1/2} on the record planes
             src = -float(cy.wave[n]) if a <= ks <= b else 0.0
-            for name, arrs in cy.e_half_gen(st, n, S, XY, OD, W, g, -dt, src, -1, None, pol, Pe=Pe, q=q):
+            for name, arrs in cy.e_half_gen(st, n, S, XY, OD, W, g, -dt, src, -1, None, pol, cpml=False, q=q):
                 if name == "g":  # g of step n: exact on a-2..b+2
                     cy.clear_outside(a - 2, b + 2, g, (False, False, True))
                 else:
@@ -391,7 +294,7 @@ class RevRun(_PlaneRun):
         ranges = self.snapshots.replay(st) if segmented else self.snapshots.bounds
         for start, stop in ranges:
             if segmented:
-                yield from self._advance(start, stop, st, buf, None, True)
+                yield from self._advance(start, stop, st, None, True)
             try:
                 cy.clear_outside(a, b, F6, H6)
                 with self.record.reverse() as frames:

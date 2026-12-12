@@ -92,9 +92,10 @@ def test_cuda_active():
         sim(metric=Metric(1.5, t.cuda()), cuda=CUDAOptions(active=(9, 14)))
 
 
-def test_two_strips_intermediate_halos():
+@pytest.mark.parametrize("owned", [2, 3])
+def test_fused_strip_halos(owned):
     from torchfdtd.hodge import CUDAOptions
-    from torchfdtd.hodge.strips import LocalComm, ghosted, run_strips
+    from torchfdtd.hodge.strips import GH, LocalComm, ghosted, run_strips
 
     g, wave, t, w = case(torch.double)
     sim = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")
@@ -103,13 +104,13 @@ def test_two_strips_intermediate_halos():
     w = tuple(v.cuda().requires_grad_() for v in w)
     s, o, _ = Metric(1.5, t).assemble(sim._planes)
     cys, inputs = [], []
-    for start in (0, 3):
+    for start in range(0, g.shape[1], owned):
         cy = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda")._planes._backend(poles(w))
-        cy.ny = 7
+        cy.ny = owned + 2 * GH
         cys.append(cy)
 
         def cut(v):
-            return ghosted(v, start, start + 3)
+            return ghosted(v, start, start + owned)
 
         inputs.append((*map(cut, s), cut(o), tuple(map(cut, w))))
     with pytest.raises(ValueError, match="pole support"):
@@ -121,20 +122,36 @@ def test_two_strips_intermediate_halos():
         torch.testing.assert_close(a[:, 8:17], b[:, 8:17], rtol=1e-11, atol=1e-13)
 
 
-def test_bloch_profile_adjoint():
-    from torchfdtd.hodge.profiles import ProfiledCUDA
+@pytest.mark.parametrize("width", [2, 3, 6])
+def test_bloch_profile_adjoint(width):
+    from torchfdtd.hodge.profiles import GH, ProfiledCUDA
 
     g, wave, t, _ = case(torch.double)
-    g = HodgeGrid((6, 6, g.nz), g.dx, g.steps, g.source_z, g.monitor_z, g.wavelengths, g.pml)
+    g = HodgeGrid((width, width, g.nz), g.dx, g.steps, g.source_z, g.monitor_z, g.wavelengths, g.pml)
     data = DifferentiableSimulation(g, operator="hodge", wave=wave.cuda(), engine="cuda").schedule()
-    sim = ProfiledCUDA(data, g.fit.k0, g.fit.n0, 9, dx=g.dx, sponge=0.06)
-    t = t[..., :6].cuda().requires_grad_()
-    profile = torch.ones((2, 2, 6, 6), device="cuda", dtype=t.dtype)
+    sim = ProfiledCUDA(data, g.fit.k0, g.fit.n0, 9, dx=g.dx, sponge=.03 if width == 2 else .06)
+    t = t[..., :width, :width].cuda().requires_grad_()
+    profile = torch.ones((2, 2, width, width), device="cuda", dtype=t.dtype)
     y = sim.run(t, profile)
     sim.set_bloch([[0.0, 0.0], [0.0, 0.0]])
     torch.testing.assert_close(y, sim.run(t, profile), rtol=1e-10, atol=1e-12)
     sim.set_bloch([[0.17, -0.4], [-0.32, 0.19]])
     drive = sim.bloch_phase()
+
+    # Exercise both axes, corners and multiple wraps with a known Ex wave.
+    state = sim.new_state(2 * len(t))
+    arrays = [state[k] for k in ("Ex", "Ey", "Ez")]
+    wave_parts = torch.cat((drive[:, 0].real, drive[:, 0].imag))[:, None]
+    for field in arrays:
+        field[..., GH:-GH, GH:-GH].copy_(wave_parts)
+    sim.refresh(arrays)
+    i = torch.arange(-GH, width + GH, dtype=t.dtype, device=t.device)
+    x, y = sim.theta.unbind(1)
+    phase = x[:, None, None] * (i + .5) + y[:, None, None] * i[:, None]
+    expected = torch.exp(1j * phase / width)[:, None]
+    for field in arrays:
+        actual = torch.complex(*field.chunk(2))
+        torch.testing.assert_close(actual, expected.expand_as(actual), rtol=1e-13, atol=1e-14)
 
     def objective(t):
         return sim.run(t, drive).abs().square().sum()
@@ -219,7 +236,7 @@ def test_low_level_schedule_and_edges():
 
 
 @pytest.mark.parametrize("pml,irregular,ne,nh", [(0, False, 0, 0), (3, False, 5, 4), (3, True, 4, 3)])
-def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
+def test_compact_cpml_without_curl_storage(pml, irregular, ne, nh):
     from dataclasses import replace
 
     grid, wave, t, _ = case(torch.double)
@@ -233,10 +250,19 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
     cy = sim._planes._backend(None)
     assert (cy.ne, cy.nh) == (ne, nh)
     state = cy.new_state(2)
-    assert sum(state[k].numel() for k in ("Pex", "Pey", "Phx", "Phy")) == 2 * 2 * (ne + nh) * 6 * 7
-    buf = cy.buffers(2)
-    assert buf["g"][0].data_ptr() == buf["c"][0].data_ptr()
-    assert all(x.is_contiguous() for v in buf.values() for x in v)
+    fields = ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")
+    memories = ("Pex", "Pey", "Phx", "Phy")
+    for name, planes in zip(memories, (ne, ne, nh, nh)):
+        src, dst = state[name], state[name + "_next"]
+        assert src.shape == dst.shape == (2, planes, 6, 7)
+        assert src.is_contiguous() and dst.is_contiguous()
+        if planes:
+            assert src.data_ptr() != dst.data_ptr()
+    # The only persistent volumes are E and H. Both CPML banks are compact.
+    assert not hasattr(cy, "buffers")
+    volume = sum(state[k].numel() for k in fields)
+    assert volume == 2 * 3 * (2 * grid.nz + 1) * 6 * 7
+    assert sum(v.numel() for v in state.values()) == volume + 2 * 4 * (ne + nh) * 6 * 7
 
     def solve(obj):
         coeff = t.to(obj.schedule().device).detach().requires_grad_()

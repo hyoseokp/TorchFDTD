@@ -44,6 +44,11 @@ def test_ragged_launch_layout_and_cpml_banks(dtype):
 
     cy._launch_ext = capture
     st = cy.new_state(2)
+    # The Ritz metric concatenates the magnetic triplet and pole tuple.
+    cy._launch = lambda name, *args: None
+    magnetic = cy.mapply(*(st[name] for name in ("Hx", "Hy", "Hz")), magnetic=True)
+    del cy._launch
+    assert isinstance(magnetic, tuple) and magnetic[0].shape == st["Hx"].shape
     scales = tuple(torch.ones_like(st[name]) for name in ("Ex", "Ey", "Ez"))
     seed = torch.zeros((2, 2, 2, 2, 7, 9), dtype=dtype)
     for n in range(2):

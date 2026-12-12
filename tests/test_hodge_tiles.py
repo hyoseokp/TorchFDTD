@@ -31,7 +31,7 @@ def test_ragged_launch_layout_and_cpml_banks(dtype):
     tx, ty, tz = tile_shape(dtype)
     inner = (tx+4)*(ty+4)*(tz+4)
     outer = (tx+8)*(ty+8)*(tz+8)
-    assert (3*inner + outer)*torch.empty((), dtype=dtype).element_size() <= 48*1024
+    assert (3*inner + max(outer, 3*inner))*torch.empty((), dtype=dtype).element_size() <= 48*1024
     calls = []
 
     def capture(name, extent, *args):

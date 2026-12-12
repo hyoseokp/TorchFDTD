@@ -111,6 +111,40 @@ __device__ __forceinline__ REAL filter_curl(
     return weights ? tile_filter(c, sample, weights) : sample(0, 0, 0);
 }
 
+// The split electric kernel formed S*g at each tap. Rounding *every*
+// product before adding transverse neighbours changes the reverse sweep
+// on weak pole gradients. Keep the two factors until the paired addition.
+// The stencil unrolls both the component and the offsets at compile time.
+struct ScaledTap {
+    enum Order { separate, left, right };
+    REAL scale, curl;
+    Order order;
+
+    __device__ __forceinline__ operator REAL() const { return scale * curl; }
+    __device__ __forceinline__ REAL operator+(const ScaledTap& other) const {
+        if (order == left) return paired_product(scale, curl, other.scale, other.curl);
+        if (order == right) return paired_product(other.scale, other.curl, scale, curl);
+        return rounded_product(scale, curl) + rounded_product(other.scale, other.curl);
+    }
+};
+
+__device__ __forceinline__ REAL electric_filter(const FilterTile& tile, int c, const REAL* w) {
+    const int x = threadIdx.x, y = threadIdx.y, z = threadIdx.z;
+    auto sample = [&](int dx, int dy, int dz) {
+        const int i = inner(x+dx, y+dy, z+dz);
+        // In the original FE2, the y component contracts the right tap.
+        // The z component contracts the left within a transverse plane.
+        // For double Ex the first negative transverse pair also contracts.
+        ScaledTap::Order order = ScaledTap::separate;
+        if (c == 1) order = ScaledTap::right;
+        if ((c == 2 && dz == 0) ||
+                (c == 0 && sizeof(REAL) == 8 && dx == 0 && dy == -1 && dz == 0))
+            order = ScaledTap::left;
+        return ScaledTap{tile.s[c][i], tile.g[c][i], order};
+    };
+    return tile_filter(c, sample, w);
+}
+
 extern "C" __global__ void tile_e(
         int B, int P, int N, int NY, REAL dt,
         REAL* __restrict__ Ex, REAL* __restrict__ Ey, REAL* __restrict__ Ez,
@@ -139,8 +173,7 @@ extern "C" __global__ void tile_e(
     const bool valid = i < N && j < NY && k < P;
     const bool o3 = OD && k >= K0 && k <= K1;
     REAL ox = 0, oy = 0, oz = 0;
-    // O reads unscaled g across lanes. No lane may overwrite it with Sg
-    // until all pair contributions have been evaluated.
+    // O reads unscaled g across lanes before the material filter.
     if (XY || (OD && base.z <= K1 && base.z + TZ > K0)) {
         __syncthreads();
         if (valid && (XY || o3)) {
@@ -149,7 +182,6 @@ extern "C" __global__ void tile_e(
             };
             plane_pairs(o3 ? OD : nullptr, XY, b, k, j, i, P, N, NY, field, ox, oy, oz);
         }
-        __syncthreads();
     }
 
     // This loop has the same lane-to-site assignment as forward_curl and
@@ -158,7 +190,10 @@ extern "C" __global__ void tile_e(
     for (int t = tile_lane(); t < IC; t += THREADS) {
         const int lx = t % IX - 2, ly = (t / IX) % IY - 2, lz = t / (IX*IY) - 2;
         const int kk = base.z + lz;
-        if ((unsigned)kk >= (unsigned)P) continue;
+        if ((unsigned)kk >= (unsigned)P) {
+            tile.s[0][t] = tile.s[1][t] = tile.s[2][t] = 0;
+            continue;
+        }
         const int ii = periodic(base.x + lx, N), jj = periodic(base.y + ly, NY);
         const long long a = ((long long)b*P + kk)*plane + jj*N + ii;
         const long long h = a - (long long)b*plane;
@@ -168,15 +203,15 @@ extern "C" __global__ void tile_e(
             gy[a] = tile.g[1][t];
             if (kk < Q) gz[h] = tile.g[2][t];
         }
-        tile.g[0][t] *= Sx[a];
-        tile.g[1][t] *= Sy[a];
-        if (kk < Q) tile.g[2][t] *= Sz[h];
+        tile.s[0][t] = Sx[a];
+        tile.s[1][t] = Sy[a];
+        tile.s[2][t] = kk < Q ? Sz[h] : (REAL)0;
     }
     __syncthreads();
     if (!valid) return;
     const long long a = ((long long)b*P + k)*plane + j*N + i;
     if ((OPEN_CPML || k > 0) && k < Q) {
-        const REAL kx = filter_curl(tile.g, 0, wk), ky = filter_curl(tile.g, 1, wk);
+        const REAL kx = electric_filter(tile, 0, wk), ky = electric_filter(tile, 1, wk);
         if (qx) { qx[a] = kx; qy[a] = ky; }
         REAL ex = Ex[a] + dt * (Sx[a] * kx + ox);
         REAL ey = Ey[a] + dt * (Sy[a] * ky + oy);
@@ -199,7 +234,7 @@ extern "C" __global__ void tile_e(
     }
     if (k < Q) {
         const long long h = a - (long long)b*plane;
-        const REAL kz = filter_curl(tile.g, 2, wk);
+        const REAL kz = electric_filter(tile, 2, wk);
         if (qz) qz[h] = kz;
         if (o3) Ez[h] += dt * (Sz[h] * kz + oz);
         else Ez[h] += dt * Sz[h] * kz;
@@ -224,9 +259,10 @@ extern "C" __global__ void tile_h(
     const long long a = ((long long)base.b*P + k)*plane + j*N + i;
     if (k < P-1) {
         const long long h = a - (long long)base.b*plane;
-        Hx[h] -= dt * filter_curl(g, 0, wn);
+        // Match the separate x/z products and contracted y update of F4.
+        Hx[h] -= rounded_product(dt, filter_curl(g, 0, wn));
         Hy[h] -= dt * filter_curl(g, 1, wn);
     }
-    Hz[a] -= dt * filter_curl(g, 2, wn);
+    Hz[a] -= rounded_product(dt, filter_curl(g, 2, wn));
 }
 """

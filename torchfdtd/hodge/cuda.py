@@ -20,6 +20,7 @@ from __future__ import annotations
 import numpy as np
 import torch
 from ..cuda_bootstrap import prepare_cuda_kernels
+from ._adjoint import _Run, _RunRev, interior_interval
 from .stencils import weights
 from .metrics import oct_diagonals, octant_pairs
 from ._kernels import _module, _REGCAP, _KERNELS, _RESTRICTED
@@ -336,20 +337,52 @@ def _check(cy, S, XY, OD, W, pol):
             tensor(t, (B, P, k, ny, nx))
 
 
-def run_planes(cy, Sx, Sy, Sz, XY, OD, pol="x", W=None):
-    scales = (Sx, Sy, Sz)
-    _check(cy, scales, XY, OD, W, pol)
-    if torch.is_grad_enabled() and any(
-        t.requires_grad for t in (*scales, XY, OD, *(W or ())) if t is not None
-    ):
-        raise ValueError("Use the torch engine for gradients")
-    B = Sx.shape[0]
-    scales = tuple(s.contiguous() for s in scales)
-    OD = None if OD is None else OD.contiguous()
-    XY = None if XY is None else XY.contiguous()
-    W = None if W is None else tuple(w.contiguous() for w in W)
-    state, buf = cy.new_state(B), cy.buffers(B)
-    acc = Sx.new_zeros((B, cy.dft.shape[1], 2, 2, cy.ny, cy.nx))
-    for n in range(cy.g.steps):
-        cy.step(state, n, scales, XY, pol, acc, buf, OD=OD, W=W)
+def run(cy: CudaYee, T, pol="x", reverse=None, trace="device", W=None, active=None, segments=1):
+    """Exit-plane DFT (B, F, 2, N, N) complex, differentiable w.r.t. T. reverse=None: checkpointed adjoint;
+    reverse="auto" or (a, b): reverse reconstruction of the interior node planes [a, b], with the interface record
+    on the GPU (trace="device"), in pinned host memory (trace="cpu") or on the GPU when it fits (trace="auto").
+    active=(k0, k1): node planes outside which the octant couplings and pole weights vanish (their kernels then skip
+    the other planes); the gradients with respect to them are returned on these planes only. segments > 1: segmented
+    record of the reverse reconstruction (RevRun)."""
+    return run_planes(
+        cy, *plane_inputs(T), pol=pol, reverse=reverse, trace=trace, W=W, active=active, segments=segments
+    )
+
+
+def run_planes(
+    cy: CudaYee, Sx, Sy, Sz, XY, OD, pol="x", reverse=None, trace="device", W=None, active=None, segments=1
+):
+    """run() from the solver inputs of plane_inputs (lets callers recompute the tensors in the backward pass)."""
+    _check(cy, (Sx, Sy, Sz), XY, OD, W, pol)
+    if trace not in ("device", "cpu", "auto") or type(segments) is not int or not 1 <= segments <= cy.g.steps:
+        raise ValueError("Check trace storage and segment count")
+    if reverse is None and (segments != 1 or trace != "device" or cy.graph):
+        raise ValueError("Records, segmentation and graph replay require reverse reconstruction")
+    if cy.graph and (segments != 1 or trace != "device"):
+        raise ValueError("Graph replay requires one segment and a GPU record")
+    if active is not None:
+        lo, hi = active
+        if not 0 <= lo <= hi <= cy.g.nz:
+            raise ValueError("Invalid active plane range")
+        for t in (OD,) + tuple(W or ()):
+            if t is None:
+                continue
+            margin = 2 if t is not OD and cy.wm is not None else 0
+            if (t[:, : lo + margin].count_nonzero() if lo else 0) or (
+                t[:, hi + 1 - margin :].count_nonzero() if hi < cy.g.nz else 0
+            ):
+                raise ValueError("Active interval must cover all O and W support, including M radius")
+    cy.active = active
+    Wx, Wy, Wz = (None, None, None) if W is None else W
+    if reverse is None:
+        acc = _Run.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol)
+    else:
+        low, high = interior_interval(cy)
+        interval = (low, high) if reverse == "auto" else tuple(reverse)
+        a, b = interval
+        if not low <= a < b <= high:
+            raise ValueError(f"Use a reconstruction interval within [{low},{high}]")
+        if W is not None and not all((w[:, : a + 1] == 0).all() and (w[:, b:] == 0).all() for w in W):
+            raise ValueError("Pole support must be strictly inside the reconstruction interval")
+        acc = _RunRev.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol, interval, trace, segments)
     return torch.complex(acc[:, :, 0], acc[:, :, 1])

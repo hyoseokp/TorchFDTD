@@ -30,3 +30,86 @@ def test_cuda_forward(dtype):
     r = ref.run(metric=Metric(1.5, t), poles=poles(w))
     a = cu.run(metric=Metric(1.5, t.cuda()), poles=poles(tuple(v.cuda() for v in w)))
     assert (a.cpu() - r).norm() / r.norm() < (5e-6 if dtype == torch.float32 else 1e-13)
+
+
+def gradients(sim, t, w, option=None):
+    args = tuple(v.to(sim.device).detach().requires_grad_() for v in (t, *w))
+    out = sim.run(metric=Metric(1.5, args[0]), poles=poles(args[1:]), cuda=option)
+    loss = out.abs().square().sum() + out.imag.sum()
+    return (out.detach(), *torch.autograd.grad(loss, args))
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_transpose_cuda(dtype):
+    g, wave, t, w = case(dtype)
+    ref = gradients(HodgeSimulation(g, wave, chunk=7), t, w)
+    got = gradients(HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=7), t, w)
+    for x, y in zip(ref, got):
+        # Wz has norm 1.6e-5 and both FP32 paths lose ~1e-5 relatively
+        # against FP64. Use an absolute floor only at that scale.
+        rel, absolute = (3e-6, 4e-10) if dtype == torch.float32 else (2e-13, 1e-18)
+        assert (y.cpu() - x).norm() < rel * x.norm() + absolute
+
+
+@pytest.mark.parametrize(
+    "trace,segments,graph", [("device", 1, True), ("cpu", 1, False), ("device", 3, False)]
+)
+def test_reverse_cuda(trace, segments, graph):
+    from torchfdtd.hodge import CUDAOptions
+
+    g, wave, t, w = case(torch.double)
+    sim = HodgeSimulation(g, wave.cuda(), engine="cuda", chunk=9)
+    options = CUDAOptions((7, 17), trace, segments, graph)
+    for k in range(3 if graph else 1):
+        t = t * 0.999
+        ref = gradients(sim, t, w)
+        got = gradients(sim, t, w, options)
+        torch.testing.assert_close(ref[0], got[0], rtol=1e-13, atol=1e-13)
+        for x, y in zip(ref[1:], got[1:]):
+            a, b = x[:, 8:17], y[:, 8:17]
+            assert (a - b).norm() / a.norm() < 2e-10
+        assert sim._cuda[1].last_drift < 1e-11
+    if graph:
+        assert any(sim._cuda[1]._graphs.values())
+
+
+def test_cuda_active():
+    from torchfdtd.hodge import CUDAOptions
+
+    g, wave, t, w = case(torch.double)
+    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    with pytest.raises(ValueError, match="cover"):
+        gradients(sim, t, w, CUDAOptions(active=(6, 18)))
+    t[:, :9, :, 3:] = t[:, 15:, :, 3:] = 0
+    ref = gradients(sim, t, w)
+    got = gradients(sim, t, w, CUDAOptions(active=(6, 18)))
+    torch.testing.assert_close(ref[0], got[0])
+    for x, y in zip(ref[1:], got[1:]):
+        torch.testing.assert_close(x[:, 9:15], y[:, 9:15], rtol=1e-10, atol=1e-12)
+
+
+def test_two_strips_intermediate_halos():
+    from torchfdtd.hodge import CUDAOptions
+    from torchfdtd.hodge.strips import LocalComm, ghosted, run_strips
+
+    g, wave, t, w = case(torch.double)
+    sim = HodgeSimulation(g, wave.cuda(), engine="cuda")
+    ref = gradients(sim, t, w, CUDAOptions((7, 17)))
+    t = t.cuda().requires_grad_()
+    w = tuple(v.cuda().requires_grad_() for v in w)
+    s, o, _ = Metric(1.5, t).assemble(sim)
+    cys, inputs = [], []
+    for start in (0, 3):
+        cy = HodgeSimulation(g, wave.cuda(), engine="cuda")._backend(poles(w))
+        cy.ny = 7
+        cys.append(cy)
+
+        def cut(v):
+            return ghosted(v, start, start + 3)
+
+        inputs.append((*map(cut, s), cut(o), tuple(map(cut, w))))
+    y = torch.cat(run_strips(LocalComm(), cys, inputs, reverse=(7, 17)), dim=-2)
+    grads = torch.autograd.grad(y.abs().square().sum() + y.imag.sum(), (t, *w))
+    torch.testing.assert_close(y, ref[0], rtol=1e-12, atol=1e-14)
+    for a, b in zip(grads, ref[1:]):
+        torch.testing.assert_close(a[:, 8:17], b[:, 8:17], rtol=1e-11, atol=1e-13)

@@ -10,6 +10,7 @@ from torch.nn.functional import pad
 from torch.utils.checkpoint import checkpoint
 
 from ..solver import C0
+from .options import CUDAOptions
 from .metrics import Metric, Lorentz, electric, current, advance_poles
 from .stability import check_poles
 from .stencils import Fit, GENERAL, filtered
@@ -150,7 +151,14 @@ class HodgeSimulation:
             if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
                 raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
 
-    def run(self, *, epsilon=None, metric: Metric | None = None, poles: Lorentz | None = None):
+    def run(
+        self,
+        *,
+        epsilon=None,
+        metric: Metric | None = None,
+        poles: Lorentz | None = None,
+        cuda: CUDAOptions | None = None,
+    ):
         if (epsilon is None) == (metric is None):
             raise ValueError("Specify exactly one of epsilon or metric")
         if metric is None:
@@ -167,14 +175,22 @@ class HodgeSimulation:
 
             with torch.cuda.device(self.device):
                 cy = self._backend(poles)
+                options = cuda or CUDAOptions()
+                options.apply(cy)
                 return run_planes(
                     cy,
                     *scales,
                     None,
                     pairs,
                     pol=self.polarization,
+                    reverse=options.reverse,
+                    trace=options.trace,
+                    segments=options.segments,
+                    active=options.active,
                     W=None if poles is None else poles.weights,
                 )
+        if cuda is not None:
+            raise ValueError("CUDA options require engine='cuda'")
         return self._solve(scales, pairs, poles)
 
     def _backend(self, poles):

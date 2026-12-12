@@ -9,6 +9,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+- The Hodge CUDA discrete adjoint supports checkpoint replay, segmented three-plane reconstruction, pinned traces and CUDA Graphs. Experimental strip decomposition exchanges two rows at intermediate stages.
+
 - Opt-in fused CUDA Hodge execution reuses the optional CuPy bootstrap. The resident Yee launch path is unchanged.
 
 - `Metric`, `classical` and `Lorentz` accept differentiable octants, twelve edge-pair couplings, anisotropic voxel averages and symmetric pole stencils.

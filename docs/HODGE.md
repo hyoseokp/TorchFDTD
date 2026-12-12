@@ -9,18 +9,95 @@ TorchFDTD b0a6ae3 (also checked against release/1.6.0 at 3c2251e) and
 The integration boundary is the material operator. No model, weights, training
 framework or SPLG import lives in TorchFDTD. Choose the update on
 `Simulation(project, operator=...)`. Omitting the keyword selects Yee.
-The project JSON is unchanged. The default solver compiles no extra kernels and allocates no stencil
-buffers. The research repository retains a frozen comparison path.
+The project JSON is unchanged. A Yee run compiles no filter kernel and
+allocates no stencil buffer.
 
-| Area | Existing TorchFDTD | SPLG and the integrated path |
+## Resident project support
+
+[examples/hodge.py](../examples/hodge.py) runs a corrected project. Replace
+the source and monitors with ordinary project items to measure a different
+experiment. For `GENERAL` use a cubic 3D mesh and
+`courant_factor=0.42 * math.sqrt(3)`. Each call returns the usual `Result`
+or, with `monitors_only=True`, a `MonitorResult`.
+
+| Project feature | `yee` | `corrected` and `hodge` |
 | --- | --- | --- |
-| Staggering, memory | Reduced E on edges and H on faces, xyz-component arrays, general meshes and endpoint variants | Same incidence, separate contiguous B,z,y,x tensors, Ex/Ey/Hz have nz+1 planes and Ez/Hx/Hy have nz. Retain both conducting endpoints and x-fast coalescing. |
-| Curl and CUDA | Grid-specialized fused half steps, per-face CPML, one-cell halo | Materialize each curl once. A second kernel reads 25 neighbours of the curl, forming scaled products in registers. Recomputing 25 curls inside a fused Yee half step would duplicate differences and CPML writes. |
-| Metrics, subpixel | Scalar/component inverse epsilon, local interface/tensor paths | Independent electric and magnetic filters. Eight anisotropic node tensors reduce to three edge scales and twelve reciprocal pairs, never a global matrix. |
-| Dispersion | Project ADEs including lossy materials and fused ADE work on 1.6 | Explicit lossless staggered Lorentz oscillators. Apply the same M to the drive and returned current. Ordinary project pole coefficients are not interchangeable. |
-| Injection, observations | Project terms, TFSF, ports, traces and frequency planes | Soft tangential electric sheet, exit-plane complex DFT after injection, positive exponential, dt in fs. No interpolation of Ex and Ey to cell centres. |
-| Reverse mode | Recorded CPML interface and Yee transpose, streamed options | Transpose through both factors of S and every paired edge. Replay chunks or record three planes per side for a design confined to the lossless interior. |
-| Memory and parallelism | Resident, tiled or streamed, step graphs, experimental one-row slabs | Device tensors, optional segmented or pinned records and static replay. Two y ghosts suffice **only** with exchanges after intermediate curls and other neighbour reads. |
+| Mesh | Existing 2D/3D uniform, rectangular and graded grids | Resident 3D with one common cell width, including equal explicit spacings. Each dimension needs at least two cells. |
+| Soft injection | Project sources | Multiple electric or magnetic points and finite or full sheets, Gaussian pulses, continuous waves and declared broadband pulses. Sampled drives have no declared fit band. |
+| One-way or TFSF | Scalar incident Yee line | Filtered line at normal incidence. Keep three homogeneous background cells around each cut. TFSF still needs PML on all sides, a one-way sheet needs periodic transverse axes. |
+| Measurements | Project monitors | Multiple time traces, interpolated frequency planes, signed flux and Poynting components. Standard units, quadrature, temporal downsampling and apodization. |
+| Exterior | Existing boundary choices | Per-face CPML on any axis. A physical `pec` wall truncates filter taps. An `antisymmetric` wall reflects them. Periodic and Bloch seams wrap, with complex NumPy or Torch fields for Bloch phases. |
+| PMC or symmetric walls | Native endpoint dispatch | Stored upper face and edge samples, point sources and monitors, nondispersive Yee material sampling. Use project materials because the external layout lacks the extra PMC rows. |
+| Dielectric and dispersive media | Existing material paths | Staircase cell or Yee sampling, project trapezoidal ADE including optional fused CUDA ADE, stretched CPML with active or frozen dispersion. Conductivity absorbers and subpixel corrections are excluded. |
+| External tensors | Separate node-tensor path | `hodge` accepts one `Metric` on an empty vacuum project and optional lossless `Lorentz` weights. Choose either project ADEs or explicit poles. |
+| Execution | Existing backend choices | CPU, Torch CUDA and real fused CUDA, CUDA step graphs, run control, snapshots, progress and cancellation. The operator keyword is Python-only. |
+
+A nonuniform grid has no single h or translation-invariant discrete wave
+number for the fitted polynomial. Applying the same taps across unequal
+cells would also invalidate the bound below. Such meshes are rejected
+before allocation. A zero-coefficient `corrected` fit uses the original
+Yee solver, including its full range of meshes and material options.
+
+The resident kernel writes the existing CPML-corrected curl once into a
+shared workspace. A second kernel reads its 25 neighbours. It applies
+`S K₀ S + O` on electric edges and `N₀` on magnetic faces. The project
+loop still owns the material correction, source injection, diagnostics,
+DFTs and field storage. Bloch taps pick up one phase factor per seam. At a `pmc` or `symmetric`
+wall the weighted curl continues evenly at nodes and oddly at half cells.
+An `antisymmetric` wall has the opposite parity, with a zero tangential E
+and normal H node at the mirror. These mirror faces use the same Torch
+stencil on CPU and CUDA, with the fused curl when selected. The two ghost
+samples also apply to the lossless pole drive and returned current.
+Constrained tangential currents vanish at PEC walls.
+
+Project trapezoidal ADEs with a nonlocal filter are experimental. CPU and
+CUDA results have been compared for a short run, including the fused ADE
+option. An independent dispersive reference and a coupled stability bound
+remain unverified. The lossless pole bound below covers explicit `Lorentz`
+weights only.
+
+The plan caches external coefficient digests until a tensor's identity or
+in-place revision changes. Inference tensors have no revision counter and
+are rechecked to avoid stale hashes.
+
+The TFSF correction is the difference between masking the filtered curl
+and applying that curl to the masked incident field. A radius-two filter
+followed by a first difference can read up to three cells across a face.
+The surface map therefore combines up to six samples of the live line
+per target. The line uses the same transverse polynomial as the volume.
+The [resident tests](../tests/test_resident_hodge.py) check empty-box
+leakage, both one-way directions and scattering on CPU and CUDA.
+
+For a physical check, the [sphere example](../examples/tfsf_sphere.py)
+compares the integrated scattered flux to the Mie series. The sphere has
+radius 0.3 µm and index 1.5. On RTX 3060 with `operator="corrected"`,
+`GENERAL`, FP32, 120 fs and nine wavelengths from 1.3 to 1.8 µm, the largest
+relative error was 3.588% at 100 nm spacing, 1.962% at 50 nm and 0.432% at
+25 nm. The largest empty-box cross section was 3.108e-13 µm². The
+[50 nm regression](../tests/test_tfsf.py) uses the same 2.5% tolerance as
+the Yee calculation. To repeat the sweep, set the example's Courant factor
+before recomputing `steps = math.ceil(120e-15 / region.time_step)`. Measure
+the sample and the empty box with the same operator and settings.
+
+### Yee regression check
+
+The [RTX 3060 measurements](validation/resident-operators-rtx3060.json)
+compare this resident loop to `209d922` with the dielectric and dispersive
+spheres in `python -m benchmarks.monitor_outputs --repeats 9`. Each version
+ran two blocks in reverse order on the second pass, with one warm-up per
+setting per block. These are medians of 18 samples in ms, FP32, 96³ cells,
+800 steps, torch 2.10.0+cu126, CuPy 13.6.0.
+
+| Full output | Baseline loop | Resident loop | Baseline wall | Resident wall |
+| --- | ---: | ---: | ---: | ---: |
+| Dielectric | 269.289 | 268.942 | 309.426 | 309.393 |
+| Dispersive | 307.352 | 307.197 | 352.958 | 351.199 |
+
+Across all seven output settings the largest absolute loop change was
+0.129% and the largest wall-time change was 0.939%. SHA-256 matched for
+all 31 arrays (signals, times and power for every case, plus E, H, epsilon,
+frames and frame steps for both full runs). The comparison covers the
+unchanged Yee mode. No RTX 5080 comparison was made for this change.
 
 ### Reading the research implementation
 
@@ -119,7 +196,7 @@ out = full(metric=Metric(1.5, octants=classical(eps)))
 ```
 
 Lengths are in µm, shape is (nx,ny,nz), and input planes are indexed from
-the lower z conductor. Arrays use (batch,z,y,x). The source is an additive
+the lower z boundary. Arrays use (batch,z,y,x). The source is an additive
 electric field sample at each time step. An optional real taper multiplies
 the quadrature weights. The output is a complex (batch,frequency,2,ny,nx)
 tensor in input wavelength order, containing staggered Ex and Ey, without
@@ -128,44 +205,36 @@ corresponding incident-only calculation. The sign is exp(+iωt), starting at
 t = dt. Use `engine="cuda"` with FP32 or FP64 CUDA tensors and CuPy for the
 fused path. `engine="torch"` works on CPU and CUDA. Engine selection is explicit.
 
-[examples/hodge.py](../examples/hodge.py) runs
-`Simulation(project, operator="corrected").run()`. In this initial entry
-integration, nonlocal updates use the same raw field tensor as above.
-`DifferentiableSimulation(project, operator="hodge")` binds the same samples
-for repeated evaluations. The adapter validates a copy and reuses the
-project rasterizer, source samples, z CPML tables and monitor schedule.
-A whole external metric requires
-an empty vacuum project. This adapter supports only resident, uniform cubic
-3D grids with fixed time, periodic xy, matching z PEC or equally thick z CPML
-(κ = 1), staircase dielectrics, one full soft Ex/Ey plane, and one full
-node-aligned xy DFT plane recording both electric components at every
-sample. Explicitly set the Courant factor to `0.42 * sqrt(3)` for GENERAL.
-Set `cuda_kernel="fused"` with CUDA to request CuPy. The project adapter
-does not implement TFSF, finite apertures, mode launches, lossy ADEs,
-anisotropic project materials, flux, time traces, nonuniform meshes,
-automatic run termination, streaming, or arbitrary Bloch/PML faces.
-Unsupported options raise errors. Both paths take z CPML coefficients from
-the shared boundary module. `BoundaryDescription.endpoint_cpml` places the
-project's own derivative coefficients on the two staggerings. The tensor
-interface defaults to the same grading as a default project PML face
-(`BoundaryDescription.uniform_cpml`). `HodgeGrid(..., pml_profile="symmetric")`
-selects the paper's profile (`BoundaryDescription.symmetric_cpml`, sampled at
-integer and half nodes) to reproduce published results. At normal incidence
-(0.45–0.75 µm, 0.06 µm cells) the default reflected 1.2–2.4 times less than
-the paper's profile with 4 to 16 layers.
-### Zero-coefficient control
+The tensor adjoint still observes a raw plane. A `HodgeGrid` fixes its
+sample times and wavelengths. Alternatively,
+`DifferentiableSimulation(project, operator="hodge")` can bind that schedule
+from a fixed uniform 3D project with periodic xy, matching z PEC or CPML
+(κ = 1), one soft Ex/Ey sheet and one node-aligned xy field plane.
+Its output contains the two staggered electric components without spatial
+interpolation. Use `Simulation` for the general project features in the
+table above. Use `DifferentiableSimulation` for batches and material gradients.
+
+### CPML and the zero-coefficient control
+
+The default tensor CPML and resident grid now omit the z derivative outside
+the last half cell and keep the lower electric node. The tensor storage
+still includes one inert upper node. `BoundaryDescription.endpoint_cpml`
+supplies the project's derivative coefficients, and `uniform_cpml` supplies
+the same grading on a standalone tensor grid. The reproduction option
+`HodgeGrid(..., pml_profile="symmetric")` keeps both the paper grading and
+the original PEC closure.
 
 On CPU and CUDA the identity `Fit` in `Simulation` gives bit-identical
-fields, snapshots, traces and DFTs to Yee for PEC and CPML. The raw tensor
-schedule still has an extra z node and closes the outer CPML edge with PEC.
-The project curl instead omits the outgoing difference at the last half
-cell. The CPML recurrence coefficients agree. For the FP64 plane wave in
-[the example](../examples/hodge.py), the relative L2 differences between
-the zero-fit tensor DFT and the Yee DFT were 2.8241e-15 with z PEC,
-1.8954e-4 with four CPML layers and 7.4288e-9 with ten (z span 2.52 µm
-for ten layers). The comparison multiplies the monitor result by 1e15
-to match fs quadrature. In this laterally uniform case interpolation from
-the staggered edges to the monitor centres does not change the field.
+fields, snapshots, traces and DFTs to Yee for PEC and CPML. The previous
+tensor PEC closure caused a relative L2 discrepancy of 1.8954e-4 at four
+CPML layers and 7.4288e-9 at ten. For the FP64 plane wave in
+[the example](../examples/hodge.py), after matching the ends the zero-fit
+CPU differences are 2.8241e-15 with PEC, 2.9427e-15 with four CPML layers
+and 2.8367e-15 with ten (z span 2.52 µm for ten layers). Across these
+three boundaries, CPU and RTX 3060, and both the identity and GENERAL
+fits, the largest relative difference was 3.2020e-15. The comparison
+multiplies the resident DFT by 1e15 to match fs quadrature. The field is
+laterally uniform, so interpolation to the monitor centres is exact.
 
 ### Low-level research interface
 
@@ -182,7 +251,7 @@ including the symmetry hooks under `cuda.adjoint`, are experimental.
 The optional `cy.mirror_halo(arrays, axis, kinds)` kernel reflects three
 staggered field workspaces on a symmetry-reduced domain. It compiles on
 first use. SPLG supplies the D4 geometry, component parities and objective
-weights. This does not add a project symmetry mode.
+weights. This hook is independent of the project PMC and symmetric faces.
 
 ## Material and transpose
 
@@ -210,7 +279,9 @@ J′ = J + d(strength W M E′ − resonance² P′). The same even M occurs in
 both equations. A norm bound includes the pole block. If it is too loose
 a 48-step Lanczos screen of the coupled lossless system emits a warning
 and rejects estimates ≥ 0.98. This is a numerical screen, **not a proof**
-of long-time stability. Recheck each new material and band.
+of long-time stability. The general resident path requires the sufficient
+bound because the plane screen assumes periodic xy and a PEC slab.
+Recheck each new material and band.
 
 Write u = Sg and q = K₀u. With v the incoming cotangent of the metric
 output, the reverse pass adds v⊙q + g⊙K₀(Sv) to the scale gradient.

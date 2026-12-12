@@ -165,7 +165,7 @@ class FusedYeeCUDA:
             return name
 
         argument('src', g.E if forward else g.H)
-        argument('dst', g.H if forward else g.E, True)
+        argument('dst', getattr(self, 'curl_buffer', g.H if forward else g.E), True)
         subpixel=not forward and getattr(g,'subpixel',None) is not None
         if subpixel:argument('curl_buffer',g.subpixel.curl_buffer,True)
         inverse = g.inverse_permeability if forward else g.inverse_permittivity
@@ -180,7 +180,8 @@ class FusedYeeCUDA:
         faces_in = faces_out = ()
         if blocks:
             faces_in = tuple(argument(f'fin{k}', value) for k, value in enumerate(g.faces[family_in]))
-            faces_out = tuple(argument(f'fout{k}', value, True) for k, value in enumerate(g.faces[family_out]))
+            targets = getattr(self, 'face_curls', g.faces)[family_out]
+            faces_out = tuple(argument(f'fout{k}', value, True) for k, value in enumerate(targets))
             if not forward:
                 for k, value in enumerate(g.face_inverse_permittivity):argument(f'finv{k}', value)
         count = math.prod(shape)
@@ -318,7 +319,8 @@ class FusedYeeCUDA:
                     elif not forward and axis in pmc_lower:
                         lines.append(f'else {{ d = 2*({real})({pmc_lower[axis]:.17g})*read_in({ic},{at(0)}); }}')
                 lines.extend([f'total {"-=" if sign < 0 else "+="} d;', '}'])
-            if forward:lines.append(f'{name}[j] -= {courant}*total;')
+            if hasattr(self, 'face_curls'):lines.append(f'{name}[j] = total;')
+            elif forward:lines.append(f'{name}[j] -= {courant}*total;')
             else:lines.append(f'{name}[j] += {courant}*finv{k}[j]*total;')
             lines.append('return; }')
             offset += size
@@ -377,7 +379,11 @@ class FusedYeeCUDA:
 def configure_cuda_kernel(grid, choice, *, fused_ade=False):
     if choice == 'torch':
         return
-    implementation = FusedYeeCUDA(grid)
+    if getattr(grid, 'constitutive', None) is not None:
+        from .hodge.resident_cuda import FilteredCUDA
+        implementation = FilteredCUDA(grid)
+    else:
+        implementation = FusedYeeCUDA(grid)
     if fused_ade:
         if not grid.material_states:
             raise ValueError('fused_ade requires a dispersive material with active samples.')

@@ -113,9 +113,12 @@ def grids(monkeypatch):
             assert isinstance(advance.__self__, FusedMaterial) and advance.__self__.state is state
         else:
             assert advance.__self__ is state
-        assert grid.constitutive.fused_current == (fused_ade and not grid.constitutive.mirrors)
+        assert grid.constitutive.fused_current == (choice == "fused")
         # Before the monitor is allocated, only CPML and the ADE own state.
         psi = [seg["psi"] for segments in grid.cpml.values() for seg in segments]
+        if choice == "fused":
+            assert all(tuple(s["psi"].shape) == (2, *s["shape"]) for segments in grid.cpml.values() for s in segments)
+            assert grid.constitutive.cpml_extra_bytes == sum(t[1].numel() * t.element_size() for t in psi)
         expected = [*psi, state.P, state.Q, state.current]
         assert sorted(map(id, grid.memory_states)) == sorted(map(id, expected))
         grids.append(grid)

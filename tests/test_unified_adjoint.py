@@ -8,11 +8,44 @@ import torch
 
 from torchfdtd import DifferentiableSimulation
 from torchfdtd.hodge import CUDAOptions, Metric
+from torchfdtd.hodge.strips import GH, LocalComm, ghosted, interior, strip_rows
 from test_hodge_cuda import case, poles
 
 
 TRACES = {"yee": "cpu", "corrected": "device", "hodge": "auto", "hodge-poles": "cpu"}
 INTERVAL = (7, 17)
+
+
+@pytest.mark.parametrize("count,owned", [(1, 2), (3, 2), (2, 3), (3, 4), (2, 7)])
+def test_periodic_strip_exchange(count, owned):
+    # Start with invalid ghosts. The outer rows on a narrow strip must
+    # travel through its immediate neighbours before the next field step.
+    assert GH == 4
+    rows = count * owned
+    fields = [torch.arange(2 * z * rows * 5).reshape(2, z, rows, 5) for z in (6, 6, 5)]
+    reference, strips = [], []
+    for s in range(count):
+        start, stop = strip_rows(rows, count, s)
+        reference.append(tuple(ghosted(v, start, stop) for v in fields))
+        strip = tuple(torch.full_like(v, -1) for v in reference[-1])
+        for dst, src in zip(strip, fields):
+            interior(dst).copy_(src[..., start:stop, :])
+        strips.append(strip)
+    LocalComm.exchange(strips)
+    torch.testing.assert_close(strips, reference, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("width", [2, 3, 6])
+def test_bloch_ghosts_follow_plane_wave_across_multiple_periods(width):
+    from torchfdtd.hodge.profiles import _ghost_plan
+
+    theta = torch.tensor([[.17, -.4], [-.32, .19]], dtype=torch.double)
+    source, rotation = _ghost_plan(width, theta, theta.dtype)
+    assert source.min() >= GH and source.max() < GH + width
+    phase = 1j * theta.T[..., None] / width
+    expected = torch.exp(phase * torch.cat((torch.arange(-GH, 0), torch.arange(width, width + GH))))
+    actual = torch.view_as_complex(rotation) * torch.exp(phase * (source - GH))
+    torch.testing.assert_close(actual, expected, rtol=1e-14, atol=1e-14)
 
 
 def _edges(grid):
@@ -177,7 +210,7 @@ def test_tensor_schedules_cuda(name, mode, monkeypatch):
         allowed = ("cpu", "device") if trace == "auto" else (trace,)
         for location, shape in records:
             assert location in allowed
-            assert shape[1:] == (6, 1, 6, 7 if strips == 2 else 6, 7)
+            assert shape[1:] == (6, 1, 6, 3 + 2 * GH if strips == 2 else 6, 7)
 
 
 @pytest.mark.cuda

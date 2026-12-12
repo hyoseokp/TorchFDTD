@@ -35,8 +35,10 @@ extern "C" __global__ void material_filter(
             const int j = 3*((x * {ny} + y) * {nz} + z) + c;
             return scale ? scale[j] * curl[j] : curl[j];
         }};
-        REAL value = c == 0 ? stencil_sum<0>(sample,w) :
-                     c == 1 ? stencil_sum<1>(sample,w) : stencil_sum<2>(sample,w);
+        const REAL center = w[0] * sample(0,0,0);
+        REAL value = center_only(w) ? center :
+                     c == 0 ? stencil_sum<0>(center,sample,w) :
+                     c == 1 ? stencil_sum<1>(center,sample,w) : stencil_sum<2>(center,sample,w);
         if (scale) value *= scale[3*i+c];
         if (pairs) value += pairs[3*i+c];
         field[3*i+c] += dt * value;

@@ -135,6 +135,10 @@ In Claude Code, install the plugin, which adds a simulation skill and the MCP se
 /plugin install torchfdtd --marketplace hyoseokp/TorchFDTD
 ```
 
+For a dispersion-corrected or externally supplied anisotropic metric, see
+[nonlocal Hodge stepping](docs/HODGE.md) and its [Python example](examples/hodge.py).
+This experimental interface is opt-in and keeps the standard Yee defaults.
+
 ## Adjoint inverse design
 
 Start with a [small 2D wavelength splitter](examples/adjoint_inverse_design/): **one input waveguide → square dielectric design region → two output waveguides**, with **1.31 µm routed to the upper guide and 1.55 µm to the lower guide**. The three guides stay fixed while TorchFDTD's discrete adjoint, computed for both wavelengths in one run, optimizes the dielectric pattern inside the square.

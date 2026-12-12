@@ -68,3 +68,176 @@ to E and H. In the source-free interior their increments are curls, so their
 divergences vanish. On the PEC subspace a conserved quadratic form is
 EᵀK⁻¹E + HᵀN⁻¹H + d HᵀCE. Undo H first and then E. CPML, driving,
 damping and conductor surface charges are outside this statement.
+
+## Choosing a solver
+
+* Keep using `from torchfdtd import Simulation` for standard Yee calculations.
+  This change leaves the resident and streamed kernels, JSON, CLI, monitor
+  results and workbench untouched. Setting the nonlocal coefficients to zero
+  is useful as a test control but still traverses the multi-pass Hodge path.
+* For calibrated dispersion correction, pass three **relative permittivity**
+  tensors. The scale on each edge is `rsqrt(epsilon)`. Values must be finite
+  and at least one. No CuPy installation is needed for the PyTorch engine.
+* For a complete metric, pass `metric=Metric(index, octants=T)` or
+  `metric=Metric(index, scales=(sx,sy,sz), pairs=O)`. The caller declares the
+  largest **physical** index before learned or anisotropic corrections.
+  This number cannot in general be recovered from S alone.
+
+```python
+import torch
+from torchfdtd.hodge import HodgeGrid, HodgeSimulation, Metric, classical
+
+g = HodgeGrid((10, 8, 32), 0.060, 120, 7, 25, (0.48, 0.55, 0.66), pml=4)
+t = torch.arange(g.steps, dtype=torch.float64) - 24
+wave = torch.cos(0.29*t) * torch.exp(-(t/8)**2)
+sim = HodgeSimulation(g, wave, chunk=12)
+edges = tuple(torch.full(s, 2.25, dtype=wave.dtype, requires_grad=True)
+              for s in g.edge_shapes())
+field = sim.run(epsilon=edges)
+d_epsilon = torch.autograd.grad(field.abs().square().sum(), edges)
+
+# Alternative material, three fine voxels per coarse cell in every direction.
+eps = torch.full((1, 96, 24, 30), 2.25, dtype=wave.dtype)
+eps[:, 36:60, :, :15] = 1
+out = sim.run(metric=Metric(1.5, octants=classical(eps)))
+```
+
+Lengths are in µm, shape is (nx,ny,nz), and input planes are indexed from
+the lower z conductor. Arrays use (batch,z,y,x). The source is an additive
+electric field sample at each time step. An optional real taper multiplies
+the quadrature weights. The output is a complex (batch,frequency,2,ny,nx)
+tensor in input wavelength order, containing staggered Ex and Ey, without
+normalization or an impedance conversion. For transmission divide by the
+corresponding incident-only calculation. The sign is exp(+iωt), starting at
+t = dt. Use `engine="cuda"` with FP32 or FP64 CUDA tensors and CuPy for the
+fused path. `engine="torch"` works on CPU and CUDA. Engine selection is explicit.
+
+[examples/hodge.py](../examples/hodge.py) shows the alternative
+`HodgeSimulation.from_project(project)`. It validates a copy, reuses the
+project rasterizer, source samples, z CPML tables and monitor schedule, and
+returns the same raw field tensor as above. A whole external metric requires
+an empty vacuum project. This adapter supports only resident, uniform cubic
+3D grids with fixed time, periodic xy, matching z PEC or equally thick z CPML
+(κ = 1), staircase dielectrics, one full soft Ex/Ey plane, and one full
+node-aligned xy DFT plane recording both electric components at every
+sample. Explicitly set the Courant factor to `0.42 * sqrt(3)` for GENERAL.
+Set `cuda_kernel="fused"` with CUDA to request CuPy. The project adapter
+does not implement TFSF, finite apertures, mode launches, lossy ADEs,
+anisotropic project materials, flux, time traces, nonuniform meshes,
+automatic run termination, streaming, or arbitrary Bloch/PML faces.
+Unsupported options raise errors. The tensor interface uses the paper's
+z CPML grading. The two ways of specifying CPML need not agree.
+
+## Material and transpose
+
+An octant tensor has shape (B,nz+1,8,6,ny,nx). The six coefficients are
+xx, yy, zz, xy, xz, yz of a symmetric inverse tensor. Bits 0, 1 and 2
+select the backward x, y and z edge. At each vertex gather three edges
+per octant, multiply and scatter with weight 1/8. The square roots of the
+accumulated diagonal form S. Pack the remaining products as twelve pairs
+(four each for xy, xz, yz, low bit for the first axis). O has shape
+(B,nz+1,12,ny,nx). Each pair acts in **both** directions. The classical
+constructor averages permittivity and its inverse in the local normal
+frame, rescales to smoothed edge diagonals by congruence and caps the
+octant eigenvalues. Input z is continued, x and y are periodic. The local
+3×3 operations do not assemble the global Maxwell matrix.
+
+For octants, the code checks Sylvester minors after allowing for any
+undershoot of K₀ below one and verifies the vacuum cap (1.001 including
+tolerance). For raw S,O it uses a sufficient absolute row-sum test on O.
+This may reject admissible metrics. Supply the parent tensors when possible.
+A `Lorentz(coefficients, weights, m)` object contains positive lossless
+(strength, resonance²) pairs in h/c units, three nonnegative staggered W
+arrays shared by the poles and six coefficients of M. In each step form
+g = CᵀH − MΣJ, then update E, then P′ = P + dJ,
+J′ = J + d(strength W M E′ − resonance² P′). The same even M occurs in
+both equations. A norm bound includes the pole block. If it is too loose
+a 48-step Lanczos screen of the coupled lossless system emits a warning
+and rejects estimates ≥ 0.98. This is a numerical screen, **not a proof**
+of long-time stability. Recheck each new material and band.
+
+Write u = Sg and q = K₀u. With v the incoming cotangent of the metric
+output, the reverse pass adds v⊙q + g⊙K₀(Sv) to the scale gradient.
+Each pair (i,j) gets vᵢgⱼ + vⱼgᵢ. The cotangent of g is K v. The full
+transpose also reverses the filter on magnetic faces, the two different
+incidences, CPML recurrences, PEC projection, DFT and every ADE substep.
+The pole drive contributes d strength (M E′)⊙J̄′ to W. Autograd then carries
+these gradients through square roots, packing and external material code.
+The CUDA adjoint supports first derivatives of material inputs only. Use
+the PyTorch path for differentiable drives or tapers.
+
+### Storage and parallelism
+
+The default uses chunk recomputation with a full-domain gradient. Pick
+`chunk` to balance snapshots against per-chunk work. No field history at
+every time step is required. For an interior design only, pass
+`cuda=CUDAOptions(reverse=(a,b), trace="device", segments=1, graph=True)`.
+Indices are inclusive. S gradients are reconstructed on a through b.
+Use only **a+1 through b** for trainable octants, since an octant touches
+the previous z half-edge. Keep all W support strictly inside the interval.
+Include the entire dependence of any material preprocessing in this region.
+A separate `active=(lo,hi)` restricts pair and pole work and their gradients.
+It must include nonzero O and W plus the two-plane M radius for W.
+Use checkpoints for gradients throughout the domain.
+
+The curl reaches one plane beyond the radius-two stencil. Save six field
+components on three planes per side per step, i.e. 36 B nx ny scalar
+entries per step. Reinsert tangential/normal samples at their own time
+levels. Never run the absorbing recurrence backward. `trace="cpu"` streams
+through two pinned transfer blocks, `"auto"` chooses device or host based
+on free memory. Segmentation recomputes each segment from a snapshot and
+reduces the temporal extent of the record. Graph replay requires one
+device segment. The first call warms up, the next captures, and a pending
+gradient keeps its own record. Check reverse drift against checkpoint
+gradients in the intended precision, especially on long runs.
+
+`torchfdtd.hodge.strips` exposes experimental single-domain y decomposition.
+Two periodic ghost rows must be exchanged after each neighbour-dependent
+intermediate, including curls and summed pole currents and their transposes.
+A single exchange per time step is insufficient. The tests compare two
+logical strips to a full calculation on one GPU. NCCL multi-device execution
+has not been validated here. `profiles.ProfiledCUDA` supports square
+transverse profiles, optional Bloch rotations and lateral damping with
+a checkpoint adjoint. This research interface currently excludes poles,
+profile gradients, graph replay and strip decomposition.
+
+## Reproducing the checks
+
+```sh
+python -m pytest -q tests/test_hodge.py
+python -m pytest -q tests/test_hodge_cuda.py
+python examples/hodge.py
+python benchmarks/hodge.py --output hodge.json
+```
+
+The CPU tests check symbol dispersion, finite-interval stencils, flux
+divergence, conservation of the staggered invariant, reciprocity, reverse
+stepping, directional derivatives and project acceptance. CUDA tests cover
+both precisions, checkpoint and reconstructed gradients, graph replay,
+segmentation, host records, strips, Bloch profiles and inference.
+
+The [RTX 5080 sample](validation/hodge-rtx5080.json) uses PyTorch 2.11.0,
+CUDA 12.8, a 96×96×48 grid with six CPML planes per side, three frequencies,
+random octants, no poles, 32 preallocated steps per graph replay and seven
+timed replays. Times are medians in ns per cell-step. They exclude setup,
+material construction and gradient recording.
+
+| Thread block | FP32 | FP64 |
+| --- | ---: | ---: |
+| 16×8×1 | 0.372 | 1.231 |
+| 32×1×8 | 0.304 | 0.928 |
+| 32×2×4 | 0.269 | 1.322 |
+| 32×4×2 | 0.283 | 0.915 |
+| 64×2×2 | 0.281 | 1.307 |
+
+The FP32 result supports the existing 32×2×4 layout. FP64 merits a separate
+sweep across grids. FE2 used 48 registers and 104 bytes of local storage
+per thread in FP32, 86 registers and zero local bytes in FP64. The current
+kernels rely on contiguous warps and cache reuse. Tile and register choices
+need profiling on the target architecture. A separate 256 MiB device copy
+measured 626.5 GB/s counting read and write, and enqueuing an empty CuPy
+kernel cost 8.14 µs on this host. These calibrations do not measure solver
+DRAM traffic. Hardware memory counters were unavailable. In a separate
+16×16×24 undriven PEC test with random positive octants the maximum sampled
+field L2 ratio over 60,000 steps was 1.1401 in FP32 and 1.1377 in FP64.
+This Euclidean norm is not the conserved staggered energy.

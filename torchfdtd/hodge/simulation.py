@@ -9,6 +9,7 @@ import torch
 from torch.nn.functional import pad
 from torch.utils.checkpoint import checkpoint
 
+from ..boundaries import BoundaryDescription
 from ..solver import C0
 from .options import CUDAOptions
 from .metrics import Metric, Lorentz, electric, current, advance_poles
@@ -61,17 +62,14 @@ class HodgeGrid:
         x, y, z = self.shape
         return tuple((batch, k, y, x) for k in (z + 1, z + 1, z))
 
-    def cpml(self, device, dtype):
-        def pair(k):
-            z = k.to(torch.float64)
-            depth = (self.pml - torch.minimum(z, self.nz - z)).clamp_min(0) / max(1, self.pml)
-            sigma = 3.2 * depth**3
-            rate = sigma + 0.05 * (1 - depth) * (depth > 0)
-            b = torch.exp(-rate * self.courant)
-            a = sigma * (b - 1) / (rate + 1e-30)
-            return tuple(v.to(device=device, dtype=dtype)[:, None, None] for v in (b, a))
-
-        return (*pair(torch.arange(self.nz + 1)), *pair(torch.arange(self.nz) + 0.5))
+    def cpml(self, device, dtype, *, description=None):
+        """Get node and half-plane recurrences from the common boundary module."""
+        tables = (
+            BoundaryDescription.symmetric_cpml(self.nz, self.pml, self.courant)
+            if description is None
+            else description.endpoint_cpml(2)
+        )
+        return tuple(torch.as_tensor(x, device=device, dtype=dtype)[:, None, None] for x in tables)
 
 
 def _pec(x):
@@ -117,7 +115,9 @@ def _add(x, y, d):
 class HodgeSimulation:
     """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
 
-    def __init__(self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32, engine="torch"):
+    def __init__(
+        self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32, engine="torch", _boundary=None
+    ):
         if polarization not in ("x", "y") or type(chunk) is not int or chunk < 1:
             raise ValueError("Choose polarization x or y and a positive integer chunk")
         if (
@@ -135,7 +135,7 @@ class HodgeSimulation:
         self.engine, self._cuda = engine, None
         self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
         self.device, self.dtype = wave.device, wave.dtype
-        self.cpml = grid.cpml(self.device, self.dtype)
+        self.cpml = grid.cpml(self.device, self.dtype, description=_boundary)
         t = torch.arange(1, grid.steps + 1, dtype=torch.float64) * grid.dt_s
         freq = C0 / torch.tensor(grid.wavelengths, dtype=torch.float64) * 1e6
         phase = 2 * pi * freq[None, :] * t[:, None]

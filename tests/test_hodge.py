@@ -270,3 +270,33 @@ def test_single_pole_spectral_limit():
     got = pole_ratio(g, s, None, poles)
     expected = (8 + 4 * math.cos(math.pi / (2 * g.nz)) ** 2 + 2) * g.courant**2 / 4
     assert abs(got.item() - expected) < 1e-11
+
+
+def test_shared_cpml_endpoints():
+    from examples.hodge import project
+    from torchfdtd.boundaries import BoundaryDescription
+
+    # Tensor grading has different electric and magnetic sampling locations.
+    be, ce, bh, ch = BoundaryDescription.symmetric_cpml(24, 3, 0.42)
+    assert (len(be), len(bh)) == (25, 24)
+    for b, c in ((be, ce), (bh, ch)):
+        np.testing.assert_array_equal(b, b[::-1])
+        np.testing.assert_array_equal(c, c[::-1])
+    np.testing.assert_allclose(be[0], np.exp(-3.2 * 0.42))
+    np.testing.assert_allclose(ce[0], be[0] - 1)
+    np.testing.assert_array_equal(ch[3:-3], 0.0)
+    description = BoundaryDescription(project().region)
+    tables = description.endpoint_cpml(2)
+    for axis in (0, 1):
+        eb, ec, hb, hc = description.endpoint_cpml(axis)
+        assert (len(eb), len(hb)) == (11, 10)
+        np.testing.assert_array_equal(ec, 0.0)
+        np.testing.assert_array_equal(hc, 0.0)
+    for forward in (False, True):
+        b, c = tables[2 * int(forward) : 2 * int(forward) + 2]
+        for segment in description.cpml[forward, 2, 0]:
+            span = segment["slice"][2]
+            start = span.start + int(not forward)
+            stop = span.stop + int(not forward)
+            np.testing.assert_array_equal(b[start:stop], segment["b"].ravel())
+            np.testing.assert_array_equal(c[start:stop], segment["c"].ravel())

@@ -11,23 +11,6 @@ from ..spectra import apodization_window, frequency_samples
 from .simulation import HodgeGrid, HodgeSimulation
 
 
-def _tables(region, wave):
-    """Use the same z derivative coefficients as the resident project path."""
-    desc = BoundaryDescription(region)
-    arrays = []
-    for forward in (False, True):
-        offset = int(not forward)
-        b = wave.new_ones((region.shape[2] + offset, 1, 1))
-        a = torch.zeros_like(b)
-        for segment in desc.cpml[forward, 2, 0]:
-            sl = segment["slice"][2]
-            target = slice(sl.start + offset, sl.stop + offset)
-            b[target] = torch.as_tensor(segment["b"].reshape(-1, 1, 1)).to(wave)
-            a[target] = torch.as_tensor(segment["c"].reshape(-1, 1, 1)).to(wave)
-        arrays.extend((b, a))
-    return tuple(arrays)
-
-
 def from_project(project, fit, metric, chunk):
     """Resolved source, monitor schedule, CPML and optional dielectric raster."""
     p = Project.model_validate(project.model_dump())
@@ -127,8 +110,8 @@ def from_project(project, fit, metric, chunk):
         taper=taper,
         chunk=chunk,
         engine="cuda" if r.cuda_kernel == "fused" else "torch",
+        _boundary=BoundaryDescription(r),
     )
-    sim.cpml = _tables(r, wave)
     if metric is None:
         eps, _ = voxelize(p)
 

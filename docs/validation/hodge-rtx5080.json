@@ -1,0 +1,670 @@
+{
+  "gpu": "NVIDIA GeForce RTX 5080",
+  "torch": "2.11.0+cu128",
+  "cuda": "12.8",
+  "calibration": {
+    "nop_enqueue_us": 8.750499924644828,
+    "copy_read_write_GBs": 799.4861153930196
+  },
+  "shape": [
+    96,
+    96,
+    48
+  ],
+  "steps_per_replay": 32,
+  "median_samples": 7,
+  "sweep": [
+    {
+      "dtype": "torch.float32",
+      "setup_ms": 44.83320005238056,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 80
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 38
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 2.629631996154785,
+          "ns_per_cell_step": 0.18576388861725313
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 2.195456027984619,
+          "ns_per_cell_step": 0.15509259456949723
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 2.006592035293579,
+          "ns_per_cell_step": 0.14175076204183926
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 2.056191921234131,
+          "ns_per_cell_step": 0.14525462406540843
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 2.388416051864624,
+          "ns_per_cell_step": 0.1687237811522748
+        }
+      ],
+      "fe2_sweep": [
+        {
+          "cap": 40,
+          "registers": 40,
+          "local_bytes": 104,
+          "ms": 2.4366719722747803,
+          "ns_per_cell_step": 0.17213270203447556
+        },
+        {
+          "cap": 48,
+          "registers": 48,
+          "local_bytes": 104,
+          "ms": 2.3493120670318604,
+          "ns_per_cell_step": 0.16596137626307877
+        },
+        {
+          "cap": 56,
+          "registers": 56,
+          "local_bytes": 56,
+          "ms": 2.1256959438323975,
+          "ns_per_cell_step": 0.15016456489791852
+        },
+        {
+          "cap": 64,
+          "registers": 64,
+          "local_bytes": 32,
+          "ms": 2.4709761142730713,
+          "ns_per_cell_step": 0.17455603382485504
+        },
+        {
+          "cap": null,
+          "registers": 80,
+          "local_bytes": 0,
+          "ms": 2.519711971282959,
+          "ns_per_cell_step": 0.17799885864843856
+        }
+      ],
+      "live_bytes": 17731584
+    },
+    {
+      "dtype": "torch.float64",
+      "setup_ms": 3.899300005286932,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 64
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 86
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 34
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 56
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 12.348640441894531,
+          "ns_per_cell_step": 0.8723393505163215
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 12.914688110351562,
+          "ns_per_cell_step": 0.9123263966844037
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 12.800000190734863,
+          "ns_per_cell_step": 0.9042245505110326
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 12.557024002075195,
+          "ns_per_cell_step": 0.8870600949093286
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 12.874655723571777,
+          "ns_per_cell_step": 0.9094984071217133
+        }
+      ],
+      "fe2_sweep": [],
+      "live_bytes": 35463168
+    }
+  ],
+  "stability": [
+    {
+      "dtype": "torch.float32",
+      "steps": 60000,
+      "sample_stride": 100,
+      "peak": 1.1400493055330885,
+      "end": 1.1346750916293515
+    },
+    {
+      "dtype": "torch.float64",
+      "steps": 60000,
+      "sample_stride": 100,
+      "peak": 1.1376925376543778,
+      "end": 1.1275798139031168
+    }
+  ],
+  "additional_fp32": [
+    {
+      "width": 64,
+      "dtype": "torch.float32",
+      "setup_ms": 0.6621999200433493,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 80
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 38
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 1.2178879976272583,
+          "ns_per_cell_step": 0.1935780839327587
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 1.089568018913269,
+          "ns_per_cell_step": 0.17318217260253732
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 1.0298880338668823,
+          "ns_per_cell_step": 0.16369629444549597
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 1.0238720178604126,
+          "ns_per_cell_step": 0.16274007445341945
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 0.9996160268783569,
+          "ns_per_cell_step": 0.15888468851699145
+        }
+      ],
+      "fe2_sweep": [
+        {
+          "cap": 40,
+          "registers": 40,
+          "local_bytes": 104,
+          "ms": 1.2676479816436768,
+          "ns_per_cell_step": 0.20148722038963265
+        },
+        {
+          "cap": 48,
+          "registers": 48,
+          "local_bytes": 104,
+          "ms": 1.1785919666290283,
+          "ns_per_cell_step": 0.1873321480161394
+        },
+        {
+          "cap": 56,
+          "registers": 56,
+          "local_bytes": 56,
+          "ms": 1.6943360567092896,
+          "ns_per_cell_step": 0.26930746344078216
+        },
+        {
+          "cap": 64,
+          "registers": 64,
+          "local_bytes": 32,
+          "ms": 1.0527360439300537,
+          "ns_per_cell_step": 0.167327887841869
+        },
+        {
+          "cap": null,
+          "registers": 80,
+          "local_bytes": 0,
+          "ms": 1.0281599760055542,
+          "ns_per_cell_step": 0.16342162704556054
+        }
+      ],
+      "live_bytes": 7880704
+    },
+    {
+      "width": 144,
+      "dtype": "torch.float32",
+      "setup_ms": 0.6337000522762537,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 80
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 38
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 10.714816093444824,
+          "ns_per_cell_step": 0.33640970908097706
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 10.186752319335938,
+          "ns_per_cell_step": 0.3198302569396702
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 9.899328231811523,
+          "ns_per_cell_step": 0.31080609331206405
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 9.291040420532227,
+          "ns_per_cell_step": 0.29170787232111633
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 9.689087867736816,
+          "ns_per_cell_step": 0.3042052427609547
+        }
+      ],
+      "fe2_sweep": [
+        {
+          "cap": 40,
+          "registers": 40,
+          "local_bytes": 104,
+          "ms": 11.261024475097656,
+          "ns_per_cell_step": 0.35355884175548336
+        },
+        {
+          "cap": 48,
+          "registers": 48,
+          "local_bytes": 104,
+          "ms": 10.484352111816406,
+          "ns_per_cell_step": 0.3291739039736275
+        },
+        {
+          "cap": 56,
+          "registers": 56,
+          "local_bytes": 56,
+          "ms": 9.646080017089844,
+          "ns_per_cell_step": 0.3028549388081694
+        },
+        {
+          "cap": 64,
+          "registers": 64,
+          "local_bytes": 32,
+          "ms": 9.953280448913574,
+          "ns_per_cell_step": 0.3125000140943982
+        },
+        {
+          "cap": null,
+          "registers": 80,
+          "local_bytes": 0,
+          "ms": 9.516736030578613,
+          "ns_per_cell_step": 0.2987939663664457
+        }
+      ],
+      "live_bytes": 39896064
+    },
+    {
+      "width": 192,
+      "dtype": "torch.float32",
+      "setup_ms": 0.7809000089764595,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 80
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 38
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 20.357152938842773,
+          "ns_per_cell_step": 0.35952025764682155
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 13.641152381896973,
+          "ns_per_cell_step": 0.2409114198666497
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 13.298912048339844,
+          "ns_per_cell_step": 0.23486723808606189
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 12.963135719299316,
+          "ns_per_cell_step": 0.22893721473304107
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 12.838560104370117,
+          "ns_per_cell_step": 0.22673713020695788
+        }
+      ],
+      "fe2_sweep": [
+        {
+          "cap": 40,
+          "registers": 40,
+          "local_bytes": 104,
+          "ms": 14.310591697692871,
+          "ns_per_cell_step": 0.25273414360492974
+        },
+        {
+          "cap": 48,
+          "registers": 48,
+          "local_bytes": 104,
+          "ms": 13.742527961730957,
+          "ns_per_cell_step": 0.2427017770295842
+        },
+        {
+          "cap": 56,
+          "registers": 56,
+          "local_bytes": 56,
+          "ms": 13.382368087768555,
+          "ns_per_cell_step": 0.23634112477776836
+        },
+        {
+          "cap": 64,
+          "registers": 64,
+          "local_bytes": 32,
+          "ms": 12.970848083496094,
+          "ns_per_cell_step": 0.2290734199858788
+        },
+        {
+          "cap": null,
+          "registers": 80,
+          "local_bytes": 0,
+          "ms": 13.214271545410156,
+          "ns_per_cell_step": 0.23337243301621466
+        }
+      ],
+      "live_bytes": 70926336
+    },
+    {
+      "width": 256,
+      "dtype": "torch.float32",
+      "setup_ms": 1.7238000873476267,
+      "kernels": {
+        "fe1": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        },
+        "fe2": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 80
+        },
+        "f3": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 0,
+          "num_regs": 38
+        },
+        "f4": {
+          "shared_size_bytes": 0,
+          "local_size_bytes": 8,
+          "num_regs": 40
+        }
+      },
+      "blocks": [
+        {
+          "block": [
+            16,
+            8,
+            1
+          ],
+          "ms": 38.37724685668945,
+          "ns_per_cell_step": 0.3812436943917419
+        },
+        {
+          "block": [
+            32,
+            1,
+            8
+          ],
+          "ms": 27.374303817749023,
+          "ns_per_cell_step": 0.271939275838425
+        },
+        {
+          "block": [
+            32,
+            2,
+            4
+          ],
+          "ms": 26.99839973449707,
+          "ns_per_cell_step": 0.26820500427978305
+        },
+        {
+          "block": [
+            32,
+            4,
+            2
+          ],
+          "ms": 25.472959518432617,
+          "ns_per_cell_step": 0.25305111724568025
+        },
+        {
+          "block": [
+            64,
+            2,
+            2
+          ],
+          "ms": 26.254047393798828,
+          "ns_per_cell_step": 0.26081052813727484
+        }
+      ],
+      "fe2_sweep": [
+        {
+          "cap": 40,
+          "registers": 40,
+          "local_bytes": 104,
+          "ms": 27.590560913085938,
+          "ns_per_cell_step": 0.2740875970630441
+        },
+        {
+          "cap": 48,
+          "registers": 48,
+          "local_bytes": 104,
+          "ms": 27.615903854370117,
+          "ns_per_cell_step": 0.2743393565651786
+        },
+        {
+          "cap": 56,
+          "registers": 56,
+          "local_bytes": 56,
+          "ms": 26.598047256469727,
+          "ns_per_cell_step": 0.2642278597401552
+        },
+        {
+          "cap": 64,
+          "registers": 64,
+          "local_bytes": 32,
+          "ms": 26.74857521057129,
+          "ns_per_cell_step": 0.2657232206123202
+        },
+        {
+          "cap": null,
+          "registers": 80,
+          "local_bytes": 0,
+          "ms": 26.705472946166992,
+          "ns_per_cell_step": 0.26529503808584803
+        }
+      ],
+      "live_bytes": 126091264
+    }
+  ]
+}

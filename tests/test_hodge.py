@@ -183,3 +183,46 @@ def test_project_roundtrip_and_refusals():
     p.monitors[0].record_flux = True
     with pytest.raises(ValueError, match="full xy"):
         HodgeSimulation.from_project(p)
+
+
+def test_lossless_energy_and_reconstruction():
+    """Track D and B independently so the energy does not require a dense inverse."""
+    from torchfdtd.hodge.metrics import electric
+    from torchfdtd.hodge.stencils import filtered
+    from torchfdtd.hodge.simulation import _add, _pec
+
+    g = grid(pml=0)
+    gen = torch.Generator().manual_seed(19)
+    shapes = g.edge_shapes()
+    rand = lambda shape: torch.randn(shape, dtype=torch.double, generator=gen)
+    s = tuple(0.65 + 0.1 * rand(shape).tanh() for shape in shapes)
+    pairs = rand((1, 13, 12, 4, 5)) * 0.001
+
+    def proj(v):
+        return (_pec(v[0]), _pec(v[1]), v[2])
+
+    def k(d):
+        return proj(electric(d, s, g.fit, pairs))
+
+    def n(b):
+        return filtered(b, g.fit.n0)
+
+    def energy():
+        return inner(d, e) + inner(b, h) + g.courant * inner(h, curl_e(e)[0])
+
+    d = proj(tuple(rand(shape) for shape in shapes))
+    b = tuple(rand(shapes[i]) for i in (2, 2, 0))
+    e, h = k(d), n(b)
+    before = e + h
+    energy0 = energy()
+    for _ in range(96):
+        u = curl_h(h)[0]
+        d, e = _add(d, u, g.courant), _add(e, k(u), g.courant)
+        v = curl_e(e)[0]
+        b, h = _add(b, v, -g.courant), _add(h, n(v), -g.courant)
+    assert abs(energy() / energy0 - 1) < 2e-14
+    for _ in range(96):
+        h = _add(h, n(curl_e(e)[0]), g.courant)
+        e = _add(e, k(curl_h(h)[0]), -g.courant)
+    for x, y in zip(e + h, before):
+        torch.testing.assert_close(x, y, rtol=1e-13, atol=2e-13)

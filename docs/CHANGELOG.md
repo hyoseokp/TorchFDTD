@@ -8,16 +8,9 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
-
-- `HodgeSimulation.from_project` accepts a validated sheet/plane project subset. Profiled CUDA adds fixed transverse illumination, Bloch phase pairs and lateral damping.
-
-- The Hodge CUDA discrete adjoint supports checkpoint replay, segmented three-plane reconstruction, pinned traces and CUDA Graphs. Experimental strip decomposition exchanges two rows at intermediate stages.
-
-- Opt-in fused CUDA Hodge execution reuses the optional CuPy bootstrap. The resident Yee launch path is unchanged.
-
-- `Metric`, `classical` and `Lorentz` accept differentiable octants, twelve edge-pair couplings, anisotropic voxel averages and symmetric pole stencils.
-
-- Experimental `torchfdtd.hodge` adds a calibrated, two-metric dispersion correction on cubic grids. Existing `Simulation` and project defaults are unchanged. See [HODGE.md](HODGE.md).
+- Experimental [nonlocal Hodge stepping](HODGE.md) adds calibrated dispersion correction, differentiable anisotropic metrics and symmetric Lorentz coupling (1bfe7db, 49c5240).
+- Optional fused CUDA, checkpointed or recorded adjoints, graph replay and experimental two-row strip exchange for Hodge grids (abde201, 30ea997).
+- Hodge project adapter for full tangential sheets and a CUDA path for profiled Bloch sources (7e73d70). Existing Yee and project defaults are unchanged.
 
 ## 1.5.0 (2026-12-11)
 

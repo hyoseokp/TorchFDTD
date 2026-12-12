@@ -116,7 +116,7 @@ def _add(x, y, d):
 class HodgeSimulation:
     """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
 
-    def __init__(self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32):
+    def __init__(self, grid: HodgeGrid, wave, *, polarization="x", taper=None, chunk=32, engine="torch"):
         if polarization not in ("x", "y") or type(chunk) is not int or chunk < 1:
             raise ValueError("Choose polarization x or y and a positive integer chunk")
         if (
@@ -125,6 +125,9 @@ class HodgeSimulation:
             or not torch.isfinite(wave).all()
         ):
             raise ValueError("wave must contain one finite FP32/FP64 sample per step")
+        if engine not in ("torch", "cuda") or (engine == "cuda" and not wave.is_cuda):
+            raise ValueError("Choose torch, or cuda with a CUDA wave")
+        self.engine, self._cuda = engine, None
         self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
         self.device, self.dtype = wave.device, wave.dtype
         self.cpml = grid.cpml(self.device, self.dtype)
@@ -159,7 +162,46 @@ class HodgeSimulation:
             if poles.weights[0].shape != scales[0].shape:
                 raise ValueError("Pole batch must match the material")
             check_poles(self.grid, scales, pairs, poles, upper)
+        if self.engine == "cuda":
+            from .cuda import run_planes
+
+            with torch.cuda.device(self.device):
+                cy = self._backend(poles)
+                return run_planes(
+                    cy,
+                    *scales,
+                    None,
+                    pairs,
+                    pol=self.polarization,
+                    W=None if poles is None else poles.weights,
+                )
         return self._solve(scales, pairs, poles)
+
+    def _backend(self, poles):
+        from types import SimpleNamespace
+        from .cuda import CudaYee
+
+        g = self.grid
+        key = (
+            None if poles is None else (tuple(map(tuple, poles.coefficients)), tuple(poles.m)),
+            self.wave._version,
+            self.dft._version,
+        )
+        if self._cuda is None or self._cuda[0] != key:
+            grid = SimpleNamespace(
+                n=g.shape[0],
+                nz=g.nz,
+                courant=g.courant,
+                steps=g.steps,
+                spec=dict(k_src=g.source_z, k_mon=g.monitor_z),
+            )
+            data = SimpleNamespace(g=grid, dtype=self.dtype, wave=self.wave, dft=self.dft, cpml=self.cpml)
+            cy = CudaYee(data, g.fit.k0, g.fit.n0, self.chunk)
+            cy.ny = g.shape[1]
+            if poles is not None:
+                cy.set_poles(poles.coefficients, poles.m)
+            self._cuda = key, cy
+        return self._cuda[1]
 
     def _diagonal(self, epsilon):
         self._check_edges(epsilon)

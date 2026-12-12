@@ -9,6 +9,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+- Opt-in fused CUDA Hodge execution reuses the optional CuPy bootstrap. The resident Yee launch path is unchanged.
+
 - `Metric`, `classical` and `Lorentz` accept differentiable octants, twelve edge-pair couplings, anisotropic voxel averages and symmetric pole stencils.
 
 - Experimental `torchfdtd.hodge` adds a calibrated, two-metric dispersion correction on cubic grids. Existing `Simulation` and project defaults are unchanged. See [HODGE.md](HODGE.md).

@@ -512,19 +512,8 @@ def run_signature(p: Project, steps):
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
-@dataclass
-class Result:
-    project: Project
-    summary: dict
-    frames: np.ndarray
-    frame_steps: np.ndarray
-    epsilon: np.ndarray
-    signals: np.ndarray
-    times: np.ndarray
-    electric: np.ndarray
-    magnetic: np.ndarray
-    frequency_fields: list[dict] = field(default_factory=list)
-    endpoint_fields: dict | None = None
+class _MonitorAccess:
+    """Shared access to point traces and frequency-plane records."""
 
     @property
     def point_monitors(self):
@@ -536,36 +525,6 @@ class Result:
         dt = self.times[1]-self.times[0] if len(self.times)>1 else 0
         return [point_spectrum((self.times + (dt/2 if m.component.startswith('H') else 0))[::m.time_downsample], self.signals[::m.time_downsample, k], m.spectrum)
                 for k, m in enumerate(self.point_monitors)]
-
-    def save(self, path, format=None):
-        """Write the NPZ layout, or with ``format='hdf5'`` (or a .h5/.hdf5 path)
-        the chunked HDF5 layout of torchfdtd.result_store that ``open`` reads lazily."""
-        from .result_store import storage_format, save_hdf5
-        path = Path(path)
-        if storage_format(path, format) == 'hdf5':
-            save_hdf5(self, path)
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        spectral_arrays = {}
-        metadata = []
-        for k, (m, spec) in enumerate(zip(self.point_monitors, self.spectra)):
-            spectral_arrays[f'monitor_{k}_frequency_hz'] = spec['frequency_hz']
-            spectral_arrays[f'monitor_{k}_spectrum'] = spec['value']
-            metadata.append({'id': m.id, 'name': m.name, 'component': m.component,
-                             'settings': m.spectrum.model_dump(), 'units': spec['units'], 'transform': spec['transform']})
-        plane_metadata=[]
-        for k,result in enumerate(self.frequency_fields):
-            plane_metadata.append({key:v for key,v in result.items() if not isinstance(v,np.ndarray)})
-            for key,v in result.items():
-                if isinstance(v,np.ndarray):spectral_arrays[f'field_monitor_{k}_{key}']=v
-        if self.endpoint_fields is not None:
-            spectral_arrays.update({'endpoint_'+key:value for key,value in self.endpoint_fields.items()})
-        np.savez_compressed(path, project=self.project.model_dump_json(), summary=json.dumps(self.summary),
-                            field_monitors=json.dumps(plane_metadata),
-                            **{f'mesh_{a}_um': nodes for a,nodes in zip('xyz',self.project.region.mesh_nodes)},
-                            frames=self.frames, frame_steps=self.frame_steps, epsilon=self.epsilon,
-                            signals=self.signals, times=self.times, E=self.electric, H=self.magnetic,
-                            monitor_spectra=json.dumps(metadata), **spectral_arrays)
 
     def monitor_data(self, max_values=None):
         """Point-monitor traces (at most about 4000 samples) and spectra as JSON lists. With max_values, the nine
@@ -598,6 +557,85 @@ class Result:
                            **thinned})
         return output
 
+    def field_monitor(self, name_or_id):
+        """Return full complex E/H arrays, physical coordinates and signed flux."""
+        matches = [m for m in self.frequency_fields if name_or_id in (m['id'], m['name'])]
+        if len(matches) != 1:
+            raise ValueError('Expected one enabled frequency plane with this name or id.')
+        return matches[0]
+
+    def flux_data(self, max_values=None):
+        """Signed flux per frequency of every plane; with max_values the three series of all planes hold at most
+        max_values values, a longer one strided and carrying its flux_stride."""
+        planes = [m for m in self.frequency_fields if m['flux'] is not None]
+        cap = None if max_values is None or not planes else max(1, max_values//(3*len(planes)))
+        output = []
+        for m in planes:
+            stride = -(-len(m['frequency_hz'])//cap) if cap is not None and len(m['frequency_hz']) > cap else 1
+            f = m['frequency_hz'][::stride]
+            output.append(dict(id=m['id'],name=m['name'],normal=m['normal_axis'],frequency_thz=(f*1e-12).tolist(),
+                               wavelength_um=(C0/f*1e6).tolist(),flux=m['flux'][::stride].tolist(),units=m['flux_units'],
+                               points=len(m['weights']),shape=m['shape'],settings=m['settings'],**({'flux_stride': stride} if stride > 1 else {})))
+        return output
+
+
+@dataclass
+class MonitorResult(_MonitorAccess):
+    """Point traces and frequency planes without frames or final volume fields.
+
+    Use Simulation.run() without monitors_only to save a full NPZ or HDF5 result.
+    """
+    project: Project
+    summary: dict
+    signals: np.ndarray
+    times: np.ndarray
+    frequency_fields: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class Result(_MonitorAccess):
+    project: Project
+    summary: dict
+    frames: np.ndarray
+    frame_steps: np.ndarray
+    epsilon: np.ndarray
+    signals: np.ndarray
+    times: np.ndarray
+    electric: np.ndarray
+    magnetic: np.ndarray
+    frequency_fields: list[dict] = field(default_factory=list)
+    endpoint_fields: dict | None = None
+
+    def save(self, path, format=None):
+        """Write the NPZ layout, or with ``format='hdf5'`` (or a .h5/.hdf5 path)
+        the chunked HDF5 layout of torchfdtd.result_store that ``open`` reads lazily."""
+        from .result_store import storage_format, save_hdf5
+        path = Path(path)
+        if storage_format(path, format) == 'hdf5':
+            save_hdf5(self, path)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        spectral_arrays = {}
+        metadata = []
+        for k, (m, spec) in enumerate(zip(self.point_monitors, self.spectra)):
+            spectral_arrays[f'monitor_{k}_frequency_hz'] = spec['frequency_hz']
+            spectral_arrays[f'monitor_{k}_spectrum'] = spec['value']
+            metadata.append({'id': m.id, 'name': m.name, 'component': m.component,
+                             'settings': m.spectrum.model_dump(), 'units': spec['units'], 'transform': spec['transform']})
+        plane_metadata=[]
+        for k,result in enumerate(self.frequency_fields):
+            plane_metadata.append({key:v for key,v in result.items() if not isinstance(v,np.ndarray)})
+            for key,v in result.items():
+                if isinstance(v,np.ndarray):spectral_arrays[f'field_monitor_{k}_{key}']=v
+        if self.endpoint_fields is not None:
+            spectral_arrays.update({'endpoint_'+key:value for key,value in self.endpoint_fields.items()})
+        np.savez_compressed(path, project=self.project.model_dump_json(), summary=json.dumps(self.summary),
+                            field_monitors=json.dumps(plane_metadata),
+                            **{f'mesh_{a}_um': nodes for a,nodes in zip('xyz',self.project.region.mesh_nodes)},
+                            frames=self.frames, frame_steps=self.frame_steps, epsilon=self.epsilon,
+                            signals=self.signals, times=self.times, E=self.electric, H=self.magnetic,
+                            monitor_spectra=json.dumps(metadata), **spectral_arrays)
+
     @classmethod
     def open(cls, path):
         """Open a chunked HDF5 result for lazy reads (torchfdtd.result_store.ResultFile)."""
@@ -621,26 +659,22 @@ class Result:
                        *(data[key].copy() for key in ('frames', 'frame_steps', 'epsilon', 'signals', 'times', 'E', 'H')), planes,
                        {key:data['endpoint_'+key].copy() for key in ('E_upper','H_upper')} if 'endpoint_E_upper' in data else None)
 
-    def field_monitor(self, name_or_id):
-        """Return full complex E/H arrays, physical coordinates and signed flux."""
-        matches = [m for m in self.frequency_fields if name_or_id in (m['id'], m['name'])]
-        if len(matches) != 1:
-            raise ValueError('Expected one enabled frequency plane with this name or id.')
-        return matches[0]
 
-    def flux_data(self, max_values=None):
-        """Signed flux per frequency of every plane; with max_values the three series of all planes hold at most
-        max_values values, a longer one strided and carrying its flux_stride."""
-        planes = [m for m in self.frequency_fields if m['flux'] is not None]
-        cap = None if max_values is None or not planes else max(1, max_values//(3*len(planes)))
-        output = []
-        for m in planes:
-            stride = -(-len(m['frequency_hz'])//cap) if cap is not None and len(m['frequency_hz']) > cap else 1
-            f = m['frequency_hz'][::stride]
-            output.append(dict(id=m['id'],name=m['name'],normal=m['normal_axis'],frequency_thz=(f*1e-12).tolist(),
-                               wavelength_um=(C0/f*1e6).tolist(),flux=m['flux'][::stride].tolist(),units=m['flux_units'],
-                               points=len(m['weights']),shape=m['shape'],settings=m['settings'],**({'flux_stride': stride} if stride > 1 else {})))
-        return output
+def _checked_field_peak(e, h):
+    """Final check even when periodic diagnostics are disabled or cancelled."""
+    if isinstance(e, torch.Tensor):
+        # Avoid a full-size absolute-value temporary on large domains.
+        def peak(a):
+            if a.is_complex():
+                return torch.stack([v.abs().amax() for v in a.view(-1).split(1 << 20)]).amax()
+            lo, hi = torch.aminmax(a)
+            return torch.maximum(lo.abs(), hi.abs())
+        electric, magnetic = torch.stack((peak(e), peak(h))).cpu().tolist()
+    else:
+        electric, magnetic = float(np.abs(e).max()), float(np.abs(h).max())
+    if not (math.isfinite(electric) and math.isfinite(magnetic)):
+        raise FloatingPointError('Non-finite fields detected.')
+    return electric
 
 
 class Simulation:
@@ -663,23 +697,45 @@ class Simulation:
     def plan_hash(self):
         return self.plan.plan_hash
 
-    def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1):
+    def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False):
+        """Return a Result, or a compact MonitorResult with monitors_only=True.
+
+        The compact path skips display frames and final E/H copies. It supports
+        resident Cartesian grids without tensor materials or endpoint storage.
+        Fixed-step fused CUDA diagnostics can report failure at the end of a
+        batch of checks. A field limit or decay shutoff keeps checks immediate.
+        fused_ade=True opts into the experimental real CUDA material correction.
+        """
+        if not isinstance(fused_ade, bool):
+            raise TypeError('fused_ade must be a boolean.')
+        if not isinstance(monitors_only, bool):
+            raise TypeError('monitors_only must be a boolean.')
+        if monitors_only:
+            if progress is not None:
+                raise ValueError('Frame progress callbacks require monitors_only=False.')
+            if not any(m.enabled for m in self.project.monitors):
+                raise ValueError('monitors_only requires an enabled point or field monitor.')
         with ENGINE_LOCK:
             old_dtype = torch.get_default_dtype()
             try:
-                return self._run(progress, cancel, cuda_graph, cuda_graph_steps)
+                return self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade)
             finally:
                 fdtd.set_backend('numpy')
                 fdtd.backend.float = np.float64
                 torch.set_default_dtype(old_dtype)
 
-    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps):
+    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade):
         from .tensor_project import uses_tensor
         if uses_tensor(self.project):
+            if monitors_only or fused_ade:
+                raise ValueError('monitors_only and fused_ade do not support tensor materials.')
             from .tensor_native import run_tensor
             return run_tensor(self.project, progress, cancel)
         from .endpoint_native import uses_endpoint, run_endpoint
-        if uses_endpoint(self.project.region):return run_endpoint(self.project,progress,cancel)
+        if uses_endpoint(self.project.region):
+            if monitors_only or fused_ade:
+                raise ValueError('monitors_only and fused_ade do not support endpoint storage.')
+            return run_endpoint(self.project,progress,cancel)
         from .cuda_graph import CudaStepGraphs, observation_schedule, validate_graph_steps
         p, r = self.project, self.project.region
         r.require_resident()
@@ -750,7 +806,11 @@ class Simulation:
         configure_materials(g, p, ownership)
         plan.verify_grid(g)
         configure_interfaces(g,interface_plan)
-        configure_cuda_kernel(g, cuda_kernel)
+        if fused_ade:
+            if not use_cuda or cuda_kernel != 'fused' or r.complex_fields:
+                raise ValueError('fused_ade requires the real fused CUDA kernel.')
+            stats['fused_ade'] = True
+        configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
         from .run_control import StateDiagnostics, DecayDecision, source_end_time
@@ -812,7 +872,7 @@ class Simulation:
         plane_index = index_at(tuple(r.slice_position if i == axis else 0 for i in range(3)), r, r.field)[axis]
         component = 'xyz'.index(r.field[1].lower())
         display_indices = None
-        if r.mesh_type != 'uniform':
+        if not monitors_only and r.mesh_type != 'uniform':
             display_indices = []
             for i, coords in enumerate(field_axes(r,r.field)):
                 if i == axis: continue
@@ -830,7 +890,8 @@ class Simulation:
                 indices = display_indices if isinstance(data,torch.Tensor) else [v.cpu().numpy() if isinstance(v,torch.Tensor) else v for v in display_indices]
                 return data[indices[0][:,None],indices[1][None,:]]
             return data[::max(1, math.ceil(data.shape[0]/256)), ::max(1, math.ceil(data.shape[1]/256))]
-        eps_plane = np.array(plane(eps[...,component] if eps.ndim == 4 else eps))
+        if not monitors_only:
+            eps_plane = np.array(plane(eps[...,component] if eps.ndim == 4 else eps))
         interval = max(r.snapshot_interval, math.ceil(r.steps/100))
         frames, frame_steps = [], []
         if use_cuda:
@@ -840,7 +901,12 @@ class Simulation:
         completed = 0
         termination_reason = 'max_steps'
         diagnostic_seconds = 0.
-        barriers = set(range(interval, r.steps+1, interval))
+        barriers = set() if monitors_only else set(range(interval, r.steps+1, interval))
+        deferred = None
+        if (monitors_only and diagnostics is not None and diagnostics.cuda is not None
+                and not control.auto_shutoff and control.field_limit is None and cancel is None):
+            from .cuda_diagnostics import DeferredChecks
+            deferred = DeferredChecks(diagnostics.cuda, decision, math.ceil(r.steps/control.check_interval))
         if diagnostics is not None:
             barriers.update(range(control.check_interval, r.steps+1, control.check_interval))
         width = graph.width if graph is not None else 1
@@ -857,13 +923,18 @@ class Simulation:
                 if diagnostics is not None and (completed % control.check_interval == 0 or completed == r.steps):
                     diagnostic_start = time.perf_counter()
                     try:
-                        stop = decision.update(completed, *diagnostics.measure())
+                        if deferred is None:
+                            stop = decision.update(completed, *diagnostics.measure())
+                        else:
+                            deferred.record(completed, final=completed == r.steps)
                     except FloatingPointError as exc:
+                        if deferred is not None:
+                            raise
                         raise FloatingPointError(f'{exc} (diagnostic step {completed})') from exc
                     diagnostic_seconds += time.perf_counter()-diagnostic_start
                 if stop:
                     termination_reason = 'decayed'
-                if completed % interval == 0 or completed == r.steps or stop:
+                if not monitors_only and (completed % interval == 0 or completed == r.steps or stop):
                     field = host(plane((g.E if r.field[0] == 'E' else g.H)[..., component]))
                     if not np.isfinite(field).all():
                         raise FloatingPointError('Fields diverged. Check mesh, sources and precision.')
@@ -880,9 +951,18 @@ class Simulation:
         if use_cuda:
             torch.cuda.synchronize()
         seconds = time.perf_counter()-compute_start
-        e, h = host(g.E), host(g.H)
-        if not np.isfinite(e).all() or not np.isfinite(h).all():
-            raise FloatingPointError('Non-finite fields detected.')
+        if monitors_only:
+            stats['monitors_only'] = True
+            stats['warnings'] = [w for w in stats['warnings'] if not w.startswith('Stored frames alias')]
+            stats['snapshot'] = dict(stats['snapshot'], frames=0, aliased=False)
+            stats['diagnostic_readbacks'] = (deferred.readbacks if deferred is not None
+                                             else len(decision.history) if use_cuda else 0)
+            peak = _checked_field_peak(g.E, g.H)
+        else:
+            e, h = host(g.E), host(g.H)
+            if not np.isfinite(e).all() or not np.isfinite(h).all():
+                raise FloatingPointError('Non-finite fields detected.')
+            peak = float(np.max(np.abs(e)))
         stats.update(plan_hash=plan.plan_hash, backend='cuda' if use_cuda else 'cpu', precision=r.precision,
                      gpu=torch.cuda.get_device_name() if use_cuda else None, cuda_graph=graph is not None,
                      cuda_graph_steps=width, cuda_graph_replays=graph_replays,
@@ -895,7 +975,7 @@ class Simulation:
                      source_end_s=source_end if math.isfinite(source_end) else None,
                      seconds=seconds, setup_seconds=setup_seconds,
                      mcells_per_second=math.prod(r.shape)*completed/max(seconds, 1e-9)/1e6,
-                     field_peak=float(np.max(np.abs(e))), slice_index=plane_index,
+                     field_peak=peak, slice_index=plane_index,
                      slice_position=float(field_axes(r,r.field)[axis][plane_index]) if r.material_sampling=='yee' else (0 if r.dimension=='2d' else (plane_index+.5)*r.mesh-r.actual_size[axis]/2),
                      complex_fields=r.complex_fields, complex_display=r.complex_display,
                      material_update='trapezoidal ADE' if g.material_states else 'nondispersive',
@@ -904,9 +984,12 @@ class Simulation:
                      epsilon_definition=interface_plan.metadata['epsilon_image'] if interface_plan is not None else 'instantaneous relative permittivity (epsilon-infinity for dispersive cells)',
                      boundaries=r.boundaries.model_dump(), bloch_phase=r.bloch_phase,
                      units='geometry: um; time: s; E/H: reduced fields; Bloch phase: rad', engine='TorchFDTD Yee/CPML on fdtd grid')
-        frequency_results=[m.result() for m in frequency_monitors]
+        frequency_results = [m.result(reduce_flux=monitors_only) for m in frequency_monitors]
         if frequency_results:
             signature=run_signature(p,completed)
             for m in frequency_results:m['run_signature']=signature
+        if monitors_only:
+            return MonitorResult(p, stats, host(traces[:completed]),
+                                 np.arange(1, completed+1)*g.time_step, frequency_results)
         return Result(p, stats, np.array(frames), np.array(frame_steps), eps_plane,
                       host(traces[:completed]), np.arange(1,completed+1)*g.time_step, e,h,frequency_results)

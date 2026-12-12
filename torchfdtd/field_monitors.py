@@ -159,7 +159,34 @@ class FrequencyPlane:
         self.value[...,:ne] += phase[:,None,None]*values[None,:,:ne]
         self.value[...,ne:] += (phase*self.half_phase)[:,None,None]*values[None,:,ne:]
 
-    def result(self):
+    def _device_flux(self):
+        """Integrate normal Poynting flux while the four DFT channels are resident."""
+        axis = 'xyz'.index(self.monitor.normal)
+        b, c = 'xyz'[(axis+1)%3], 'xyz'[(axis+2)%3]
+        channels = [self.components.index(k) for k in ('E'+b, 'E'+c, 'H'+b, 'H'+c)]
+        nfreq, points = self.value.shape[:2]
+        output = torch.zeros(nfreq, dtype=torch.float64, device=self.value.device)
+        # Bound temporaries even for a large broadband plane. Match plane_result's
+        # promotion before multiplication, including for complex64 accumulators.
+        width = min(points, 65536)
+        batch = max(1, 65536//width)
+        for i in range(0, points, width):
+            weights = torch.as_tensor(self.plan['weights'][i:i+width].copy(),
+                                      device=output.device, dtype=output.dtype)
+            for j in range(0, nfreq, batch):
+                block = self.value[j:j+batch, i:i+width].to(torch.complex128)
+                eb, ec, hb, hc = (block[..., k] for k in channels)
+                density = 0.5*(eb*hc.conj()-ec*hb.conj()).real
+                output[j:j+batch] += (density*weights).sum(dim=1)
+        return output.cpu().numpy()
+
+    def result(self, *, reduce_flux=False):
+        m = self.monitor
+        if reduce_flux and self.torch and m.record_flux and not m.record_fields and not m.record_poynting:
+            shape = (*self.value.shape[:2], 0)
+            return _plane_record(m, self.plan, self.frequency, self.components,
+                                 np.empty(shape, dtype=np.complex128), np.empty(shape),
+                                 self._device_flux(), self.grid.region.dimension)
         values=self.value.detach().cpu().numpy() if self.torch else self.value
         return plane_result(self.monitor,self.plan,self.frequency,self.components,values,self.grid.region.dimension)
 
@@ -175,6 +202,10 @@ def plane_result(monitor,plan,frequency,components,values,dimension):
     flux=density[monitor.normal]@plan['weights'] if monitor.record_flux else None
     fields=values[..., [components.index(c) for c in monitor.record_fields]]
     poynting=np.stack([density[c] for c in monitor.record_poynting],axis=-1) if monitor.record_poynting else np.empty((*values.shape[:2],0))
+    return _plane_record(monitor, plan, frequency, components, fields, poynting, flux, dimension)
+
+
+def _plane_record(monitor, plan, frequency, components, fields, poynting, flux, dimension):
     return dict(id=monitor.id,name=monitor.name,
                 frequency_hz=frequency,fields=fields,poynting=poynting,flux=flux,**plan,
                 components=list(monitor.record_fields),poynting_components=list(monitor.record_poynting),

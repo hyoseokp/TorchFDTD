@@ -113,6 +113,7 @@ class FusedYeeCUDA:
         self._grid = weakref.ref(grid)
         self.device = grid.E.device.index
         self.launches = {}
+        self.material_kernels = ()
         self.interface_update=None
         if getattr(grid,'subpixel',None) is not None:
             from .cuda_subpixel import SubpixelCUDA
@@ -354,6 +355,14 @@ class FusedYeeCUDA:
 
     def update_E(self):
         g = self.grid
+        if self.material_kernels:
+            for kernel in self.material_kernels:
+                kernel.save(g.E)
+            self.update(False)
+            with self.cp.cuda.Device(self.device), self._stream():
+                for kernel in self.material_kernels:
+                    kernel.correct()
+            return
         prepared = [state.prepare(g.E) for state in g.material_states]
         self.update(False)
         if self.interface_update is not None:self.interface_update.update()
@@ -365,9 +374,17 @@ class FusedYeeCUDA:
         self.update(True)
 
 
-def configure_cuda_kernel(grid, choice):
+def configure_cuda_kernel(grid, choice, *, fused_ade=False):
     if choice == 'torch':
         return
     implementation = FusedYeeCUDA(grid)
+    if fused_ade:
+        if not grid.material_states:
+            raise ValueError('fused_ade requires a dispersive material with active samples.')
+        if implementation.interface_update is not None or any(s.absorber is not None for s in grid.material_states):
+            raise ValueError('fused_ade requires staircase interfaces without dispersive absorber samples.')
+        from .cuda_material import FusedMaterial
+        with implementation.cp.cuda.Device(implementation.device), implementation._stream():
+            implementation.material_kernels = tuple(FusedMaterial(grid, s) for s in grid.material_states)
     grid.update_E = implementation.update_E
     grid.update_H = implementation.update_H

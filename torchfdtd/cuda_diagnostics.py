@@ -124,12 +124,46 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
         return self.cp.cuda.ExternalStream(torch.cuda.current_stream(self.device).cuda_stream,
                                            device_id=self.device)
 
-    def measure(self):
+    def _launch(self):
         desc, factors, tasks, partial, output = self.views
         with self.cp.cuda.Device(self.device), self._stream():
             self.kernel((self.blocks,), (256,), (desc, factors, tasks, partial))
             self.finish((1,), (256,), (partial, output, np.int32(self.blocks)))
+
+    def measure(self):
+        self._launch()
         energy, peak, bad = self.output.cpu().tolist()
         if bad:
             raise FloatingPointError('Non-finite full-domain or auxiliary state detected.')
         return energy, peak
+
+
+class DeferredChecks:
+    """Collect fixed-step reductions in device memory, bounded to 6 KiB.
+
+    No step can depend on an outstanding decision. Always flush before
+    returning, and attribute any failure to the original observation step.
+    """
+    def __init__(self, diagnostics, decision, count):
+        self.diagnostics = diagnostics
+        self.decision = decision
+        self.rows = diagnostics.output.new_empty((min(count, 256), 3))
+        self.steps = []
+        self.readbacks = 0
+
+    def record(self, step, *, final):
+        self.diagnostics._launch()
+        # Copy the three scalars on the same CUDA stream before reuse.
+        self.rows[len(self.steps)].copy_(self.diagnostics.output)
+        self.steps.append(step)
+        if final or len(self.steps) == len(self.rows):
+            values = self.rows[:len(self.steps)].cpu().tolist()
+            self.readbacks += 1
+            for index, (energy, peak, bad) in zip(self.steps, values):
+                try:
+                    if bad:
+                        raise FloatingPointError('Non-finite full-domain or auxiliary state detected.')
+                    self.decision.update(index, energy, peak)
+                except FloatingPointError as exc:
+                    raise FloatingPointError(f'{exc} (diagnostic step {index})') from exc
+            self.steps.clear()

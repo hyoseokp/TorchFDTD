@@ -238,8 +238,11 @@ def test_tensor_project_coefficients():
     assert all(g.isfinite().all() for g in grads) and grads[0].abs().max() > 0
     with torch.no_grad():
         field = Simulation(p, operator="hodge", metric=metric, poles=poles).run()
-        torch.testing.assert_close(field, y)
-        assert not torch.equal(field, sim(metric=metric))
+        # The uniform sheet has no transverse interpolation error. The
+        # standard plane integrates seconds, the raw tensor integrates fs.
+        observed = torch.from_numpy(field.frequency_fields[0]["fields"]) * 1e15
+        torch.testing.assert_close(observed, y[0].permute(0, 3, 2, 1).reshape_as(observed), rtol=2e-12, atol=1e-14)
+        assert not torch.equal(y, sim(metric=metric))
     with pytest.raises(ValueError, match="exactly one"):
         sim(s, metric=metric)
 
@@ -252,19 +255,13 @@ def test_project_roundtrip_and_refusals():
     sim = Simulation(p, operator="corrected")
     assert p.model_dump_json() == before
     assert sim.project.region.shape == (10, 10, 30)
-    with torch.no_grad():
-        y = sim.run()
-    assert y.shape == (1, 3, 2, 10, 10) and y.abs().max() > 0.1
+    field = sim.run().frequency_fields[0]["fields"]
+    assert field.shape == (3, 100, 2) and np.max(abs(field)) > 1e-16
     p.sources[0].kind = "point"
-    with pytest.raises(ValueError, match="sheet"):
-        Simulation(p, operator="corrected")
-    p = project()
+    p.monitors[0].record_flux = True
+    assert Simulation(p, operator="corrected").run().frequency_fields[0]["flux"] is not None
     p.region.courant_factor = 0.99
     with pytest.raises(ValueError, match="Fit requires"):
-        Simulation(p, operator="corrected")
-    p = project()
-    p.monitors[0].record_flux = True
-    with pytest.raises(ValueError, match="full xy"):
         Simulation(p, operator="corrected")
 
 

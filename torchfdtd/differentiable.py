@@ -18,7 +18,7 @@ import time
 import numpy as np
 import torch
 
-from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion, _slice, extended_shape, face_index,
+from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion, _slice, FaceCurl, face_slices, face_index,
                          material_shape)
 from .models import Project
 from .plan import check_snapshot, project_snapshot
@@ -97,7 +97,7 @@ class _Grid:
     pass
 
 
-class _System:
+class _System(FaceCurl):
     # Declared on each class that implements the stored PMC face topology; not inherited.
     _pmc_faces=True
 
@@ -165,8 +165,7 @@ class _System:
         g.pmc_upper=template.pmc_upper.copy()
         g.pmc_blocks=template.pmc_blocks
         g.faces={family:[initial(shape) for _,_,shape in blocks] for family,blocks in g.pmc_blocks.items()}
-        self.face_slices=[tuple(slice(n,n+1) if a in upper else slice(0,n) for a,n in enumerate(self.shape))
-                          for _,upper,_ in g.pmc_blocks['E']]
+        self.face_slices=face_slices(self.shape, g.pmc_blocks['E'])
         if prepare_updates and prepare_permittivity:self.configure_material()
         else:g.inverse_permittivity=None;g.face_inverse_permittivity=[]
         g.metric={key:(self.tensor(value),edge) for key,(value,edge) in template.metric.items()}
@@ -303,85 +302,10 @@ class _System:
         for value in self.state():value.zero_()
         self.current_step=0
 
-    def _extended(self,field,faces,family,shape):
-        """One array per component including its stored upper PMC nodes.
-
-        Concatenation is the exact adjoint of the restriction below, so the
-        face topology transposes without any separate incidence tables.
-        """
-        parts=[field[...,c] for c in range(3)]
-        if not self.grid.pmc_upper:return parts
-        blocks=self.grid.pmc_blocks[family]
-        for c in range(3):
-            stored={upper:faces[i] for i,(comp,upper,_) in enumerate(blocks) if comp==c}
-            if not stored:continue
-            axes=sorted({a for upper in stored for a in upper})
-            if len(axes)==1:
-                a=axes[0];parts[c]=torch.cat((parts[c],stored[(a,)]),dim=a)
-            else:
-                a,b=axes
-                parts[c]=torch.cat((torch.cat((parts[c],stored[(b,)]),dim=b),
-                                    torch.cat((stored[(a,)],stored[(a,b)]),dim=b)),dim=a)
-        return parts
-
-    def _restricted(self,parts,family,shape):
-        volume=torch.stack([p[:shape[0],:shape[1],:shape[2]] for p in parts],dim=-1)
-        faces=[parts[comp][tuple(slice(n,n+1) if a in upper else slice(0,n) for a,n in enumerate(shape))]
-               for comp,upper,_ in self.grid.pmc_blocks[family]]
-        return volume,tuple(faces)
-
-    def _outputs(self,like,family,shape):
-        if not self.grid.pmc_upper:
-            result=torch.zeros_like(like)
-            return result,[result[...,c] for c in range(3)]
-        return None,[torch.zeros(extended_shape(shape,self.grid.pmc_upper,family,c),device=like.device,dtype=like.dtype)
-                     for c in range(3)]
-
     def curl(self,field,psis,forward):
         if self.pmc:raise ValueError('PMC/symmetric faces require the face-aware curl; this caller does not implement stored upper faces.')
         result,_,updated=self.curl_faces(field,(),psis,forward)
         return result,updated
-
-    def curl_faces(self,field,faces,psis,forward):
-        """Yee curl on volume arrays plus stored PMC faces, with CPML memories."""
-        g=self.grid;shape=tuple(field.shape[:3])
-        source,target=('E','H') if forward else ('H','E')
-        if self.decomposition is not None:self.decomposition.fill_halo(field,forward)
-        inputs=self._extended(field,faces,source,shape)
-        result,outputs=self._outputs(field,target,shape)
-        updated=list(psis)
-        for axis,component,out,sign in CURL_TERMS:
-            n=shape[axis]
-            if n==1:continue
-            src=inputs[component];dst=outputs[out]
-            derivative=src[_slice(axis,slice(1,n))]-src[_slice(axis,slice(0,n-1))]
-            metric=g.metric.get((forward,axis))
-            if metric:derivative=derivative*metric[0]
-            for i in self.keys[forward,axis,component]:
-                seg=self.segments[i];sl=seg['slice']
-                data=derivative[sl]
-                psi=seg['b']*psis[i]+seg['c']*data
-                updated[i]=psi
-                derivative=derivative.clone()
-                derivative[sl]=data*seg['inv_k']+psi
-            dst[_slice(axis,slice(0,n-1) if forward else slice(1,n))]+=sign*derivative
-            if axis in g.wrap:
-                phase=g.wrap[axis]
-                first,last=src[_slice(axis,0)],src[_slice(axis,n-1)]
-                edge=phase*first-last if forward else first-last/phase
-                if metric:edge=edge*metric[1]
-                dst[_slice(axis,n-1 if forward else 0)]+=sign*edge
-            elif forward and axis in g.pmc_upper:
-                dst[_slice(axis,n-1)]+=sign*g.pmc_upper[axis]*(src[_slice(axis,n)]-src[_slice(axis,n-1)])
-            elif forward and axis in g.pec_upper:
-                dst[_slice(axis,n-1)]-=sign*g.pec_upper[axis]*src[_slice(axis,n-1)]
-            elif not forward:
-                # Mirrored half cells: the wall derivative is +-2 H_wall / dx_wall.
-                if axis in g.pmc_lower:dst[_slice(axis,0)]+=sign*2*g.pmc_lower[axis]*src[_slice(axis,0)]
-                if axis in g.pmc_upper:dst[_slice(axis,n)]-=sign*2*g.pmc_upper[axis]*src[_slice(axis,n-1)]
-        if result is None:result,faces_out=self._restricted(outputs,target,shape)
-        else:faces_out=()
-        return result,faces_out,tuple(updated)
 
     def curl_transpose(self,bar,psi_bar,forward):
         if self.pmc:raise ValueError('PMC/symmetric faces require the face-aware curl transpose; this caller does not implement stored upper faces.')
@@ -826,7 +750,11 @@ class DifferentiableSimulation(torch.nn.Module):
         from .plan import resolve_plan
         if self.project is None:
             raise ValueError("A tensor grid has no Project plan. Use schedule() for its samples.")
-        return resolve_plan(self.project)
+        plan = resolve_plan(self.project)
+        if self._planes is not None:
+            from .hodge.resident import operator_plan
+            return operator_plan(plan, self.operator, self.fit, None, None)
+        return plan
 
     @property
     def plan_hash(self):

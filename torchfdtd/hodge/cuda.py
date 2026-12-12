@@ -124,17 +124,23 @@ class CudaYee:
         self.wn = t(_weights(n0 if n0 is not None else np.zeros(6)))
         self.wave = sim.wave.to(self.dtype).cpu().numpy().astype(np.float64)
         self.dft = sim.dft.to(self.dtype).contiguous()  # (steps, F, 2)
+        self.open_cpml = getattr(self.g, "open_cpml", False)
         caps = _REGCAP.get(torch.cuda.get_device_capability(self.dev)[0], _REGCAP[None])
         # FE2 has 104 local bytes per thread at 48 registers on this board.
         # Five width sweeps favour uncapped code without an extra NVRTC variant.
         if self.dtype == torch.float32 and torch.cuda.get_device_name(self.dev) == "NVIDIA GeForce RTX 5080":
             caps = dict(caps, fe2=None)
-        self.k = {n: _module(self.dtype, caps.get(n)).get_function(n) for n in _KERNELS}
+        self.caps = caps
+        self.k = self._kernels(self.open_cpml)
         self._stream, self._stream_ptr = None, None
         self.nq, self.ade_coef, self.wm = 0, None, None
         self.active = None  # (k0, k1): node planes of octant couplings / poles
         self.ny = getattr(self.g, "ny", self.g.n)  # rows of the local planes (strip + ghost rows)
         self.nx = self.g.n  # columns of the local planes (quarter + ghosts)
+
+    def _kernels(self, open_cpml):
+        return {n: _module(self.dtype, self.caps.get(n), open_cpml=open_cpml).get_function(n)
+                for n in _KERNELS}
 
     mirror_halo = mirror_halo
 

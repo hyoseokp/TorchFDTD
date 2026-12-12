@@ -43,16 +43,16 @@ class RestartRecordDamaged(ValueError):
 
 
 def sha256_tensor(value):
-    """Hash a CPU tensor in bounded row chunks without copying the whole array."""
+    """Hash a tensor on the CPU in bounded row chunks without copying the whole array."""
     digest = hashlib.sha256()
     if value.numel() == 0:
         return digest.hexdigest()
     rows = max(1, CHUNK_BYTES // max(1, value[0].numel() * value.element_size())) if value.ndim else 1
     if value.ndim == 0:
-        digest.update(value.detach().contiguous().numpy().tobytes())
+        digest.update(value.detach().cpu().contiguous().numpy().tobytes())
         return digest.hexdigest()
     for lo in range(0, value.shape[0], rows):
-        chunk = value[lo:lo + rows].detach().contiguous()
+        chunk = value[lo:lo + rows].detach().cpu().contiguous()
         digest.update(memoryview(chunk.numpy()).cast('B'))
     return digest.hexdigest()
 

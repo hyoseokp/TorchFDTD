@@ -2,7 +2,6 @@
 
 import math
 
-import torch
 from torchfdtd import Project, Region, Source, FieldMonitor, Simulation
 
 
@@ -55,6 +54,6 @@ def project(backend="cpu"):
 
 
 if __name__ == "__main__":
-    with torch.no_grad():
-        sim = Simulation(project(), operator="corrected")
-        print(sim.run()[0, :, 0].abs().mean((-2, -1)))
+    result = Simulation(project(), operator="corrected").run()
+    plane = result.frequency_fields[0]
+    print(plane["frequency_hz"], abs(plane["fields"][..., 0]).mean(axis=1))

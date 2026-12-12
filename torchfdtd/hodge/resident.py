@@ -13,7 +13,7 @@ import torch
 
 from ..boundaries import FaceCurl, is_nodal, material_shape, pmc_faces
 from ..spectra import highest_frequency
-from .metrics import advance_poles, current, electric, off_diagonal, tensor_versions
+from .metrics import electric, off_diagonal, tensor_versions
 from .stability import pole_bound
 from .stencils import filtered
 
@@ -129,7 +129,7 @@ def operator_plan(plan, operator, fit, metric, poles):
     if metric is not None:
         extra += cells * (24 * real + 24 * field)
     if poles is not None:
-        extra += cells * (3 * real + (36 + 18 * len(poles.coefficients)) * field)
+        extra += cells * (3 * real + (39 + 18 * len(poles.coefficients)) * field)
     # A filtered incident surface uses a strip up to six cells wide,
     # three outputs, both half steps and six samples per target.
     from ..tfsf import _incident_box
@@ -234,8 +234,8 @@ class Constitutive:
         self.mirrors = tuple(_mirror_walls(r))
         self.pec = [a for a in range(3) if r.boundaries.pair(a)[0].kind in ("pec", "antisymmetric")]
         self.pairs = None
-        self.poles = None
-        self.state = []
+        self.ade = None
+        self.fused_current = False
         grid.extra_diagnostics = [v for family in grid.faces.values() for v in family]
         if metric is None:
             self.scales = torch.as_tensor(grid.inverse_permittivity).sqrt()
@@ -257,12 +257,10 @@ class Constitutive:
                 raise ValueError("Simulation takes one set of pole weights.")
             if pole_bound(fit, poles, upper) >= 1:
                 raise ValueError("Lorentz CFL bound exceeds one. The plane Ritz screen assumes periodic xy and z PEC.")
-            self.poles = replace(poles, weights=tuple(w[:, :nz].detach() for w in poles.weights))
-            for _ in poles.coefficients:
-                p, j = (grid._zeros(grid.E.shape) for _ in range(2))
-                grid.memory_states.extend((p, j))
-                grid.extra_diagnostics.extend((p, j))
-                self.state.append((_edges(torch.as_tensor(p)), _edges(torch.as_tensor(j))))
+            from ..materials import MaterialADE
+            cropped = replace(poles, weights=tuple(w[:, :nz] for w in poles.weights))
+            self.ade = MaterialADE.from_weights(grid, cropped, mirrors=self.mirrors, pec=self.pec)
+            grid.material_states.append(self.ade)
 
         self.pmc = None
         if grid.pmc_upper or grid.pmc_lower:
@@ -276,7 +274,7 @@ class Constitutive:
         x, y, z = box
         if self.pairs is not None and self.pairs[:, z, :, y, x].count_nonzero():
             raise ValueError("The filtered incident surface cannot intersect metric pairs.")
-        if self.poles is not None and any(w[:, z, y, x].count_nonzero() for w in self.poles.weights):
+        if self.ade is not None and self.ade.weights[box].count_nonzero():
             raise ValueError("The filtered incident surface cannot intersect pole weights.")
 
     def _project(self, edges, forward):
@@ -296,22 +294,9 @@ class Constitutive:
     def __call__(self, curl, forward, cuda_filter=None):
         volume = torch.as_tensor(curl)
         u = _edges(volume)
-        if self.poles is not None:
-            if forward:
-                # E already includes the project source. Retain the state
-                # addresses across graph warmup, capture and replay.
-                updated = advance_poles(_edges(self.fields[0]), self.state, self.poles, self.dt,
-                                        wrap=self.wrap, mirrors=self.mirrors)
-                for (p, j), (new_p, new_j) in zip(self.state, updated):
-                    # A nonlocal M can drive J on a constrained node even
-                    # with E=0 there. Match the omitted upper PEC degrees of freedom.
-                    self._project(new_j, False)
-                    for dst, src in zip(p + j, new_p + new_j):
-                        dst.copy_(src)
-            else:
-                driven = current(u, self.state, self.poles, wrap=self.wrap, mirrors=self.mirrors)
-                for dst, src in zip(u, driven):
-                    dst.copy_(src)
+        if self.ade is not None and not forward and not self.fused_current:
+            for dst, src in zip(u, self.ade.subtract_current(u)):
+                dst.copy_(src)
         self._project(u, forward)
         if self.pmc is not None:
             self.pmc.apply(volume, forward, self)

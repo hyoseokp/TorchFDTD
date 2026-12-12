@@ -11,9 +11,10 @@ from torch.utils.checkpoint import checkpoint
 
 from ..adjoint_run import single_use
 from ..boundaries import BoundaryDescription
+from ..materials import subtract_ade_current, weighted_state
 from ..solver import C0
 from .options import CUDAOptions
-from .metrics import Metric, Lorentz, electric, current, advance_poles, check_edges, edge_shapes, tensor_versions
+from .metrics import Metric, Lorentz, electric, check_edges, edge_shapes, tensor_versions
 from .stability import check_poles
 from .stencils import Fit, GENERAL, filtered
 
@@ -293,7 +294,9 @@ class _PlaneSchedule:
         x, y, z = (torch.zeros_like(a) for a in scales)
         e, h = (x, y, z), (z, z, x)
         acc = x.new_zeros((x.shape[0], len(g.wavelengths), 2, 2, *x.shape[-2:]))
-        oscillators = () if poles is None else ((e, e),) * len(poles.coefficients)
+        # The three edge families have different z extents. Each holds a
+        # bank of (polarization, current) pairs in declared pole order.
+        oscillators = () if poles is None else tuple(((v, v),) * len(poles.coefficients) for v in e)
         state = (e, h, (x, y), (z, z), acc, oscillators)
         dft = self._tapered(self.taper) if self.taper is not None and self.taper.requires_grad else self.dft
         inputs = (
@@ -307,7 +310,8 @@ class _PlaneSchedule:
             for n in range(lo, hi):
                 u, pe = curl_h(h, pe, self.cpml[:2], open_cpml=g.open_cpml)
                 if pj:
-                    u = current(u, pj, poles)
+                    js = tuple(sum(q for _, q in bank) for bank in pj)
+                    u = subtract_ade_current(u, js, poles.m)
                     u = (_pec(u[0], g.open_cpml), _pec(u[1], g.open_cpml), u[2])
                 e = _add(e, electric(u, scales, g.fit, pairs), g.courant)
                 src = self.wave[n] * self.sheet
@@ -317,7 +321,10 @@ class _PlaneSchedule:
                     e[2],
                 )
                 if pj:
-                    pj = advance_poles(e, pj, poles, g.courant)
+                    pj = tuple(
+                        weighted_state(bank, w, drive, poles.coefficients, g.courant)
+                        for bank, w, drive in zip(pj, poles.weights, filtered(e, poles.m))
+                    )
                 v, ph = curl_e(e, ph, self.cpml[2:], open_cpml=g.open_cpml)
                 h = _add(h, filtered(v, g.fit.n0), -g.courant)
                 mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)

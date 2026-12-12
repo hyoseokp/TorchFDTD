@@ -12,6 +12,7 @@ from .cuda_kernels import FusedYeeCUDA, _compile, _direct_cuda_view
 from .cuda_complex import FusedComplexYeeCUDA
 from .cuda_adjoint import FusedAdjointCUDA
 from .cuda_complex_adjoint import FusedComplexAdjointCUDA, complex_definition
+from .cuda_material import _ADE_TRANSPOSE, _TRAPEZOIDAL_ADE
 
 
 class _ParameterCode:
@@ -63,6 +64,10 @@ class _ADEUpdate:
         # without cyclic garbage collection.
         super().__init__(system.grid, direct_views=True, bindings_cache=buffers)
 
+    def _source(self, forward):
+        source, tensors = super()._source(forward)
+        return (source if forward else _TRAPEZOIDAL_ADE + source), tensors
+
     def _update_statements(self, forward, inverse, argument, real, **kwargs):
         if forward:return super()._update_statements(forward,inverse,argument,real,**kwargs)
         complex_fields = self.grid.E.is_complex()
@@ -85,14 +90,14 @@ class _ADEUpdate:
                       f'for(int p=0;p<{self.code.poles};++p){{',
                       f'const long long j=3LL*((long long)p*{self.code.n}+i)+{component};',
                       self.code.coefficients(component=str(component)),
-                      f'ksum+=k; response+=(ade_q[{material}]-a*ade_p[{material}])/d;','}',
+                      f'ksum+=k; response+=ade_response<false>(ade_q[{material}],a,ade_p[{material}],d);','}',
                       f'const R next=((eps-ksum)*old+R({self.grid.courant_number:.17g})*c{component}-response)/(eps+ksum);']
             if not self.recompute:
                 lines += [f'for(int p=0;p<{self.code.poles};++p){{',
                           f'const long long j=3LL*((long long)p*{self.code.n}+i)+{component};',
                           self.code.coefficients(component=str(component)),
-                          f'R q=ade_q[{material}], delta=(q-a*ade_p[{material}])/d+k*(next+old);',
-                          f'ade_p[{material}]+=delta; ade_q[{material}]=-q+R(2)*delta;','}']
+                          f'R response_p=ade_response<false>(ade_q[{material}],a,ade_p[{material}],d);',
+                          f'ade_correct(ade_p[{material}],ade_q[{material}],response_p,k,next,old);','}']
             destination = 'ade_new' if self.recompute else 'dst'
             lines += [f'{destination}[{field}]=next;','}']
         return lines
@@ -140,6 +145,7 @@ class FusedDispersiveAdjointCUDA:
         real = 'double' if self.system.dtype == torch.float64 else 'float'
         complex_fields = self.system.grid.E.is_complex()
         header = complex_definition(real) if complex_fields else ''
+        header += _TRAPEZOIDAL_ADE + _ADE_TRANSPOSE
         header += f'using R={real}; using F={"C" if complex_fields else real};\n'
         header += ('__device__ R dot(F a,F b){return a.r*b.r+a.j*b.j;}\n' if complex_fields else
                    '__device__ R dot(F a,F b){return a*b;}\n')
@@ -168,7 +174,7 @@ extern "C" __global__ void ade_transpose(
                  'old[c]=old_e[3*i+c]; next[c]=new_e[3*i+c];',
                  'F common=0; R ksum=0;', f'for(int p=0;p<{code.poles};++p){{',
                  f'const long long j=3LL*((long long)p*{code.n}+i)+c;',
-                 code.coefficients(), 'ksum+=k; common+=k*(p_bar[j]+R(2)*q_bar[j]);','}',
+                 code.coefficients(), 'ksum+=k; common+=k*ade_delta_bar<false,R>(p_bar[j],q_bar[j]);','}',
                  f'const R eps={code.parameter(0)};',
                  'F new_bar=e_bar[3*i+c]+common;',
                  'nb[c]=new_bar/(eps+ksum);',
@@ -184,8 +190,8 @@ extern "C" __global__ void ade_transpose(
                   'if(active){for(int c=0;c<3;++c){',
                   f'const long long j=3LL*((long long)p*{code.n}+i)+c;',
                   code.coefficients(),
-                  'F delta_bar=p_bar[j]+R(2)*q_bar[j];',
-                  'F response=(old_q[j]-a*old_p[j])/d;',
+                  'F delta_bar=ade_delta_bar<false,R>(p_bar[j],q_bar[j]);',
+                  'F response=ade_response<false>(old_q[j],a,old_p[j],d);',
                   'F response_bar=delta_bar-nb[c];',
                   'R k_bar=dot(delta_bar,next[c]+old[c])-dot(nb[c],old[c])+denominator_bar[c];',
                   'R a_bar=-dot(response_bar,old_p[j])/d;',

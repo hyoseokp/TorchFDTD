@@ -40,7 +40,8 @@ replay. The JUnit properties record the refusal or largest relative error.
   resident run. Transverse uniformity removes interpolation error. The
   conversion from seconds to fs is explicit. Permittivity, reciprocal
   edge pairs and pole weights are perturbed independently in the recorded
-  interior.
+  interior. CUDA cells with learned weights also compare the fused
+  project ADE against the same FP64 reference.
 * [The filtered ADE check](../tests/test_filtered_ade_reference.py) uses a
   dense implicit reference, a lossless 8,192-step run and an unstable
   inclusion that the solver must reject.

@@ -98,7 +98,7 @@ class StateDiagnostics:
                   for nodes,n in zip(r.mesh_nodes,r.shape)]
         volume = widths[0][:,None,None]*widths[1][None,:,None]*widths[2][None,None,:]
         self.volume = grid._coefficient(volume)
-        self.material_weights = [state.take(
+        self.material_weights = [None if state.post_source else state.take(
             self.volume[...,None].expand(*r.shape,3) if self.torch else
             np.broadcast_to(self.volume[...,None],(*r.shape,3))) for state in grid.material_states]
         # Dispersive subpixel interfaces (torchfdtd.subpixel_dispersive): E weighed with the instantaneous
@@ -138,6 +138,13 @@ class StateDiagnostics:
             energy = energy + self.square_sum(g.E[...,j], self.real64(self.volume)/self.real64(self.inverse[...,j]))
             energy = energy + self.square_sum(g.H[...,j], self.volume)
         for state, weight in zip(g.material_states, self.material_weights):
+            if state.post_source:
+                # The learned bank stores J in grid units. Preserve its
+                # existing norm and count the cached sum only for finiteness.
+                for p, q in zip(state.P, state.Q):
+                    energy = energy + self.square_sum(p)
+                    energy = energy + self.square_sum(q)
+                continue
             for j, (w0, strength, _) in enumerate(state.oscillators):
                 p = state.P[j] if state.multiple else state.P
                 q = state.Q[j] if state.multiple else state.Q
@@ -153,6 +160,7 @@ class StateDiagnostics:
             energy=energy+self.square_sum(state.h,state.norm_weight)
         memories=[s['psi'] for segments in g.cpml.values() for s in segments]
         memories.extend(a for state in g.incident_states for a in (state.pe,state.ph))
+        memories.extend(state.current for state in g.material_states if state.post_source)
         if self.torch:
             peak = torch.maximum(self.real64(g.E).abs().amax(), self.real64(g.H).abs().amax())
             finite = [torch.isfinite(a).all() for a in memories]

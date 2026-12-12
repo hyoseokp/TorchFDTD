@@ -286,6 +286,9 @@ two oscillator weights, with the extent of a 10 µm diameter, 3.84 µm
 stack on a 60 nm grid with 2 µm lateral margins. It measures solver
 throughput and does not load a network or evaluate a design objective.
 
+[RTX 3060 spatial-pole measurements](validation/spatial-ade-rtx3060.md)
+compare the project and staggered schedules before and after the ADE change.
+
 An octant tensor has shape (B,nz+1,8,6,ny,nx). The six coefficients are
 xx, yy, zz, xy, xz, yz of a symmetric inverse tensor. Bits 0, 1 and 2
 select the backward x, y and z edge. At each vertex gather three edges

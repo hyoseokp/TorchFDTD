@@ -7,7 +7,8 @@ import numpy as np
 import pytest
 import torch
 
-from torchfdtd.hodge import GENERAL, Fit, HodgeGrid, HodgeSimulation, phase_velocity
+from torchfdtd import DifferentiableSimulation, Simulation
+from torchfdtd.hodge import GENERAL, Fit, HodgeGrid, phase_velocity
 from torchfdtd.hodge.simulation import curl_e, curl_h
 from torchfdtd.hodge.stencils import bounds, stencil, symbol
 
@@ -89,11 +90,11 @@ def test_incidence_and_gauss():
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 def test_epsilon_gradient(dtype):
     g = grid()
-    sim = HodgeSimulation(g, torch.linspace(0.1, 1, g.steps, dtype=dtype), chunk=4)
+    sim = DifferentiableSimulation(g, operator="corrected", wave=torch.linspace(0.1, 1, g.steps, dtype=dtype), chunk=4)
 
     def objective(n):
         eps = tuple(n.expand(s) for s in g.edge_shapes())
-        return sim.run(epsilon=eps).abs().square().sum()
+        return sim(epsilon=eps).abs().square().sum()
 
     x = torch.tensor(1.8, dtype=dtype, requires_grad=True)
     (grad,) = torch.autograd.grad(objective(x), x)
@@ -108,9 +109,9 @@ def test_epsilon_gradient(dtype):
 def test_taper_gradient_on_every_run():
     g = grid()
     taper = torch.linspace(0.5, 1, g.steps, dtype=torch.double, requires_grad=True)
-    sim = HodgeSimulation(g, torch.linspace(0.1, 1, g.steps, dtype=torch.double), taper=taper, chunk=4)
+    sim = DifferentiableSimulation(g, operator="corrected", wave=torch.linspace(0.1, 1, g.steps, dtype=torch.double), taper=taper, chunk=4)
     eps = tuple(torch.full(s, 2.0, dtype=torch.double) for s in g.edge_shapes())
-    grads = [torch.autograd.grad(sim.run(epsilon=eps).abs().square().sum(), taper)[0] for _ in range(2)]
+    grads = [torch.autograd.grad(sim(epsilon=eps).abs().square().sum(), taper)[0] for _ in range(2)]
     torch.testing.assert_close(grads[0], grads[1])
     assert grads[0].abs().sum() > 0
 
@@ -120,11 +121,11 @@ def test_octants_reciprocity_and_smoothing():
     from torchfdtd.hodge.metrics import electric
 
     g = grid()
-    sim = HodgeSimulation(g, torch.ones(g.steps, dtype=torch.double))
+    sim = DifferentiableSimulation(g, operator="hodge", wave=torch.ones(g.steps, dtype=torch.double))
     gen = torch.Generator().manual_seed(8)
     eps = (1.2 + torch.rand((1, 36, 12, 15), generator=gen, dtype=torch.double)).requires_grad_()
     t = classical(eps)
-    s, o, _ = Metric(1.5, t).assemble(sim)
+    s, o, _ = Metric(1.5, t).assemble(sim._planes)
     assert o.shape == (1, 13, 12, 4, 5) and (o.abs().sum((0, 1, 3, 4)) > 0).all()
     a, b = [tuple(torch.randn(v.shape, dtype=v.dtype, generator=gen) for v in s) for _ in range(2)]
     ka, kb = [electric(v, s, g.fit, o) for v in (a, b)]
@@ -133,9 +134,9 @@ def test_octants_reciprocity_and_smoothing():
     (grad,) = torch.autograd.grad(inner(ka, b), eps)
     assert torch.isfinite(grad).all() and grad.abs().max() > 0
     with pytest.raises(ValueError, match="positive definite"):
-        Metric(1.5, -t).assemble(sim)
+        Metric(1.5, -t).assemble(sim._planes)
     with pytest.raises(ValueError, match="positive scales"):
-        Metric(1.5, scales=s, pairs=o + 1.0).assemble(sim)
+        Metric(1.5, scales=s, pairs=o + 1.0).assemble(sim._planes)
 
 
 def test_ade_and_pair_directional_derivative():
@@ -144,7 +145,7 @@ def test_ade_and_pair_directional_derivative():
     g = grid()
     gen = torch.Generator().manual_seed(21)
     rnd = lambda s: torch.rand(s, generator=gen, dtype=torch.double)
-    sim = HodgeSimulation(g, rnd((g.steps,)), chunk=5, polarization="y")
+    sim = DifferentiableSimulation(g, operator="hodge", wave=rnd((g.steps,)), chunk=5, polarization="y")
     shapes = g.edge_shapes()
     s = tuple(0.6 + 0.05 * rnd(shape) for shape in shapes)
     o = 0.002 * rnd((1, 13, 12, 4, 5))
@@ -152,7 +153,7 @@ def test_ade_and_pair_directional_derivative():
 
     def objective(*args):
         poles = Lorentz(((0.12, 0.3), (0.18, 0.8)), args[4:], (0.001, -0.02, 0.001, 0.003, 0.004, 0.006))
-        y = sim.run(metric=Metric(1.8, scales=args[:3], pairs=args[3]), poles=poles)
+        y = sim(metric=Metric(1.8, scales=args[:3], pairs=args[3]), poles=poles)
         return y.real.sum() + y.imag.sum()
 
     args = tuple(x.requires_grad_() for x in (*s, o, *w))
@@ -169,7 +170,78 @@ def test_ade_and_pair_directional_derivative():
                 (grad * d).sum(), (along(h) - along(-h)) / (2 * h), rtol=2e-6, atol=1e-11
             )
         with pytest.raises(ValueError, match="Lorentz CFL"):
-            sim.run(metric=Metric(1.8, scales=s), poles=Lorentz(((5000.0, 0.5),), w))
+            sim(metric=Metric(1.8, scales=s), poles=Lorentz(((5000.0, 0.5),), w))
+
+
+def test_operator_contract():
+    from examples.hodge import project
+    from torchfdtd.hodge import Metric
+
+    p = project()
+    for kwargs in (dict(operator="other"), dict(fit=GENERAL), dict(operator="corrected", metric=Metric(1))):
+        with pytest.raises(ValueError, match="operator"):
+            Simulation(p, **kwargs)
+    with pytest.raises(TypeError, match="Fit"):
+        Simulation(p, operator="corrected", fit=GENERAL.k0)
+    with pytest.raises(TypeError, match="Metric"):
+        Simulation(p, operator="hodge", metric=object())
+    with pytest.raises(ValueError, match="hodge"):
+        DifferentiableSimulation(p, operator="corrected")(metric=Metric(1))
+    with pytest.raises(ValueError, match="wave"):
+        DifferentiableSimulation(grid(), operator="corrected")
+    with pytest.raises(ValueError, match="wave"):
+        DifferentiableSimulation(p, operator="hodge", wave=torch.zeros(1))
+
+
+@pytest.mark.parametrize("backend", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
+@pytest.mark.parametrize("wall", ["pec", "pml"])
+@pytest.mark.parametrize("precision", ["float32", "float64"])
+def test_identity_uses_the_exact_yee_step(backend, wall, precision):
+    from examples.hodge import project
+    from torchfdtd import Monitor, Structure, Material
+
+    if backend == "cuda" and not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    p = project(backend)
+    p.region.precision = precision
+    for face in p.region.boundaries.pair(2):
+        face.kind = wall
+    p.monitors.append(Monitor(center=(0, 0, 0.24), component="Ex"))
+    p.materials.append(Material(name="glass", index=1.53))
+    p.structures.append(Structure(kind="sphere", material="glass", radius=0.16))
+    identity = dataclasses.replace(GENERAL, k0=(0.0,) * 6, n0=(0.0,) * 6)
+    expected = Simulation(p, operator="yee").run()
+    assert np.max(abs(expected.signals)) > 0
+    for sim in (Simulation(p), Simulation(p, operator="corrected", fit=identity)):
+        got = sim.run()
+        for key in ("electric", "magnetic", "signals", "frames", "times", "frame_steps"):
+            assert getattr(got, key).tobytes() == getattr(expected, key).tobytes()
+        assert got.frequency_fields[0]["fields"].tobytes() == expected.frequency_fields[0]["fields"].tobytes()
+
+
+def test_tensor_project_coefficients():
+    from examples.hodge import project
+    from torchfdtd.hodge import Metric, Lorentz
+
+    p = project()
+    p.region.precision = "float64"
+    p.region.steps = 40
+    sim = DifferentiableSimulation(p, operator="hodge")
+    nx, ny, nz = p.region.shape
+    s = tuple(torch.full((1, k, ny, nx), 0.9, dtype=torch.float64, requires_grad=True)
+              for k in (nz + 1, nz + 1, nz))
+    metric = Metric(index=1.2, scales=s)
+    poles = Lorentz(((0.12, 0.3),), tuple(x.detach() * 0.1 for x in s))
+    y = sim(metric=metric, poles=poles)
+    assert y.shape == (1, 3, 2, ny, nx)
+    grads = torch.autograd.grad(y.abs().square().sum(), s)
+    assert all(g.isfinite().all() for g in grads) and grads[0].abs().max() > 0
+    with torch.no_grad():
+        field = Simulation(p, operator="hodge", metric=metric, poles=poles).run()
+        torch.testing.assert_close(field, y)
+        assert not torch.equal(field, sim(metric=metric))
+    with pytest.raises(ValueError, match="exactly one"):
+        sim(s, metric=metric)
 
 
 def test_project_roundtrip_and_refusals():
@@ -177,23 +249,23 @@ def test_project_roundtrip_and_refusals():
 
     p = project()
     before = p.model_dump_json()
-    sim = HodgeSimulation.from_project(p)
+    sim = Simulation(p, operator="corrected")
     assert p.model_dump_json() == before
-    assert sim.grid.shape == (10, 10, 30)
+    assert sim.project.region.shape == (10, 10, 30)
     with torch.no_grad():
         y = sim.run()
     assert y.shape == (1, 3, 2, 10, 10) and y.abs().max() > 0.1
     p.sources[0].kind = "point"
     with pytest.raises(ValueError, match="sheet"):
-        HodgeSimulation.from_project(p)
+        Simulation(p, operator="corrected")
     p = project()
     p.region.courant_factor = 0.99
     with pytest.raises(ValueError, match="Fit requires"):
-        HodgeSimulation.from_project(p)
+        Simulation(p, operator="corrected")
     p = project()
     p.monitors[0].record_flux = True
     with pytest.raises(ValueError, match="full xy"):
-        HodgeSimulation.from_project(p)
+        Simulation(p, operator="corrected")
 
 
 def test_lossless_energy_and_reconstruction():
@@ -252,9 +324,9 @@ def test_coupled_pole_limit_and_multiple_samples():
     poles = Lorentz(((40.0, 0.5),), weights)
     ratios = pole_ratio(g, eps, None, poles)
     assert ratios[0] < 1 < ratios[1]
-    sim = HodgeSimulation(g, torch.ones(g.steps, dtype=torch.double))
+    sim = DifferentiableSimulation(g, operator="hodge", wave=torch.ones(g.steps, dtype=torch.double))
     with pytest.raises(ValueError, match="Lorentz CFL"):
-        sim.run(epsilon=eps, poles=poles)
+        sim(epsilon=eps, poles=poles)
 
 
 def test_single_pole_spectral_limit():
@@ -306,7 +378,7 @@ def test_shared_cpml_endpoints():
     uniform = BoundaryDescription.uniform_cpml(r.shape[2], r.pml_layers(2, 0), r.rectangular_courant)
     for a, b in zip(uniform, tables):
         np.testing.assert_array_equal(a, b)
-    sim = HodgeSimulation.from_project(project())
+    sim = DifferentiableSimulation(project(), operator="corrected")._planes
     for a, b in zip(sim.grid.cpml(sim.device, sim.dtype), sim.cpml):
         np.testing.assert_array_equal(a.numpy(), b.numpy())
     paper = dataclasses.replace(sim.grid, pml_profile="symmetric").cpml(sim.device, sim.dtype)

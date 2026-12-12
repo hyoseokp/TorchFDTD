@@ -13,7 +13,8 @@ from time import perf_counter
 
 import torch
 
-from torchfdtd.hodge import HodgeGrid, HodgeSimulation
+from torchfdtd import DifferentiableSimulation
+from torchfdtd.hodge import HodgeGrid
 from torchfdtd.hodge import cuda
 
 
@@ -47,9 +48,9 @@ def sweep(n, dtype):
     g = HodgeGrid((n, n, 48), 0.06, 32, 10, 38, (0.51, 0.58, 0.67), 6)
     wave = torch.zeros(g.steps, device="cuda", dtype=dtype)
     wave[:4] = wave.new_tensor([1.0, -1.0, 0.5, -0.5])
-    sim = HodgeSimulation(g, wave, engine="cuda")
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave, engine="cuda")
     start = perf_counter()
-    cy = sim._backend(None)
+    cy = cuda.CudaYee(sim.schedule(), g.fit.k0, g.fit.n0)
     torch.cuda.synchronize()
     setup = (perf_counter() - start) * 1e3
     gen = torch.Generator(device="cuda").manual_seed(45)
@@ -123,7 +124,8 @@ def stability(dtype, steps):
     # No absorbing layers or forcing. A full-spectrum, admissible initial state.
     g = HodgeGrid((16, 16, 24), 0.06, 100, 5, 18, (0.55,), 0)
     wave = torch.zeros(g.steps, dtype=dtype, device="cuda")
-    cy = HodgeSimulation(g, wave, engine="cuda")._backend(None)
+    sim = DifferentiableSimulation(g, operator="hodge", wave=wave, engine="cuda")
+    cy = cuda.CudaYee(sim.schedule(), g.fit.k0, g.fit.n0)
     gen = torch.Generator(device="cuda").manual_seed(102)
     t = torch.rand((1, 25, 8, 6, 16, 16), device="cuda", dtype=dtype, generator=gen) * 0.02
     t[:, :, :, :3] += 0.6

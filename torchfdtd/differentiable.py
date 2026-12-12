@@ -22,7 +22,7 @@ from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion,
                          material_shape)
 from .models import Project
 from .plan import check_snapshot, project_snapshot
-from .solver import field_axes, index_at
+from .solver import field_axes, index_at, _operator_fit, _check_operator_inputs
 
 
 @dataclass(frozen=True)
@@ -763,12 +763,45 @@ class DifferentiableSimulation(torch.nn.Module):
     every rank passes only its owned epsilon rows and receives the complete
     signals or spectra. Each rank must then compute the same objective; its
     backward returns the gradient of its owned rows (torch transpose).
+
+    With operator="corrected" or "hodge", a HodgeGrid and wave fix a plane
+    experiment. Pass three staggered epsilon tensors to the module, or a
+    Metric and optional Lorentz poles with "hodge". The returned raw complex
+    DFT has shape (batch, frequency, 2, ny, nx).
     """
     _explicit_dispersive_parameters = False
 
-    def __init__(self,project: Project,options: AdjointOptions | None=None,*,decomposition=None):
+    def __init__(self, project, options: AdjointOptions | None = None, *, decomposition=None,
+                 operator="yee", fit=None, wave=None, polarization="x", taper=None, chunk=32, engine="torch"):
         super().__init__()
-        self.project=Project.model_validate(project.model_dump())
+        self.operator = operator
+        self.fit = _operator_fit(operator, fit)
+        self._planes = None
+        if operator != "yee":
+            from .hodge import HodgeGrid
+            if options is not None or decomposition is not None:
+                raise ValueError("Use chunk and CUDAOptions for nonlocal plane gradients.")
+            if isinstance(project, HodgeGrid):
+                from .hodge.simulation import _PlaneSchedule
+                if fit is not None and fit != project.fit:
+                    raise ValueError("Set the Fit on HodgeGrid only.")
+                self.fit = project.fit
+                self.project = None
+                self._planes = _PlaneSchedule(project, wave, polarization=polarization, taper=taper,
+                                              chunk=chunk, engine=engine)
+                return
+        if not isinstance(project, Project):
+            raise TypeError('Expected a Project, or a HodgeGrid with operator="corrected" or "hodge".')
+        if wave is not None or polarization != "x" or taper is not None or engine != "torch":
+            raise ValueError("A Project supplies the source, taper and backend. Use HodgeGrid for a custom wave.")
+        self.project = Project.model_validate(project.model_dump())
+        if operator != "yee":
+            from .hodge.project import project_schedule
+            self._planes = project_schedule(self.project, self.fit, chunk)
+            self._plan_snapshot = project_snapshot(self.project)
+            return
+        if chunk != 32:
+            raise ValueError("Use AdjointOptions for Yee checkpointing.")
         self.options=options or AdjointOptions()
         self.decomposition=decomposition
         p=self.project;r=p.region
@@ -791,6 +824,8 @@ class DifferentiableSimulation(torch.nn.Module):
     def plan(self):
         """The resolved plan of the fixed project (torchfdtd.plan.resolve_plan), shared with every entry point."""
         from .plan import resolve_plan
+        if self.project is None:
+            raise ValueError("A tensor grid has no Project plan. Use schedule() for its samples.")
         return resolve_plan(self.project)
 
     @property
@@ -799,12 +834,33 @@ class DifferentiableSimulation(torch.nn.Module):
 
     def spectrum(self,epsilon,frequency_hz,*,window=None,block_size=32):
         """Online DFT with fixed settings and a bounded observation transpose."""
+        if self._planes is not None:
+            raise ValueError("Plane wavelengths are fixed by the grid. Call the module directly.")
         from .adjoint_spectrum import SpectralObservation
         spectral=SpectralObservation(epsilon,self.project.region,
                                      [m.component for m in self.project.monitors if m.enabled],frequency_hz,window,block_size)
         return self._run(epsilon,spectral)
 
-    def forward(self,epsilon: torch.Tensor):
+    def schedule(self):
+        """Read-only drive, quadrature and CPML samples for a nonlocal plane solve."""
+        if self._planes is None:
+            raise ValueError("schedule() requires a nonlocal plane operator.")
+        return self._planes.schedule()
+
+    def forward(self, epsilon=None, *, metric=None, poles=None, cuda=None):
+        _check_operator_inputs(self.operator, metric, poles)
+        if self._planes is not None:
+            if self.project is not None:
+                check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+                if epsilon is None and metric is None:
+                    from .hodge.project import project_edges
+                    epsilon = project_edges(self.project, self._planes)
+                elif (self.project.region.background_index != 1 or
+                      any(s.enabled for s in self.project.structures)):
+                    raise ValueError("Use an empty vacuum project for external material tensors.")
+            return self._planes.apply(epsilon=epsilon, metric=metric, poles=poles, cuda=cuda)
+        if cuda is not None:
+            raise ValueError("Use AdjointOptions for Yee gradients.")
         return self._run(epsilon,None)
 
     def _run(self,epsilon,spectral,*,system_factory=None,autograd_input=None,
@@ -881,6 +937,8 @@ class DifferentiableSimulation(torch.nn.Module):
         The retained graph is admitted by its estimated memory against free
         device or host memory. graph_budget_bytes caps it further.
         """
+        if self._planes is not None:
+            raise ValueError("Use engine='torch' with HodgeGrid as the plane reference.")
         from .oracle_memory import admit_oracle,check_oracle_dtype,oracle_graph_bytes,oracle_source_terms
         r=self.project.region
         # The graph runs at epsilon's dtype and the estimate counts the project precision.

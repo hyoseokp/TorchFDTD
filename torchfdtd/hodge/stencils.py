@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from itertools import product
 from math import comb, isfinite, isclose
@@ -179,7 +179,10 @@ class Fit:
 
     def __post_init__(self):
         for name in ("k0", "n0"):
-            c = tuple(float(v) for v in getattr(self, name))
+            raw = tuple(getattr(self, name))
+            if any(isinstance(v, torch.Tensor) and v.requires_grad for v in raw):
+                raise ValueError("Filter coefficients are fixed. The CUDA adjoint differentiates materials only.")
+            c = tuple(float(v) for v in raw)
             if len(c) != 6 or not all(map(isfinite, c)) or bounds(c)[0] <= 0:
                 raise ValueError(f"{name} must have six finite coefficients and positive symbol")
             object.__setattr__(self, name, c)
@@ -191,6 +194,11 @@ class Fit:
             or self.max_index < 1
         ):
             raise ValueError("Invalid calibration envelope")
+
+    def local(self, courant=None):
+        """Identity K and N on the same tensor grid and time base."""
+        return replace(self, k0=(0.,)*6, n0=(0.,)*6,
+                       courant=self.courant if courant is None else courant)
 
     @property
     def identity(self):

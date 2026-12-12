@@ -20,8 +20,8 @@ from __future__ import annotations
 import numpy as np
 import torch
 from ..cuda_bootstrap import prepare_cuda_kernels
-from . import _adjoint as adjoint  # extension hooks for symmetry-reduced research domains
-from ._adjoint import _Run, _RunRev, interior_interval
+from . import _transpose as adjoint  # extension hooks for symmetry-reduced research domains
+from ._transpose import interior_interval, plane_vjp
 from .stencils import weights
 from .options import plane_interval
 from ._mirror import mirror_halo
@@ -328,7 +328,8 @@ class CudaYee:
         B, P, N = st["Ex"].shape[0], self.g.nz + 1, self.nx
         g = (keep_g if keep_g is not None else buf["g"])[:3]
         yield from self.e_half_gen(
-            st, n, S, XY, OD, W, g, float(self.g.courant), float(self.wave[n]), self.g.spec["k_mon"], acc, pol
+            st, n, S, XY, OD, W, g, float(self.g.courant), float(self.wave[n]),
+            self.g.spec["k_mon"] if acc is not None else -1, acc, pol
         )
         if W is not None:
             self.pole_update(st, W, float(self.g.courant), 0)
@@ -383,6 +384,8 @@ class CudaYee:
 
 def _check(cy, S, XY, OD, W, pol):
     """Every raw pointer must describe the exact array shape read by the kernel."""
+    if any(t.requires_grad for t in (cy.sim.wave, cy.sim.dft, *cy.sim.cpml)):
+        raise ValueError("The CUDA adjoint differentiates materials only. Keep the schedule fixed.")
     if len(S) != 3 or S[0].ndim != 4 or S[0].shape[0] < 1 or pol not in ("x", "y"):
         raise ValueError("Expected three staggered scales and polarization x or y")
     B, P, ny, nx = S[0].shape[0], cy.g.nz + 1, cy.ny, cy.nx
@@ -421,7 +424,7 @@ def _check_support(cy, OD, W, active, interval):
         if t is OD:
             # The z half-plane below lo reads O at lo. Include that plane
             # in the interval whenever the node carries couplings.
-            lower += int(lo > 0)
+            lower += int(active is not None)
         else:
             if cy.wm is not None:
                 lower += 2 if lo else 0
@@ -435,7 +438,7 @@ def _check_support(cy, OD, W, active, interval):
             outside.append(t[:, max(upper + 1, 0) :].count_nonzero())
     if outside and torch.stack(outside).any():
         raise ValueError(
-            "Active planes must cover O and W including the M radius, with no O on the lowest plane above zero. "
+            "Active planes must cover O and W including the M radius, with no O on the lowest plane. "
             "Keep pole support strictly inside the reconstruction interval."
         )
 
@@ -472,16 +475,7 @@ def run_planes(
             raise ValueError(f"Use a reconstruction interval within [{low},{high}]")
     _check_support(cy, OD, W, active, interval)
     cy.active = active
-    Wx, Wy, Wz = (None, None, None) if W is None else W
-    if not torch.is_grad_enabled():
-        # ctx.needs_input_grad can be true under no_grad for leaf inputs.
-        Sx, Sy, Sz, XY, OD, Wx, Wy, Wz = (
-            None if x is None else x.detach() for x in (Sx, Sy, Sz, XY, OD, Wx, Wy, Wz)
-        )
-    if reverse is None:
-        acc = _Run.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol)
-    else:
-        acc = _RunRev.apply(Sx, Sy, Sz, XY, OD, Wx, Wy, Wz, cy, pol, interval, trace, segments)
+    acc = plane_vjp(cy, (Sx, Sy, Sz), XY, OD, W, pol, interval=interval, trace=trace, segments=segments)
     return torch.complex(acc[:, :, 0], acc[:, :, 1])
 
 

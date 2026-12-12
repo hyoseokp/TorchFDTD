@@ -7,19 +7,67 @@ not O(steps * volume). This is a scoped alternative to checkpoint replay.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 import math
 import threading
 import time
 
 import torch
 
+from .adjoint_run import drain, forward_steps, reverse_steps
 from .boundaries import BoundaryDescription
 from .differentiable import DifferentiableResult, _System
 from .models import Project
 from .recorded_observations import recorder
 from .reversible import ReversibleOptions
 from .solver import source_slice
+
+
+class PointObservations:
+    """Sample each step into a time history or one bounded online DFT block."""
+
+    def __init__(self, system, spectral, *, record=None):
+        self.system, self.spectral = system, spectral
+        self.steps = system.region.steps
+        self.block_size = self.steps if spectral is None else spectral.block_size
+        self.samples = system.grid.E.new_empty((self.block_size, len(system.monitors)))
+        self.signals = self.samples if spectral is None else spectral.zeros()
+        self.write = None if record is None else record(system, self.samples)
+
+    def __call__(self, step):
+        row = step % self.block_size
+        if self.write is None:
+            self.samples[row].copy_(self.system.observe(self.system.state()))
+        else:
+            self.write(row)
+        if self.spectral is not None and (row + 1 == self.block_size or step + 1 == self.steps):
+            self.spectral.accumulate(self.signals, self.samples[:row + 1], step - row)
+
+
+class PointSeeds:
+    """Regenerate each descending DFT block once, preserving bound CUDA pointers."""
+
+    def __init__(self, signal_bar, spectral, steps, *, buffer=None):
+        self.signal_bar, self.spectral, self.steps = signal_bar, spectral, steps
+        self.buffer = signal_bar if spectral is None else buffer
+        self._bound = buffer is not None
+        self._start = -1
+        self.blocks = 0
+
+    def index(self, step):
+        if self.spectral is None:
+            return None
+        size = self.spectral.block_size
+        start = step // size * size
+        if start != self._start:
+            values = self.spectral.transpose(self.signal_bar, start, min(start + size, self.steps))
+            if self._bound:
+                self.buffer[:len(values)].copy_(values)
+            else:
+                self.buffer = values
+            self._start = start
+            self.blocks += 1
+        return step - start
 
 
 @dataclass(frozen=True)
@@ -318,104 +366,112 @@ def _advance_recorded(system, step, frame, a, b):
     system.current_step = step + 1
 
 
-@torch.no_grad()
-def _forward_only(system, interval, report, spectral):
-    """The recorded forward's steps, observations and DFT blocks, with no tape.
+@contextmanager
+def _recorded_pass(system, spectral, report, advance, *, trace=False, scale=None, record=None):
+    """Run one admitted trajectory and keep its trace only on successful completion."""
+    observations = PointObservations(system, spectral, record=record)
+    history = None
+    if trace:
+        # Admission fixes the placement for this solve, including slab halo rows.
+        from .reversible_trace import TraceArchive
+        history = TraceArchive(report['trace_shape'], system.device, dtype=system.field_dtype,
+                               trace=report['trace_storage'], chunk_steps=report['trace_chunk_steps'],
+                               async_cpu=report['trace_transfers'] == 'async')
+    maximum = norm = 0.
 
-    Signals and spectra equal the recorded path's bit for bit. No boundary
-    trace, terminal copy or reconstruction scale is kept, so no adjoint exists.
-    """
-    a, b = interval
-    steps = system.region.steps
-    block_size = steps if spectral is None else spectral.block_size
-    samples = system.grid.E.new_empty((block_size, len(system.monitors)))
-    record = recorder(system, samples)
-    signals = samples if spectral is None else spectral.zeros()
+    def observe(step):
+        nonlocal maximum, norm
+        observations(step)
+        if scale is not None and ((step + 1) % 64 == 0 or step + 1 == observations.steps):
+            peak, total = scale()
+            maximum, norm = max(maximum, peak), max(norm, total)
+
     started = time.perf_counter()
-    for step in range(steps):
-        _advance_recorded(system, step, None, a, b)
-        row = step % block_size
-        record(row)
-        if spectral is not None and (row + 1 == block_size or step + 1 == steps):
-            spectral.accumulate(signals, samples[:row + 1], step - row)
-    chunk = report['diagnostic_chunk_elements']
-    _require_finite(signals, 'Recorded CPML observations became nonfinite.', chunk)
-    for field in system.state()[:2]:
-        _require_finite(field, 'CPML fields became nonfinite.', chunk)
-    if system.device.type == 'cuda':
-        torch.cuda.synchronize(system.device)
+    try:
+        drain(forward_steps(0, observations.steps, advance, record=history, observe=observe))
+        if history is not None:
+            history.finish()
+        archive = None if history is None else history.archive
+        transport = None if history is None else history.transport
+        # Include the caller's finite checks and terminal copies in error cleanup.
+        yield observations, archive, transport, (maximum, norm)
+    except BaseException as error:
+        if history is not None:
+            history.__exit__(type(error), error, error.__traceback__)
+        raise
     report.update(forward_seconds=time.perf_counter() - started,
-                  sampled_forward_peak=None, sampled_forward_l2=None,
-                  diagnostic_cadence_steps=0, terminal_copies=0,
-                  observation_block_shape=list(samples.shape),
                   observation_history_retained=spectral is None,
                   checkpoint_replays=0, backward_calls=0)
-    return signals
+
+
+def _recorded_reverse(system, inverse, signal_bar, spectral, seed_buffer, archive, transport):
+    """Each retained backward gets a fresh reader and DFT block cursor."""
+    seeds = PointSeeds(signal_bar, spectral, system.region.steps, buffer=seed_buffer)
+    reader = nullcontext()
+    if archive is not None:
+        from .reversible_trace import TraceArchive
+        history = TraceArchive.from_saved(archive, system.device, transport=transport)
+        reader = history.reverse()
+
+    def transpose(step, frame, row):
+        if row is None:
+            inverse.step(step, frame)
+        else:
+            inverse.step(step, frame, observation_index=row)
+
+    with reader as frames:
+        drain(reverse_steps(0, system.region.steps, transpose, frames=frames, seeds=seeds))
+    return seeds.blocks
+
+
+@torch.no_grad()
+def _forward_only(system, interval, report, spectral):
+    """Use the same observations and updates without trace, terminal copies or drift scans."""
+    def advance(step, frame):
+        _advance_recorded(system, step, frame, *interval)
+
+    with _recorded_pass(system, spectral, report, advance, record=recorder) as (obs, *_):
+        chunk = report['diagnostic_chunk_elements']
+        _require_finite(obs.signals, 'Recorded CPML observations became nonfinite.', chunk)
+        for field in system.state()[:2]:
+            _require_finite(field, 'CPML fields became nonfinite.', chunk)
+        if system.device.type == 'cuda':
+            torch.cuda.synchronize(system.device)
+        report.update(sampled_forward_peak=None, sampled_forward_l2=None,
+                      diagnostic_cadence_steps=0, terminal_copies=0,
+                      observation_block_shape=list(obs.samples.shape))
+        return obs.signals
 
 
 class _RecordedCPML(torch.autograd.Function):
     @staticmethod
     def forward(ctx, epsilon, system, options, interval, report, spectral):
         a, b = interval
-        steps = system.region.steps
-        # Admission has resolved automatic placement before effective material
-        # or fields are allocated. Use that exact decision for this graph's
-        # lifetime; later solves may choose differently as live memory changes.
-        trace_device = epsilon.device if report['trace_storage'] == 'device' else torch.device('cpu')
-        shape = (steps, 2, *epsilon.shape[:2], 2)
-        transport = None
-        if report['trace_transfers'] == 'async':
-            from .reversible_trace import AsyncBoundaryTrace
-            transport = AsyncBoundaryTrace(shape, epsilon.device,
-                chunk_steps=report['trace_chunk_steps'], dtype=system.field_dtype)
-            archive = transport.archive
-        else:
-            archive = torch.empty(shape, dtype=system.field_dtype, device=trace_device)
-        block_size = steps if spectral is None else spectral.block_size
-        samples = system.grid.E.new_empty((block_size, len(system.monitors)))
-        record = recorder(system, samples)
-        signals = samples if spectral is None else spectral.zeros()
-        maximum = norm = 0.
-        started = time.perf_counter()
-        try:
-            for step in range(steps):
-                frame = transport.frame(step) if transport is not None else archive[step]
-                _advance_recorded(system, step, frame, a, b)
-                if transport is not None:
-                    transport.commit(step)
-                row = step % block_size
-                record(row)
-                if spectral is not None and (row + 1 == block_size or step + 1 == steps):
-                    spectral.accumulate(signals, samples[:row + 1], step - row)
-                if (step + 1) % 64 == 0 or step + 1 == steps:
-                    current_maximum, current_norm = _interior_scale(system, a, b, options.diagnostic_chunk_elements)
-                    maximum = max(maximum, current_maximum)
-                    norm = max(norm, current_norm)
-            if transport is not None:
-                transport.finish()
+
+        def advance(step, frame):
+            _advance_recorded(system, step, frame, a, b)
+
+        def scale():
+            return _interior_scale(system, a, b, options.diagnostic_chunk_elements)
+
+        with _recorded_pass(system, spectral, report, advance, trace=True, scale=scale,
+                            record=recorder) as (obs, archive, transport, sampled):
             chunk = report['diagnostic_chunk_elements']
-            _require_finite(signals, 'Recorded CPML observations became nonfinite.', chunk)
+            _require_finite(obs.signals, 'Recorded CPML observations became nonfinite.', chunk)
             _require_finite(archive, 'Recorded CPML boundary trace became nonfinite.', chunk)
             terminal = tuple(value[:, :, a:b + 1].clone() for value in system.state()[:2])
-        except BaseException as error:
-            if transport is not None:
-                transport.__exit__(type(error), error, error.__traceback__)
-            raise
-        ctx.save_for_backward(epsilon, archive, *terminal)
-        ctx.system, ctx.options, ctx.report = system, options, report
-        ctx.transport = transport
-        ctx.spectral = spectral
-        ctx.interval, ctx.scale = interval, (maximum, norm)
-        ctx.lock = threading.Lock()
-        if epsilon.is_cuda:
-            torch.cuda.synchronize(epsilon.device)
-        report.update(forward_seconds=time.perf_counter() - started,
-                      sampled_forward_peak=maximum, sampled_forward_l2=norm,
-                      diagnostic_cadence_steps=64, terminal_copies=1,
-                      observation_block_shape=list(samples.shape),
-                      observation_history_retained=spectral is None,
-                      checkpoint_replays=0, backward_calls=0)
-        return signals
+            ctx.save_for_backward(epsilon, archive, *terminal)
+            ctx.system, ctx.options, ctx.report = system, options, report
+            ctx.transport = transport
+            ctx.spectral = spectral
+            ctx.interval, ctx.scale = interval, sampled
+            ctx.lock = threading.Lock()
+            if epsilon.is_cuda:
+                torch.cuda.synchronize(epsilon.device)
+            report.update(sampled_forward_peak=sampled[0], sampled_forward_l2=sampled[1],
+                          diagnostic_cadence_steps=64, terminal_copies=1,
+                          observation_block_shape=list(obs.samples.shape))
+            return obs.signals
 
     @staticmethod
     def backward(ctx, signal_bar):
@@ -440,28 +496,8 @@ class _RecordedCPML(torch.autograd.Function):
                 (spectral.block_size, len(system.monitors)))
             inverse = InteriorReconstruction(system, a, b, gradient, seed_buffer,
                                              options=ctx.options, report=report)
-            staging = (system.grid.E.new_empty(archive.shape[1:])
-                       if ctx.transport is None and archive.device != epsilon.device else None)
-            reader = ctx.transport.reverse() if ctx.transport is not None else nullcontext(archive)
-            current_block, regenerated_blocks = -1, 0
-            with reader as frames:
-                for step in range(system.region.steps - 1, -1, -1):
-                    frame = frames[step]
-                    if staging is not None:
-                        staging.copy_(frame)
-                        frame = staging
-                    if spectral is None:
-                        inverse.step(step, frame)
-                    else:
-                        begin = step // spectral.block_size * spectral.block_size
-                        if begin != current_block:
-                            values = spectral.transpose(signal_bar, begin,
-                                min(begin + spectral.block_size, system.region.steps))
-                            seed_buffer[:len(values)].copy_(values)
-                            del values
-                            current_block = begin
-                            regenerated_blocks += 1
-                        inverse.step(step, frame, observation_index=step - begin)
+            regenerated_blocks = _recorded_reverse(system, inverse, signal_bar, spectral,
+                                                   seed_buffer, archive, ctx.transport)
             absolute, l2 = _interior_scale(system, a, b, ctx.options.diagnostic_chunk_elements)
             forward_peak, forward_l2 = ctx.scale
             relative_peak = absolute / forward_peak if forward_peak else (0. if absolute == 0 else math.inf)

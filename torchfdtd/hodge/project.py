@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from ..boundaries import BoundaryDescription
+from ..cuda_kernels import resolve_cuda_kernel
 from ..injection import source_terms
 from ..solver import C0, voxelize
 from ..spectra import apodization_window, frequency_samples
@@ -101,7 +102,7 @@ def project_schedule(p, fit, chunk):
         polarization=component[1].lower(),
         taper=taper,
         chunk=chunk,
-        engine="cuda" if r.cuda_kernel == "fused" else "torch",
+        engine="cuda" if device == "cuda" and resolve_cuda_kernel(r) == "fused" else "torch",
         _boundary=BoundaryDescription(r),
     )
     schedule.band = band

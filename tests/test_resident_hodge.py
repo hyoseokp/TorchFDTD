@@ -45,7 +45,10 @@ def scene(kind="point", backend="cpu", precision="float64"):
                                              sampling="frequency", frequency_points=4, apodization="none")))
     p = Project(region=region, sources=sources, monitors=monitors)
     if kind == "ade":
-        p.structures = [Structure(kind="sphere", material="glass", radius=.15)]
+        for axis in range(3):
+            for face in p.region.boundaries.pair(axis):
+                face.kind = "periodic"
+        p.structures = [Structure(size=(2., 2., 2.), material="glass")]
         p.materials = [Material(name="glass", model="lorentz", delta_epsilon=1.5)]
     return p
 

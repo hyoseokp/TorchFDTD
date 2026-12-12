@@ -843,6 +843,9 @@ class Simulation:
         interface_plan=material.interface
         if interface_plan is not None:stats['subpixel']=interface_plan.metadata
         eps, counts, ownership = material.epsilon, material.counts, material.ownership
+        if self._filtered:
+            from .hodge.resident import validate_ade
+            validate_ade(p, self.fit, ownership)
         from .injection import validate_oneway_materials
         validate_oneway_materials(p, eps, ownership)
         if interface_plan is not None and interface_plan.dispersive is not None:

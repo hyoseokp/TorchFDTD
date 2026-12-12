@@ -13,6 +13,36 @@ class DifferentiableSpectrum:
     report: dict
 
 
+def _spectral_product(left, right):
+    """Share one cuBLAS stream per device for the online DFT and its transpose.
+
+    PyTorch keeps workspace per handle and CUDA stream. Route just the
+    product to the device's default stream, leaving sampling, accumulation
+    and the field update on the caller's stream. An active graph must keep
+    its own capture stream and graph-owned allocations.
+    """
+    if not left.is_cuda:
+        return left @ right
+    device = left.device
+    caller = torch.cuda.current_stream(device)
+    shared = torch.cuda.default_stream(device)
+    if caller == shared:
+        return left @ right
+    with torch.cuda.device(device):
+        if torch.cuda.is_current_stream_capturing():
+            return left @ right
+        shared.wait_stream(caller)
+        try:
+            with torch.cuda.stream(shared):
+                product = left @ right
+        finally:
+            # Join before the caller can reuse temporary inputs, even if
+            # the product failed after enqueuing a conversion or copy.
+            caller.wait_stream(shared)
+        product.record_stream(caller)
+        return product
+
+
 class SpectralObservation:
     """Fixed frequencies/window. No timestep-by-frequency table is retained."""
     def __init__(self, epsilon, region, components, frequency_hz, window=None, block_size=32):
@@ -78,14 +108,15 @@ class SpectralObservation:
         for family, indices in self.groups.items():
             if indices:
                 index = self._index(family)
-                output[:, index] += self.kernel(start, stop, family)@samples[:, index].to(self.complex_dtype)
+                output[:, index] += _spectral_product(
+                    self.kernel(start, stop, family), samples[:, index].to(self.complex_dtype))
 
     def transpose(self, seed, start, stop):
         result = torch.empty((stop-start, len(self.components)), dtype=self.complex_dtype if self.complex_samples else self.dtype, device=self.device)
         for family, indices in self.groups.items():
             if indices:
                 index = self._index(family)
-                values=self.kernel(start, stop, family).conj().T@seed[:, index]
+                values = _spectral_product(self.kernel(start, stop, family).conj().T, seed[:, index])
                 result[:, index] = values if self.complex_samples else values.real
         return result
 

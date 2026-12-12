@@ -143,8 +143,13 @@ damping and conductor surface charges are outside this statement.
   standard solver. A `Fit` belongs to the two nonlocal operators.
 * `operator="corrected"` applies K₀ and N₀ to the diagonal project material.
   Set `fit=GENERAL` (the default) or supply a calibrated `Fit`. With all
-  twelve coefficients zero, the project takes exactly the Yee path, including
+  twelve coefficients zero, `Simulation` takes exactly the Yee path, including
   the return type, material arithmetic, source, CPML and monitor conventions.
+  `DifferentiableSimulation(project, operator="corrected", fit=zero_fit)`
+  retains the plane schedule, its calibration checks and its raw staggered
+  complex DFT, even for an identity fit. Switching that call to the Yee
+  adjoint would change its input layout and return point signals instead.
+  Use `operator="yee"` for gradients of point traces on a project grid.
 * `operator="hodge"` also accepts `metric=Metric(index, octants=T)` or
   `metric=Metric(index, scales=(sx,sy,sz), pairs=O)` and optional
   `poles=Lorentz(...)`. Declare the maximum physical index before the

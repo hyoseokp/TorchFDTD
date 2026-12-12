@@ -20,6 +20,9 @@ def _cuda_products(backend, scales, pairs, poles):
 
     cy = copy(backend)
     cy.active = None
+    if cy.open_cpml:
+        # The lossless Ritz problem has PEC ends even for a driven CPML run.
+        cy.k = cy._kernels(False)
     _check(cy, scales, None, pairs, poles.weights, "x")
     s = tuple(x.contiguous() for x in scales)
     o = pairs.contiguous() if pairs is not None else None
@@ -134,14 +137,19 @@ def pole_ratio(grid, scales, pairs, poles, iterations=48, *, backend=None):
     return torch.linalg.eigvalsh(tri)[:, -1] * grid.courant**2 / 4
 
 
-def check_poles(grid, scales, pairs, poles, local_upper, *, backend=None):
-    """Bound the coupled block by its diagonal resonance plus a rank-one update."""
+def pole_bound(fit, poles, local_upper):
+    """Sufficient bound independent of the particular exterior or pole support."""
     wmax = float(torch.stack([w.detach().max() for w in poles.weights]).max())
     mmax = max(map(abs, bounds(tuple(poles.m))))
-    v = np.sqrt([curl_bound(grid.fit.n0)] + [s * wmax * mmax**2 for s, _ in poles.coefficients])
+    v = np.sqrt([curl_bound(fit.n0)] + [s * wmax * mmax**2 for s, _ in poles.coefficients])
     mat = np.diag([0.0] + [w2 for _, w2 in poles.coefficients])
-    mat += np.outer(v, v) * bounds(grid.fit.k0)[1] * local_upper
-    ratio = np.linalg.eigvalsh(mat)[-1] * grid.courant**2 / 4
+    mat += np.outer(v, v) * bounds(fit.k0)[1] * local_upper
+    return np.linalg.eigvalsh(mat)[-1] * fit.courant**2 / 4
+
+
+def check_poles(grid, scales, pairs, poles, local_upper, *, backend=None):
+    """Bound the coupled block by its diagonal resonance plus a rank-one update."""
+    ratio = pole_bound(grid.fit, poles, local_upper)
     if ratio < 1:
         return
     ratio = float(pole_ratio(grid, scales, pairs, poles, backend=backend).max())

@@ -436,7 +436,7 @@ def _ade_plans(project):
     return tuple(plans)
 
 
-def _source_plans(project):
+def _source_plans(project, *, live_oneway=False):
     from .injection import source_terms, oneway_metadata
     from .waveforms import source_time_signal
     r = project.region
@@ -447,7 +447,8 @@ def _source_plans(project):
             continue
         s = project.resolved_source(raw)
         terms = []
-        for component, location, samples, profile in source_terms(project, raw):
+        live = live_oneway and s.injection == "oneway"
+        for component, location, samples, profile in (() if live else source_terms(project, raw)):
             # Injection times, formed as source_terms forms them: E terms enter at (n+1) dt, H terms at (n+1.5) dt.
             sample_times = times+(SAMPLE_TIME_STEPS[component[0]]-1.)*r.time_step
             terms.append(SourceTerm(component, tuple(location), _frozen(sample_times),
@@ -459,6 +460,8 @@ def _source_plans(project):
             tfsf = {k: v for k, v in tfsf_metadata(s, r).items() if k != 'source_id'}
             drive = _frozen(source_time_signal(s, times))
         elif s.injection == 'oneway':
+            if live:
+                drive = _frozen(source_time_signal(s, times))
             oneway = {k: v for k, v in oneway_metadata(s, r).items() if k != 'source_id'}
         plans.append(SourcePlan(s.id, s.name, s.kind, s.injection,
                                 s.model_dump(mode='json', exclude={'id', 'name', 'enabled', 'signal'}),
@@ -494,7 +497,7 @@ def _monitor_plans(project):
     return tuple(plans)
 
 
-def resolve_plan(project):
+def resolve_plan(project, *, live_oneway=False):
     """Resolve every physical input of ``project`` once and return the frozen plan."""
     from .models import Project
     from .solver import estimate, field_axes
@@ -522,7 +525,7 @@ def resolve_plan(project):
                   interface_method=r.interface_method, subpixel_quadrature=int(r.subpixel_quadrature),
                   boundaries=_boundary_plan(r, absorber_faces(project), _absorber_references(project)), pml_dispersion=r.pml_dispersion,
                   structures=structures,
-                  materials=materials, ade=_ade_plans(project), sources=_source_plans(project),
+                  materials=materials, ade=_ade_plans(project), sources=_source_plans(project, live_oneway=live_oneway),
                   monitors=_monitor_plans(project))
     # The PML dispersion mode changes the absorber update (docs/BOUNDARIES.md), so it is hashed with the exterior.
     canonical = dict(

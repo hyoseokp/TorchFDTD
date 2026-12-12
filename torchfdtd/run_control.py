@@ -12,7 +12,7 @@ import torch
 from .waveforms import pulse_parameters, TAIL_OUTER
 
 
-def source_end_time(project):
+def source_end_time(project, *, live_oneway=False):
     """Conservative envelope end, including delayed sources and sampled gaps."""
     cutoff = project.region.run_control.source_tail_amplitude
     ends = [0.]
@@ -36,6 +36,10 @@ def source_end_time(project):
             ends.append(drive_end+flight)
             continue
         if s.injection == 'oneway':
+            if live_oneway:
+                # The live line stays in the decay norm until its pulse has left.
+                ends.append(drive_end + 8*project.region.reference_step*1e-6*project.region.background_index/299792458.)
+                continue
             from .injection import oneway_tables
             e, h = oneway_tables(s, project.region)
             envelope = np.maximum(abs(e),abs(h))
@@ -104,7 +108,8 @@ class StateDiagnostics:
         self.dispersive_terms = dispersive.energy_terms() if dispersive is not None else []
         self.cuda = None
         self.backend = 'torch' if self.torch else 'numpy'
-        if fused and self.torch and grid.E.is_cuda:
+        self.extra = getattr(grid, "extra_diagnostics", ())
+        if fused and self.torch and grid.E.is_cuda and not self.extra:
             try:
                 import cupy
             except ImportError:
@@ -141,6 +146,8 @@ class StateDiagnostics:
                 energy = energy + self.square_sum(self.real64(p)*(w0/math.sqrt(strength)), weight)
         for array, weight in self.dispersive_terms:
             energy = energy + self.square_sum(array, weight)
+        for array in self.extra:
+            energy = energy + self.square_sum(array)
         for state in g.incident_states:
             energy=energy+self.square_sum(self.real64(state.e)*g.region.background_index,state.norm_weight)
             energy=energy+self.square_sum(state.h,state.norm_weight)

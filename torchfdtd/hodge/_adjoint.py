@@ -145,7 +145,8 @@ class _Adjoint:
         gx, gy, gz = g
         dt = float(cy.g.courant)
         for k in ("Ex", "Ey"):  # transpose of the PEC mask of F2
-            adj[k][:, 0].zero_()
+            if not cy.open_cpml:
+                adj[k][:, 0].zero_()
             adj[k][:, -1].zero_()
         # F2^T with vbar = dt Ebar
         cy._launch(

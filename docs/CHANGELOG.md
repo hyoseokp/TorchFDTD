@@ -8,6 +8,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- All three operators use the [resident project loop](HODGE.md) for injection, diagnostics, ADEs, CPML, traces and frequency planes. Nonlocal CUDA updates use the resident curl and a shared 25-point filter.
+- The experimental tensor CPML now uses the project end treatment. The symmetric reproduction profile retains its PEC closure. The Yee default is unchanged.
 - Choose `operator="yee"` (default), `"corrected"` or `"hodge"` on `Simulation`. [DifferentiableSimulation](HODGE.md) accepts staggered tensors, a metric and lossless poles for plane calculations.
 - Experimental [nonlocal Hodge stepping](HODGE.md) adds calibrated dispersion correction, differentiable anisotropic metrics and symmetric Lorentz coupling (1bfe7db, 49c5240).
 - Optional fused CUDA, checkpointed or recorded adjoints, graph replay and experimental two-row strip exchange for Hodge grids (abde201, 30ea997).

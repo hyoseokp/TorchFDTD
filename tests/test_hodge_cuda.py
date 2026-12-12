@@ -247,6 +247,18 @@ def test_compact_cpml_and_curl_storage(pml, irregular, ne, nh):
         torch.testing.assert_close(a, b.cpu(), rtol=2e-11, atol=1e-13)
 
 
+def test_symmetric_reproduction_uses_pec_ends():
+    from dataclasses import replace
+
+    g, wave, t, w = case(torch.double)
+    paper = replace(g, pml_profile="symmetric")
+    cpu = DifferentiableSimulation(paper, operator="hodge", wave=wave)
+    gpu = DifferentiableSimulation(paper, operator="hodge", wave=wave.cuda(), engine="cuda")
+    assert not cpu.schedule().g.open_cpml
+    for x, y in zip(gradients(cpu, t, w), gradients(gpu, t, w)):
+        torch.testing.assert_close(y.cpu(), x, rtol=2e-12, atol=1e-15)
+
+
 @pytest.mark.parametrize("axis", [0, 1])
 def test_staggered_mirror_halo(axis):
     # Two ghost cells, an odd node, an even half cell and an odd half cell.

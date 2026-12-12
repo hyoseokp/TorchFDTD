@@ -28,6 +28,8 @@ class HodgeGrid:
     pml: int = 0
     courant: float = 0.42
     fit: Fit = GENERAL
+    # "default": the grading of a default project PML face; "symmetric": the SPLG paper profile, for reproduction.
+    pml_profile: str = "default"
 
     def __post_init__(self):
         object.__setattr__(self, "shape", tuple(self.shape))
@@ -43,6 +45,8 @@ class HodgeGrid:
             raise ValueError("Expected integer (nx,ny,nz) >= 2 and a positive step count")
         if not 0 <= self.pml < self.nz / 2:
             raise ValueError("pml must leave an interior")
+        if self.pml_profile not in ("default", "symmetric"):
+            raise ValueError('pml_profile must be "default" or "symmetric"')
         if any(
             not max(1, self.pml) <= k <= self.nz - max(1, self.pml) for k in (self.source_z, self.monitor_z)
         ):
@@ -64,11 +68,12 @@ class HodgeGrid:
 
     def cpml(self, device, dtype, *, description=None):
         """Get node and half-plane recurrences from the common boundary module."""
-        tables = (
-            BoundaryDescription.symmetric_cpml(self.nz, self.pml, self.courant)
-            if description is None
-            else description.endpoint_cpml(2)
-        )
+        if description is not None:
+            tables = description.endpoint_cpml(2)
+        elif self.pml_profile == "symmetric":
+            tables = BoundaryDescription.symmetric_cpml(self.nz, self.pml, self.courant)
+        else:
+            tables = BoundaryDescription.uniform_cpml(self.nz, self.pml, self.courant)
         return tuple(torch.as_tensor(x, device=device, dtype=dtype)[:, None, None] for x in tables)
 
 

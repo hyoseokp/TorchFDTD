@@ -13,6 +13,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - Hodge project adapter for full tangential sheets and a CUDA path for profiled Bloch sources (7e73d70). Existing Yee and project defaults are unchanged.
 - Low-level Hodge schedules and inverse-edge input, GPU pole screening, packed absorbing layers and shared curl storage (6fb65f8, d3cd44e, 928036e).
 - Guard the lowest active octant plane and repeated backward passes, add optional mirror ghosts and share CPML coefficients with BoundaryDescription (720b608, f0e4344, cd7ea53).
+- Hodge tensor grids default to the grading of a default project PML face; `HodgeGrid(pml_profile="symmetric")` keeps the paper profile for reproduction.
 
 ## 1.5.0 (2026-12-11)
 

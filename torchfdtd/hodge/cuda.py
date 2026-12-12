@@ -9,7 +9,6 @@ the coefficient VJP. Ordinary propagation has no volume curl workspace.
 
 from __future__ import annotations
 
-
 import numpy as np
 import torch
 from ..cuda_bootstrap import prepare_cuda_kernels
@@ -127,8 +126,8 @@ class CudaYee:
         self.nx = self.g.n  # columns of the local planes (quarter + ghosts)
 
     def _kernels(self, open_cpml):
-        return {n: _module(self.dtype, open_cpml=open_cpml).get_function(n)
-                for n in _KERNELS}
+        module = _module(self.dtype, open_cpml=open_cpml)
+        return {n: module.get_function(n) for n in _KERNELS}
 
     mirror_halo = mirror_halo
 

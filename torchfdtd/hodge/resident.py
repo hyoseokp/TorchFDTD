@@ -249,7 +249,6 @@ class Constitutive:
         self.ade = None
         self.kernel = "torch"
         self.cpml_extra_bytes = 0
-        self.fused_current = False
         grid.extra_diagnostics = [v for family in grid.faces.values() for v in family]
         if metric is None:
             self.scales = torch.as_tensor(grid.inverse_permittivity).sqrt()

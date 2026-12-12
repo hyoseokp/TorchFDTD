@@ -18,14 +18,17 @@ def _arguments(source, name):
 
 @pytest.mark.parametrize("real", ["float", "double"])
 @pytest.mark.parametrize("filtered", [False, True])
-def test_weighted_resident_codegen(real, filtered):
-    source = _weighted_source((7, 6, 24), {0: 1, 1: 1}, real, 2, (2,), filtered=filtered)
+@pytest.mark.parametrize("mirrors", [(), ((2, -1, -1),)])
+def test_weighted_resident_codegen(real, filtered, mirrors):
+    source = _weighted_source((7, 6, 24), {0: 1, 1: 1}, real, 2, (2,),
+                              filtered=filtered, mirrors=mirrors)
     assert _arguments(source, "advance_ade") == [
         "field", "weights", "coef", "wm", "dt", "p", "j", "current",
     ]
     assert _WEIGHTED_ADE.replace("REAL", real) in source
     assert _WEIGHTED_ADE in _SRC
     assert ("resident_filter(" in source) == filtered
+    assert ("if (z < 0)" in source) == bool(filtered and mirrors)
     assert "REAL" not in source
 
 

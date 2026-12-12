@@ -24,6 +24,7 @@ from . import _adjoint as adjoint  # extension hooks for symmetry-reduced resear
 from ._adjoint import _Run, _RunRev, interior_interval
 from .stencils import weights
 from .options import plane_interval
+from ._mirror import mirror_halo
 from .metrics import oct_diagonals, octant_pairs
 from ._kernels import _module, _REGCAP, _KERNELS, _RESTRICTED
 
@@ -134,6 +135,8 @@ class CudaYee:
         self.active = None  # (k0, k1): node planes of octant couplings / poles
         self.ny = getattr(self.g, "ny", self.g.n)  # rows of the local planes (strip + ghost rows)
         self.nx = self.g.n  # columns of the local planes (quarter + ghosts)
+
+    mirror_halo = mirror_halo
 
     def set_poles(self, coef, m=None):
         """Lorentz poles [(S_q, w0_q^2), ...] in grid units (time unit = cell / c), shared by every edge; the per-edge

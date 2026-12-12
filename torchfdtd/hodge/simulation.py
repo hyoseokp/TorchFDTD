@@ -129,7 +129,9 @@ class HodgeSimulation:
         if engine not in ("torch", "cuda") or (engine == "cuda" and not wave.is_cuda):
             raise ValueError("Choose torch, or cuda with a CUDA wave")
         if engine == "cuda" and any(v is not None and v.requires_grad for v in (wave, taper)):
-            raise ValueError("The CUDA adjoint differentiates materials only. Use engine='torch' for drive gradients.")
+            raise ValueError(
+                "The CUDA adjoint differentiates materials only. Use engine='torch' for drive gradients."
+            )
         self.engine, self._cuda = engine, None
         self.grid, self.wave, self.polarization, self.chunk = grid, wave, polarization, chunk
         self.device, self.dtype = wave.device, wave.dtype

@@ -102,3 +102,60 @@ def test_epsilon_gradient(dtype):
     assert abs(grad / fd - 1) < (0.002 if dtype == torch.float32 else 1e-7)
     with pytest.raises(ValueError, match="index"):
         objective(x * 8)
+
+
+def test_octants_reciprocity_and_smoothing():
+    from torchfdtd.hodge import Metric, classical
+    from torchfdtd.hodge.metrics import electric
+
+    g = grid()
+    sim = HodgeSimulation(g, torch.ones(g.steps, dtype=torch.double))
+    gen = torch.Generator().manual_seed(8)
+    eps = (1.2 + torch.rand((1, 36, 12, 15), generator=gen, dtype=torch.double)).requires_grad_()
+    t = classical(eps)
+    s, o, _ = Metric(1.5, t).assemble(sim)
+    assert o.shape == (1, 13, 12, 4, 5) and (o.abs().sum((0, 1, 3, 4)) > 0).all()
+    a, b = [tuple(torch.randn(v.shape, dtype=v.dtype, generator=gen) for v in s) for _ in range(2)]
+    ka, kb = [electric(v, s, g.fit, o) for v in (a, b)]
+    torch.testing.assert_close(inner(ka, b), inner(a, kb))
+    assert inner(ka, a) > 0
+    (grad,) = torch.autograd.grad(inner(ka, b), eps)
+    assert torch.isfinite(grad).all() and grad.abs().max() > 0
+    with pytest.raises(ValueError, match="positive definite"):
+        Metric(1.5, -t).assemble(sim)
+    with pytest.raises(ValueError, match="positive scales"):
+        Metric(1.5, scales=s, pairs=o + 1.0).assemble(sim)
+
+
+def test_ade_and_pair_directional_derivative():
+    from torchfdtd.hodge import Metric, Lorentz
+
+    g = grid()
+    gen = torch.Generator().manual_seed(21)
+    rnd = lambda s: torch.rand(s, generator=gen, dtype=torch.double)
+    sim = HodgeSimulation(g, rnd((g.steps,)), chunk=5, polarization="y")
+    shapes = g.edge_shapes()
+    s = tuple(0.6 + 0.05 * rnd(shape) for shape in shapes)
+    o = 0.002 * rnd((1, 13, 12, 4, 5))
+    w = tuple(0.15 * rnd(shape) for shape in shapes)
+
+    def objective(*args):
+        poles = Lorentz(((0.12, 0.3), (0.18, 0.8)), args[4:], (0.001, -0.02, 0.001, 0.003, 0.004, 0.006))
+        y = sim.run(metric=Metric(1.8, scales=args[:3], pairs=args[3]), poles=poles)
+        return y.real.sum() + y.imag.sum()
+
+    args = tuple(x.requires_grad_() for x in (*s, o, *w))
+    grads = torch.autograd.grad(objective(*args), args)
+    with torch.no_grad():
+        for i, grad in enumerate(grads):
+            d = rnd(grad.shape) * args[i]
+
+            def along(h):
+                return objective(*args[:i], args[i] + h * d, *args[i + 1 :])
+
+            h = 1e-4
+            torch.testing.assert_close(
+                (grad * d).sum(), (along(h) - along(-h)) / (2 * h), rtol=2e-6, atol=1e-11
+            )
+        with pytest.raises(ValueError, match="Lorentz CFL"):
+            sim.run(metric=Metric(1.8, scales=s), poles=Lorentz(((5000.0, 0.5),), w))

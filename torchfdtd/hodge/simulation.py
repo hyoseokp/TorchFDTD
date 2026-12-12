@@ -10,6 +10,8 @@ from torch.nn.functional import pad
 from torch.utils.checkpoint import checkpoint
 
 from ..solver import C0
+from .metrics import Metric, Lorentz, electric, current, advance_poles
+from .stability import check_poles
 from .stencils import Fit, GENERAL, filtered
 
 
@@ -111,11 +113,6 @@ def _add(x, y, d):
     return tuple(a + d * b for a, b in zip(x, y))
 
 
-def electric(g, scales, fit):
-    scaled = tuple(x * s for x, s in zip(g, scales))
-    return tuple(y * s for y, s in zip(filtered(scaled, fit.k0), scales))
-
-
 class HodgeSimulation:
     """One fixed drive and observation schedule. Returns complex (B,F,2,ny,nx)."""
 
@@ -150,7 +147,21 @@ class HodgeSimulation:
             if x.shape != shape or x.device != self.device or x.dtype != self.dtype:
                 raise ValueError(f"Expected edge {shape}, {self.device}, {self.dtype}")
 
-    def run(self, *, epsilon):
+    def run(self, *, epsilon=None, metric: Metric | None = None, poles: Lorentz | None = None):
+        if (epsilon is None) == (metric is None):
+            raise ValueError("Specify exactly one of epsilon or metric")
+        if metric is None:
+            scales, pairs, upper = self._diagonal(epsilon)
+        else:
+            scales, pairs, upper = metric.assemble(self)
+        if poles is not None:
+            poles.validate(self)
+            if poles.weights[0].shape != scales[0].shape:
+                raise ValueError("Pole batch must match the material")
+            check_poles(self.grid, scales, pairs, poles, upper)
+        return self._solve(scales, pairs, poles)
+
+    def _diagonal(self, epsilon):
         self._check_edges(epsilon)
         with torch.no_grad():
             extrema = torch.stack([torch.stack(torch.aminmax(x)) for x in epsilon])
@@ -159,38 +170,49 @@ class HodgeSimulation:
             self.grid.fit.validate(
                 self.grid.dx, self.grid.courant, self.grid.wavelengths, float(extrema.max().sqrt())
             )
-        return self._solve(tuple(x.rsqrt() for x in epsilon))
+        return tuple(x.rsqrt() for x in epsilon), None, 1.0 / float(extrema.min())
 
-    def _solve(self, scales):
+    def _solve(self, scales, pairs, poles):
         g = self.grid
         x, y, z = (torch.zeros_like(a) for a in scales)
         e, h = (x, y, z), (z, z, x)
         acc = x.new_zeros((x.shape[0], len(g.wavelengths), 2, 2, *x.shape[-2:]))
-        state = (e, h, (x, y), (z, z), acc)
+        oscillators = () if poles is None else ((e, e),) * len(poles.coefficients)
+        state = (e, h, (x, y), (z, z), acc, oscillators)
+        inputs = (
+            (*scales, self.wave, self.dft)
+            + (() if pairs is None else (pairs,))
+            + (() if poles is None else tuple(poles.weights))
+        )
 
         def advance(lo, hi, state):
-            e, h, pe, ph, acc = state
+            e, h, pe, ph, acc, pj = state
             for n in range(lo, hi):
                 u, pe = curl_h(h, pe, self.cpml[:2])
-                e = _add(e, electric(u, scales, g.fit), g.courant)
+                if pj:
+                    u = current(u, pj, poles)
+                    u = (_pec(u[0]), _pec(u[1]), u[2])
+                e = _add(e, electric(u, scales, g.fit, pairs), g.courant)
                 src = self.wave[n] * self.sheet
                 e = (
                     _pec(e[0]) + (src if self.polarization == "x" else 0),
                     _pec(e[1]) + (src if self.polarization == "y" else 0),
                     e[2],
                 )
+                if pj:
+                    pj = advance_poles(e, pj, poles, g.courant)
                 v, ph = curl_e(e, ph, self.cpml[2:])
                 h = _add(h, filtered(v, g.fit.n0), -g.courant)
                 mon = torch.stack([f[:, g.monitor_z] for f in e[:2]], 1)
                 acc = acc + self.dft[n][None, :, :, None, None, None] * mon[:, None, None]
-            return e, h, pe, ph, acc
+            return e, h, pe, ph, acc, pj
 
         for lo in range(0, g.steps, self.chunk):
             args = lo, min(g.steps, lo + self.chunk), state
             state = (
                 checkpoint(advance, *args, use_reentrant=False)
-                if torch.is_grad_enabled() and any(v.requires_grad for v in (*scales, self.wave, self.dft))
+                if torch.is_grad_enabled() and any(v.requires_grad for v in inputs)
                 else advance(*args)
             )
-        acc = state[-1]
+        acc = state[4]
         return torch.complex(acc[:, :, 0], acc[:, :, 1])

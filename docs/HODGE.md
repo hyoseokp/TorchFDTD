@@ -26,7 +26,7 @@ or, with `monitors_only=True`, a `MonitorResult`.
 | Soft injection | Project sources | Multiple electric or magnetic points and finite or full sheets, Gaussian pulses, continuous waves and declared broadband pulses. Sampled drives have no declared fit band. |
 | One-way or TFSF | Scalar incident Yee line | Filtered line at normal incidence. Keep three homogeneous background cells around each cut. TFSF still needs PML on all sides, a one-way sheet needs periodic transverse axes. |
 | Measurements | Project monitors | Multiple time traces, interpolated frequency planes, signed flux and Poynting components. Standard units, quadrature, temporal downsampling and apodization. |
-| Exterior | Existing boundary choices | Per-face CPML on any axis, PEC, antisymmetric, periodic or Bloch. Nonzero Bloch phases use complex NumPy or Torch fields. |
+| Exterior | Existing boundary choices | Per-face CPML on any axis. A physical `pec` wall truncates filter taps. An `antisymmetric` wall reflects them. Periodic and Bloch seams wrap, with complex NumPy or Torch fields for Bloch phases. |
 | PMC or symmetric walls | Native endpoint dispatch | Stored upper face and edge samples, point sources and monitors, nondispersive Yee material sampling. Use project materials because the external layout lacks the extra PMC rows. |
 | Dielectric and dispersive media | Existing material paths | Staircase cell or Yee sampling, project trapezoidal ADE including optional fused CUDA ADE, stretched CPML with active or frozen dispersion. Conductivity absorbers and subpixel corrections are excluded. |
 | External tensors | Separate node-tensor path | `hodge` accepts one `Metric` on an empty vacuum project and optional lossless `Lorentz` weights. Choose either project ADEs or explicit poles. |
@@ -42,8 +42,7 @@ The resident kernel writes the existing CPML-corrected curl once into a
 shared workspace. A second kernel reads its 25 neighbours. It applies
 `S K₀ S + O` on electric edges and `N₀` on magnetic faces. The project
 loop still owns the material correction, source injection, diagnostics,
-DFTs and field storage. A physical `pec` wall truncates the filter taps. Periodic faces wrap and
-Bloch taps pick up one phase factor per seam. At a `pmc` or `symmetric`
+DFTs and field storage. Bloch taps pick up one phase factor per seam. At a `pmc` or `symmetric`
 wall the weighted curl continues evenly at nodes and oddly at half cells.
 An `antisymmetric` wall has the opposite parity, with a zero tangential E
 and normal H node at the mirror. These mirror faces use the same Torch

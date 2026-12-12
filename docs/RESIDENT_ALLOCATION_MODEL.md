@@ -78,8 +78,10 @@ the input device. A solve on another stream records
 a dependency before the product, then waits for the product before consuming
 it. The output allocation is tracked on the consuming stream. The field
 updates, index gathers, async transfers and other operations keep their
-original streams. Products inside a CUDA graph capture stay on its capture
-stream. No solve clears process-wide cuBLAS workspaces.
+original streams. Concurrent solves on separate streams or threads can
+therefore wait for each other and for work already queued on the default
+stream. Products inside CUDA graph capture stay on the capture stream.
+No solve clears process-wide cuBLAS workspaces.
 
 `spectral_library_components_bytes` reports the two pools as `cublas`
 and `cublaslt`. Their sum is `spectral_library_reservation_bytes`, already

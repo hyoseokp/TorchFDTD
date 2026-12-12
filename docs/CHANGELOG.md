@@ -8,6 +8,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- Yee, corrected and Hodge tensor solves share [checkpoint, reconstruction, graph and strip schedules](HODGE.md#storage-and-parallelism). A plane result supports one backward. Existing point-signal and recorded solver calls keep their retained-gradient contract.
 - The [FP64 derivative matrix](OPERATOR_MATRIX.md) checks operator, dispersion, execution and gradient combinations. Nonlocal filters now reject project ADEs in CPML and reject spatially localized project poles with a nonlocal electric filter after a passive instability was found. See the [reference calculation](validation/filtered-ade.md). Ordinary Yee runs are unchanged.
 - All three operators use the [resident project loop](HODGE.md) for injection, diagnostics, ADEs, CPML, traces and frequency planes. Nonlocal CUDA updates use the resident curl and a shared 25-point filter.
 - Nonlocal filters reflect on symmetric and antisymmetric faces and truncate at physical PEC walls. External material hashes are cached while the coefficient tensors remain unchanged.

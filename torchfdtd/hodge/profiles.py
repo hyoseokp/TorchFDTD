@@ -12,7 +12,7 @@ import torch.nn.functional as F
 
 from ..cuda_bootstrap import prepare_cuda_kernels
 from . import cuda as cu
-from ._adjoint import _Adjoint
+from ._transpose import plane_vjp
 
 GH = 2
 
@@ -49,60 +49,6 @@ def _ghost_kernel(dtype):
             options=("--std=c++14",),
         )
     return _MOD[dtype].get_function("ghost")
-
-
-class _Run(torch.autograd.Function):
-    """Checkpointed run with source profile and lateral damping; gradients for Sx, Sy, Sz, OD."""
-
-    @staticmethod
-    def forward(ctx, Sx, Sy, Sz, OD, cy, prof):
-        S = [s.contiguous() for s in (Sx, Sy, Sz)]
-        OD = None if OD is None else OD.contiguous()
-        B = Sx.shape[0]
-        st, buf = cy.new_state(B), cy.buffers(B)
-        acc = torch.zeros((B, cy.dft.shape[1], 2, 2, cy.ny, cy.nx), device=cy.dev, dtype=cy.dtype)
-        need, ck = any(ctx.needs_input_grad[:4]), []
-        for n in range(cy.g.steps):
-            if need and n % cy.chunk == 0:
-                ck.append({k: v.clone() for k, v in st.items()})
-            cy.gstep(st, n, S, OD, prof, acc, buf)
-        cy.damp_exit(acc)
-        ctx.save_for_backward(*S, OD, prof)
-        ctx.cy, ctx.ck = cy, ck
-        return acc
-
-    @staticmethod
-    @torch.autograd.function.once_differentiable
-    def backward(ctx, G):
-        cy = ctx.cy
-        *S, OD, prof = ctx.saved_tensors
-        if ctx.ck and ctx.ck[0] is None:
-            raise RuntimeError("Profiled checkpoints support one backward pass. Run the forward pass again.")
-        cy.active = None
-        B, P = S[0].shape[0], cy.g.nz + 1
-        z = lambda p: torch.empty((B, p, cy.ny, cy.nx), device=cy.dev, dtype=cy.dtype)
-        A, buf, G = _Adjoint(cy, B, None, OD, None), cy.buffers(B), G.contiguous()
-        dummy = torch.zeros_like(G)
-        gs = [[z(P), z(P), z(P - 1)] for _ in range(cy.chunk)]
-        for c in reversed(range(len(ctx.ck))):
-            n0, n1 = c * cy.chunk, min((c + 1) * cy.chunk, cy.g.steps)
-            st = ctx.ck[c]
-            for n in range(n0, n1):
-                cy.gstep(st, n, S, OD, prof, dummy, buf, gs[n - n0])
-            for n in reversed(range(n0, n1)):
-                cy.damp_fields(A.adj, "H")
-                cy.refresh([A.adj[k] for k in ("Hx", "Hy", "Hz")])
-                cy.drive(A.part1_gen(n, G))
-                cy.damp_fields(A.adj, "E")
-                cy.refresh([A.adj[k] for k in ("Ex", "Ey", "Ez")])
-                cy.drive(A.part2_gen(n, S, None, gs[n - n0]))
-            ctx.ck[c] = None
-        for d in (
-            (*A.dS, A.dOD) if cy.theta is not None else ()
-        ):  # full derivative on the interior cells, none on ghosts
-            if d is not None:
-                d[..., :GH].zero_(), d[..., -GH:].zero_(), d[..., :GH, :].zero_(), d[..., -GH:, :].zero_()
-        return *A.dS, A.dOD, None, None
 
 
 class ProfiledCUDA(cu.CudaYee):
@@ -187,13 +133,13 @@ class ProfiledCUDA(cu.CudaYee):
         self.active = None
         if self.theta is None:
             cu._check(self, (Sx, Sy, Sz), None, OD, None, "x")
-            return self._c(_Run.apply(Sx, Sy, Sz, OD, self, prof.to(self.dtype)))
+            return self._c(plane_vjp(self, (Sx, Sy, Sz), None, OD, None, "x", profile=prof.to(self.dtype)))
         if not prof.is_complex():
             prof = torch.complex(prof, torch.zeros_like(prof))
         prof = torch.cat([F.pad(p.to(self.dtype), (GH,) * 4) for p in (prof.real, prof.imag)])
         tensors = tuple(map(self._pair, (Sx, Sy, Sz, OD)))
         cu._check(self, tensors[:3], None, tensors[3], None, "x")
-        E = self._c(_Run.apply(*tensors, self, prof))[..., GH:-GH, GH:-GH]
+        E = self._c(plane_vjp(self, tensors[:3], None, tensors[3], None, "x", profile=prof))[..., GH:-GH, GH:-GH]
         B = E.shape[0] // 2
         return E[:B] + 1j * E[B:]
 
@@ -234,7 +180,7 @@ class ProfiledCUDA(cu.CudaYee):
     def gstep(self, st, n, S, OD, prof, acc, buf, keep=None):
         B, P, N, dt, spec = st["Ex"].shape[0], self.g.nz + 1, self.nx, float(self.g.courant), self.g.spec
         self.drive(
-            self.e_half_gen(st, n, S, None, OD, None, keep or buf["g"], dt, 0.0, spec["k_mon"], acc, "x")
+            self.e_half_gen(st, n, S, None, OD, None, keep or buf["g"], dt, 0.0, spec["k_mon"] if acc is not None else -1, acc, "x")
         )
         ks, w = spec["k_src"], float(self.wave[n])
         st["Ex"][:, ks].add_(prof[:, 0], alpha=w)
@@ -247,6 +193,23 @@ class ProfiledCUDA(cu.CudaYee):
         self._launch("f4", B, P, N, dt, st["Hx"], st["Hy"], st["Hz"], *c, self.wn, 0, *c)
         self.damp_fields(st, "H")
         self.refresh((st["Hx"], st["Hy"], st["Hz"]))
+
+    def profile_transpose(self, adj, n, scales, seed, curl):
+        self.damp_fields(adj.adj, "H")
+        self.refresh([adj.adj[k] for k in ("Hx", "Hy", "Hz")])
+        self.drive(adj.part1_gen(n, seed))
+        self.damp_fields(adj.adj, "E")
+        self.refresh([adj.adj[k] for k in ("Ex", "Ey", "Ez")])
+        self.drive(adj.part2_gen(n, scales, None, curl))
+
+    def restrict_gradients(self, adj):
+        if self.theta is not None:
+            for value in (*adj.dS, adj.dOD):
+                if value is not None:
+                    value[..., :GH].zero_()
+                    value[..., -GH:].zero_()
+                    value[..., :GH, :].zero_()
+                    value[..., -GH:, :].zero_()
 
     # ---- runs: exit-plane DFT (B, F, 2, N, N)
     def run(self, T, prof):

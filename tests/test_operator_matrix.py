@@ -29,7 +29,7 @@ CHECKPOINTS = {
     ("hodge", "none", "resident"), ("hodge", "lorentz", "resident"),
 }
 CUDA_RECORDS = {
-    ("corrected", "none", "resident"), ("hodge", "none", "resident"),
+    ("yee", "none", "resident"), ("corrected", "none", "resident"), ("hodge", "none", "resident"),
     ("hodge", "lorentz", "resident"),
 }
 
@@ -50,10 +50,8 @@ def refusal(op, dispersion, execution, gradient, device):
         return "use checkpoints"
     if op != "yee" and dispersion == "ade":
         return "Project ADE derivatives"
-    if op == "yee":
-        if gradient == "graph":
-            return "Yee CUDA graphs currently support forward"
-        return "Recorded Yee gradients currently require FP32"
+    if dispersion == "ade":
+        return "Recorded project ADE gradients currently require FP32"
     return "require CUDA"
 
 
@@ -77,7 +75,7 @@ def _inputs(op, dispersion, x):
     slab = ((z >= 10) & (z < 14)).to(x.dtype)[None, :, None, None].expand(1, 25, 6, 6)
     edges = slab, slab, slab[:, :-1]
     eps = tuple(1 + (.85 + .21*x[0])*m for m in edges)
-    if op == "corrected":
+    if op in ("yee", "corrected"):
         return dict(epsilon=eps)
     pairs = x.new_zeros((1, 25, 12, 6, 6))
     pairs[:, :, :4] = .003*(1 + x[1])*slab[:, :, None]
@@ -96,7 +94,7 @@ def _loss(y):
 def _resident_dft(op, dispersion, x):
     """Reference through the xyz project engine, including interpolation and SI DFT."""
     p = _sheet("cpu")
-    if op == "corrected":
+    if op in ("yee", "corrected"):
         p.region.material_sampling = "cell"
         p.structures = [Structure(kind="rectangle", size=(.36, .36, .24), material="layer")]
         p.materials = [Material(name="layer", index=float((1.85 + .21*x[0]).sqrt()))]
@@ -123,14 +121,13 @@ def _reference(op, dispersion):
 
 def _planes(solver, op, dispersion, gradient, device):
     reference, fd = _reference(op, dispersion)
-    model = solver(_sheet(device), operator=op, chunk=8)
-    opts = None
-    if gradient != "checkpoint":
-        opts = CUDAOptions(reverse=(7, 17), graph=gradient == "graph")
+    opts = CUDAOptions() if gradient == "checkpoint" else CUDAOptions(
+        reverse=(7, 17), graph=gradient == "graph")
+    model = solver(_sheet(device), opts, operator=op, chunk=8)
     # A graph must actually be captured and replayed, not just warmed up.
     for _ in range(3 if gradient == "graph" else 1):
         x = torch.zeros_like(fd, device=device, requires_grad=True)
-        fields = model(**_inputs(op, dispersion, x), cuda=opts)
+        fields = model(**_inputs(op, dispersion, x))
         grad, = torch.autograd.grad(_loss(fields), x)
         torch.testing.assert_close(fields.cpu(), reference, rtol=2e-11, atol=1e-13)
         error = float(((grad.cpu()-fd)/fd).abs().max())
@@ -138,7 +135,7 @@ def _planes(solver, op, dispersion, gradient, device):
     if gradient == "graph":
         assert any(model._planes._cuda[1]._graphs.values())
     if device == "cuda":
-        cpu_model = solver(_sheet("cpu"), operator=op, chunk=8)
+        cpu_model = solver(_sheet("cpu"), CUDAOptions(), operator=op, chunk=8)
         cpu_x = torch.zeros_like(fd, requires_grad=True)
         cpu_fields = cpu_model(**_inputs(op, dispersion, cpu_x))
         cpu_grad, = torch.autograd.grad(_loss(cpu_fields), cpu_x)
@@ -160,7 +157,7 @@ def test_operator_matrix(op, dispersion, execution, gradient, device, request):
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")
     solver = fp64_adjoint_solver(*args)
-    if op == "yee":
+    if op == "yee" and gradient == "checkpoint":
         from operator_matrix_yee import check_yee
         error = check_yee(execution, dispersion, gradient, device, solver=solver)
     else:

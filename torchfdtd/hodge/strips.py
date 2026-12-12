@@ -19,10 +19,15 @@ point-to-point operations (NVLink within a node, InfiniBand across nodes)."""
 
 from __future__ import annotations
 
+from contextlib import ExitStack
+from copy import copy
+
 import torch
+from torch.autograd.function import once_differentiable
 
 from . import cuda as cu
-from ._adjoint import RevRun
+from ..adjoint_run import consume
+from ._transpose import RevRun
 from .options import plane_interval
 
 GH = 2
@@ -46,6 +51,19 @@ def ghosted(t, r0, r1, gh=GH):
 def interior(t, gh=GH):
     """The interior rows of a local (..., NY, N) tensor."""
     return t[..., gh : t.shape[-2] - gh, :]
+
+
+def _drive(comm, gens):
+    """Unwind every suspended run on its own device if an exchange or another run fails."""
+
+    def close(gen, device):
+        with torch.cuda.device(device):
+            gen.close()
+
+    with ExitStack() as stack:
+        for gen, device in gens:
+            stack.callback(close, gen, device)
+        comm.drive(gens)
 
 
 class LocalComm:
@@ -144,21 +162,22 @@ class _RunStrips(torch.autograd.Function):
                     segments,
                 )
             )
-        comm.drive([(r.forward(), r.cy.dev) for r in runs])
+        _drive(comm, [(r.forward(), r.cy.dev) for r in runs])
         ctx.save_for_backward(*flat)
-        ctx.comm, ctx.runs, ctx.k = comm, runs, k
+        ctx.comm, ctx.runs = comm, runs
         return tuple(interior(r.acc).contiguous() for r in runs)
 
     @staticmethod
+    @once_differentiable
     def backward(ctx, *G):
+        runs = consume(ctx, "runs")
         _ = ctx.saved_tensors
-        runs, ctx.runs = ctx.runs, None
         full = []
         for r, g in zip(runs, G):
             gf = torch.zeros_like(r.acc)
             interior(gf).copy_(g)
             full.append(gf)
-        ctx.comm.drive([(r.backward(g), r.cy.dev) for r, g in zip(runs, full)])
+        _drive(ctx.comm, [(r.backward(g), r.cy.dev) for r, g in zip(runs, full)])
         out = []
         for r in runs:
             dSx, dSy, dSz, _, dOD, dWx, dWy, dWz = r.grads
@@ -183,6 +202,39 @@ def make_strips(make_cy, N, nstrips, devices=None):
     return cys
 
 
+def _check_strip_mode(reverse, graph):
+    if reverse is None or graph:
+        raise ValueError("Using strips requires reverse reconstruction without graph replay")
+
+
+def run_local_strips(cy, S, OD, W, pol, options):
+    """Run a periodic domain in strips on the input device and join the owned DFT rows."""
+    _check_strip_mode(options.reverse, options.graph)
+    cu._check(cy, S, None, OD, W, pol)
+    cys, inputs = [], []
+    for s in range(options.strips):
+        start, end = strip_rows(cy.ny, options.strips, s)
+        # Share fixed tables and compiled kernels. Stream bindings, lazy
+        # kernel entries and captured runs belong to one local grid only.
+        local = copy(cy)
+        local.ny = end - start + 2 * GH
+        local.k = cy.k.copy()
+        local._stream = local._stream_ptr = None
+        local._graphs = {}
+        local.last_drift = None
+        cys.append(local)
+
+        def cut(t):
+            return ghosted(t, start, end) if t is not None else None
+
+        inputs.append((*map(cut, S), cut(OD), None if W is None else tuple(map(cut, W))))
+    outputs = run_strips(
+        LocalComm(), cys, inputs, pol=pol, reverse=options.reverse, trace=options.trace,
+        segments=options.segments, active=options.active,
+    )
+    return torch.cat(outputs, dim=-2)
+
+
 def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=None, segments=1):
     """Exit-plane DFT (B, F, 2, NYl, N) complex of every strip. inputs[s] = (Sx, Sy, Sz, OD, (Wx, Wy, Wz)) of strip s
     with ghost rows. The active interval is common to every strip."""
@@ -194,6 +246,7 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
         or not 1 <= segments <= cys[0].g.steps
     ):
         raise ValueError("Check strip count, trace and segments")
+    _check_strip_mode(reverse, any(cy.graph for cy in cys))
     interval = cu.interior_interval(cys[0]) if reverse == "auto" else plane_interval(reverse)
     for cy, (x, y, z, o, w) in zip(cys, inputs):
         with torch.cuda.device(cy.dev):
@@ -219,5 +272,7 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
     flat = []
     for Sx, Sy, Sz, OD, W in inputs:
         flat += [Sx, Sy, Sz, OD, *(W if W is not None else (None, None, None))]
+    if not torch.is_grad_enabled():
+        flat = [None if t is None else t.detach() for t in flat]
     accs = _RunStrips.apply(comm, cys, pol, interval, trace, segments, *flat)
     return [torch.complex(a[:, :, 0], a[:, :, 1]) for a in accs]

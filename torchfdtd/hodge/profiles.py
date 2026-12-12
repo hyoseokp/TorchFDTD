@@ -76,6 +76,8 @@ class _Run(torch.autograd.Function):
     def backward(ctx, G):
         cy = ctx.cy
         *S, OD, prof = ctx.saved_tensors
+        if ctx.ck and ctx.ck[0] is None:
+            raise RuntimeError("Profiled checkpoints support one backward pass. Run the forward pass again.")
         cy.active = None
         B, P = S[0].shape[0], cy.g.nz + 1
         z = lambda p: torch.empty((B, p, cy.ny, cy.nx), device=cy.dev, dtype=cy.dtype)

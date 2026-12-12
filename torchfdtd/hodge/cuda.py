@@ -409,7 +409,11 @@ def _check_support(cy, OD, W, active, interval):
         if t is None:
             continue
         lower, upper = lo, hi
-        if t is not OD:
+        if t is OD:
+            # The z half-plane below lo reads O at lo. Include that plane
+            # in the interval whenever the node carries couplings.
+            lower += int(lo > 0)
+        else:
             if cy.wm is not None:
                 lower += 2 if lo else 0
                 upper -= 2 if hi < cy.g.nz else 0
@@ -422,7 +426,7 @@ def _check_support(cy, OD, W, active, interval):
             outside.append(t[:, max(upper + 1, 0) :].count_nonzero())
     if outside and torch.stack(outside).any():
         raise ValueError(
-            "Active planes must cover O and W including the M radius. "
+            "Active planes must cover O and W including the M radius, with no O on the lowest plane above zero. "
             "Keep pole support strictly inside the reconstruction interval."
         )
 

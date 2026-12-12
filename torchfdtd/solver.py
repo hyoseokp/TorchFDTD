@@ -728,11 +728,28 @@ class Simulation:
 
     @property
     def plan(self):
-        """The resolved project and any external material coefficients for this run."""
+        """Cache the resolved plan until the external tensor coefficients change."""
+        if "plan" in self.__dict__:
+            return self.__dict__["plan"]
         if not self._filtered:
             return self._project_plan
-        from .hodge.resident import operator_plan
-        return operator_plan(self._project_plan, self.operator, self.fit, self.metric, self.poles)
+        from .hodge.resident import coefficient_revision, operator_plan
+        key = self.operator, self.fit, coefficient_revision(self.metric, self.poles)
+        cached = self.__dict__.get("_filtered_plan")
+        if cached is None or cached[0] != key:
+            resolved = operator_plan(self._project_plan, self.operator, self.fit, self.metric, self.poles)
+            self._filtered_plan = key, resolved
+        return self._filtered_plan[1]
+
+    @plan.setter
+    def plan(self, value):
+        # Retain the assignment and deletion contract of the old cached_property.
+        self.__dict__["plan"] = value
+
+    @plan.deleter
+    def plan(self):
+        for name in ("plan", "_filtered_plan", "_project_plan"):
+            self.__dict__.pop(name, None)
 
     @property
     def plan_hash(self):

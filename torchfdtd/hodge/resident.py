@@ -13,9 +13,18 @@ import torch
 
 from ..boundaries import FaceCurl, is_nodal, material_shape, pmc_faces
 from ..spectra import highest_frequency
-from .metrics import advance_poles, current, electric, off_diagonal
+from .metrics import advance_poles, current, electric, off_diagonal, tensor_versions
 from .stability import pole_bound
-from .stencils import filtered, stencil
+from .stencils import filtered
+
+
+def _mirror_walls(region):
+    # Parity at the node. A physical PEC truncates the nonlocal operator.
+    signs = {"pmc": 1, "symmetric": 1, "antisymmetric": -1}
+    for axis in range(3):
+        low, high = (signs.get(face.kind, 0) for face in region.boundaries.pair(axis))
+        if low or high:
+            yield axis, low, high
 
 
 def validate_project(project, fit, metric, poles):
@@ -67,6 +76,22 @@ def validate_project(project, fit, metric, poles):
     fit.cfl()
 
 
+def coefficient_revision(metric, poles):
+    values = []
+    if metric is not None:
+        if metric.octants is not None:
+            values.append(metric.octants)
+        if metric.scales is not None:
+            values.extend(metric.scales)
+        if metric.pairs is not None:
+            values.append(metric.pairs)
+    if poles is not None:
+        values.extend(poles.weights)
+    if not all(isinstance(x, torch.Tensor) for x in values):
+        raise ValueError("Metric and pole weights must contain tensors.")
+    return id(metric), id(poles), tensor_versions(values)
+
+
 def operator_plan(plan, operator, fit, metric, poles):
     """Preserve the standard plan, adding the filter and its resident storage only when active."""
     from ..plan import _canonical, _digest, resources_copy
@@ -79,7 +104,7 @@ def operator_plan(plan, operator, fit, metric, poles):
     # A shared curl and three scales. Tensor stencils also need rolls,
     # scaled inputs and partial sums. Account for graph replay temporaries.
     extra = 3 * cells * (real + field)
-    if resources["memory_model"] != "fused_cuda" or any(pmc_faces(r)):
+    if resources["memory_model"] != "fused_cuda" or any(_mirror_walls(r)):
         extra += 32 * cells * field
     if metric is not None:
         extra += cells * (24 * real + 24 * field)
@@ -144,7 +169,7 @@ class _ResidentFaces(FaceCurl):
         self.faces = {f: tuple(torch.as_tensor(x) for x in a) for f, a in grid.faces.items()}
         self.curls = {f: tuple(torch.empty_like(x) for x in a) for f, a in self.faces.items()}
         inv = [torch.as_tensor(v).sqrt() for v in grid.face_inverse_permittivity]
-        self.scales = self._extended(scales, inv, "E", self.shape)
+        self.scales = tuple(v.permute(2, 1, 0)[None] for v in self._extended(scales, inv, "E", self.shape))
         self.keys, self.segments, self.psi = {}, [], []
         for key, segments in grid.cpml.items():
             self.keys[key] = []
@@ -163,37 +188,13 @@ class _ResidentFaces(FaceCurl):
             dst.copy_(value)
         return result
 
-    def _mirror(self, x, family, comp):
-        # The wall derivative doubles the outer half cell. Continue the
-        # weighted curl evenly at a stored node, oddly at a half cell.
-        window = [slice(None)] * 3
-        for axis in set(self.grid.pmc_lower) | set(self.grid.pmc_upper):
-            node = int(is_nodal(family, comp, axis))
-            count = min(2, x.shape[axis] - node)
-            parts = [x]
-            if axis in self.grid.pmc_lower:
-                parts.insert(0, x.narrow(axis, node, count).flip(axis) * (1 if node else -1))
-                window[axis] = slice(count, count + x.shape[axis])
-            else:
-                window[axis] = slice(0, x.shape[axis])
-            if axis in self.grid.pmc_upper:
-                start = x.shape[axis] - node - count
-                parts.append(x.narrow(axis, start, count).flip(axis) * (1 if node else -1))
-            x = torch.cat(parts, dim=axis)
-        return x, tuple(window)
-
     def apply(self, curl, forward, op):
         family = "H" if forward else "E"
         raw = self._extended(curl, self.curls[family], family, self.shape)
-        coeff = op.fit.n0 if forward else op.fit.k0
-        values = []
-        for comp, x in enumerate(raw):
-            scale = 1 if forward else self.scales[comp]
-            x, window = self._mirror(x * scale, family, comp)
-            value = stencil(x.permute(2, 1, 0)[None], coeff, comp, wrap={})[0].permute(2, 1, 0)
-            values.append(value[window] * scale)
-        op._project(tuple(x.permute(2, 1, 0)[None] for x in values), forward)
-        volume, faces = self._restricted(values, family, self.shape)
+        u = tuple(v.permute(2, 1, 0)[None] for v in raw)
+        values = op.map_curl(u, forward, self.scales)
+        parts = [v[0].permute(2, 1, 0) for v in values]
+        volume, faces = self._restricted(parts, family, self.shape)
         for dst, value in zip((op.fields[forward],) + self.faces[family], (volume,) + faces):
             dst.add_(value, alpha=-op.dt if forward else op.dt)
 
@@ -210,6 +211,7 @@ class Constitutive:
         device, dtype = self.fields[0].device, self.fields[0].real.dtype
         r = grid.region
         nz = r.shape[2]
+        self.mirrors = tuple(_mirror_walls(r))
         self.pec = [a for a in range(3) if r.boundaries.pair(a)[0].kind in ("pec", "antisymmetric")]
         self.pairs = None
         self.poles = None
@@ -263,6 +265,14 @@ class Constitutive:
                 if is_nodal("H" if forward else "E", comp, axis):
                     value.select(-axis - 1, 0).zero_()
 
+    def map_curl(self, u, forward, scales):
+        if forward:
+            out = filtered(u, self.fit.n0, wrap=self.wrap, mirrors=self.mirrors, family="H")
+        else:
+            out = electric(u, scales, self.fit, self.pairs, wrap=self.wrap, mirrors=self.mirrors)
+        self._project(out, forward)
+        return out
+
     def __call__(self, curl, forward, cuda_filter=None):
         volume = torch.as_tensor(curl)
         u = _edges(volume)
@@ -270,12 +280,17 @@ class Constitutive:
             if forward:
                 # E already includes the project source. Retain the state
                 # addresses across graph warmup, capture and replay.
-                updated = advance_poles(_edges(self.fields[0]), self.state, self.poles, self.dt, wrap=self.wrap)
+                updated = advance_poles(_edges(self.fields[0]), self.state, self.poles, self.dt,
+                                        wrap=self.wrap, mirrors=self.mirrors)
                 for (p, j), (new_p, new_j) in zip(self.state, updated):
+                    # A nonlocal M can drive J on a constrained node even
+                    # with E=0 there. Match the omitted upper PEC degrees of freedom.
+                    self._project(new_j, False)
                     for dst, src in zip(p + j, new_p + new_j):
                         dst.copy_(src)
             else:
-                for dst, src in zip(u, current(u, self.state, self.poles, wrap=self.wrap)):
+                driven = current(u, self.state, self.poles, wrap=self.wrap, mirrors=self.mirrors)
+                for dst, src in zip(u, driven):
                     dst.copy_(src)
         self._project(u, forward)
         if self.pmc is not None:
@@ -286,8 +301,6 @@ class Constitutive:
             cuda_filter(forward, pairs)
             self._project(_edges(self.fields[forward]), forward)
             return
-        out = (filtered(u, self.fit.n0, wrap=self.wrap) if forward else
-               electric(u, _edges(self.scales), self.fit, self.pairs, wrap=self.wrap))
-        self._project(out, forward)
+        out = self.map_curl(u, forward, _edges(self.scales))
         for dst, src in zip(_edges(self.fields[forward]), out):
             dst.add_(src, alpha=-self.dt if forward else self.dt)

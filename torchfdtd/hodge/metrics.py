@@ -10,6 +10,15 @@ from torch.nn.functional import pad
 from .stencils import _shift, bounds, filtered
 
 
+def tensor_versions(values):
+    """Identity and in-place revision, without downloading coefficients.
+
+    An inference tensor has no version counter, so its cache entry must
+    never be reused after an unchecked in-place mutation.
+    """
+    return tuple((id(v), object() if v.is_inference() else v._version) for v in values)
+
+
 def edge_shapes(shape, batch=1):
     x, y, z = shape
     return tuple((batch, k, y, x) for k in (z + 1, z + 1, z))
@@ -73,9 +82,9 @@ def off_diagonal(g, pairs, *, wrap=None):
     return xp + _shift(xm, 0, 1, wrap), yp + _shift(ym, 1, 1, wrap), z_out
 
 
-def electric(g, scales, fit, pairs=None, *, wrap=None):
+def electric(g, scales, fit, pairs=None, *, wrap=None, mirrors=()):
     scaled = tuple(x * s for x, s in zip(g, scales))
-    out = tuple(y * s for y, s in zip(filtered(scaled, fit.k0, wrap=wrap), scales))
+    out = tuple(y * s for y, s in zip(filtered(scaled, fit.k0, wrap=wrap, mirrors=mirrors), scales))
     if pairs is not None:
         out = tuple(y + v for y, v in zip(out, off_diagonal(g, pairs, wrap=wrap)))
     return out
@@ -184,13 +193,13 @@ class Lorentz:
             raise ValueError("Need finite, nonnegative pole weights")
 
 
-def current(u, state, poles, *, wrap=None):
+def current(u, state, poles, *, wrap=None, mirrors=()):
     js = tuple(sum(j[i] for p, j in state) for i in range(3))
-    return tuple(v - j for v, j in zip(u, filtered(js, poles.m, wrap=wrap)))
+    return tuple(v - j for v, j in zip(u, filtered(js, poles.m, wrap=wrap, mirrors=mirrors)))
 
 
-def advance_poles(e, state, poles, dt, *, wrap=None):
-    me = filtered(e, poles.m, wrap=wrap)
+def advance_poles(e, state, poles, dt, *, wrap=None, mirrors=()):
+    me = filtered(e, poles.m, wrap=wrap, mirrors=mirrors)
     updated = []
     for (p, j), (s, w2) in zip(state, poles.coefficients):
         p = tuple(a + dt * b for a, b in zip(p, j))

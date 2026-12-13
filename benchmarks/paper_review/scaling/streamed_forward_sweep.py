@@ -2,11 +2,10 @@
 
 Scene: the periodic-x slab fixture of benchmarks/cpu_gpu_adjoint.py (0.1 um mesh, three CPML
 cells on the other faces, continuous source) with two point monitors in place of its plane
-monitors, since the streamed forward model accepts point monitors only, float32, fused CUDA
-kernels, uniform epsilon 1.7 on the CPU.
-StreamedSimulation with host state banks is called without gradient tracking, which is the
-forward path the package offers above the resident limit. One warm-up per size, then three
-measured solves from model construction to the returned signals.
+monitors, float32, fused CUDA kernels and uniform epsilon 1.7 on the CPU.
+DifferentiableSimulation runs with execution="streamed" and host state banks under
+torch.no_grad(). One warm-up per size precedes three measured solves from model
+construction to the returned signals.
 """
 import argparse
 import gc
@@ -23,8 +22,8 @@ sys.path.insert(0, str(REPO))
 
 import torch  # noqa: E402
 from benchmarks.cpu_gpu_adjoint import _MemorySample  # noqa: E402
-from torchfdtd import BoundaryFace, Monitor, Project, Region, Source, StreamedAdjointOptions  # noqa: E402
-from torchfdtd.streamed import StreamedSimulation  # noqa: E402
+from torchfdtd import (BoundaryFace, DifferentiableSimulation, Monitor, Project,  # noqa: E402
+                       Region, Source, StreamedAdjointOptions)
 from torchfdtd.solver import hardware  # noqa: E402
 
 parser = argparse.ArgumentParser()
@@ -53,7 +52,8 @@ def options_for(size):
                                   tile_transfers='async', tile_buffers=2)
 
 
-sources = [Path(__file__).resolve(), REPO / 'benchmarks/cpu_gpu_adjoint.py']
+sources = [Path(__file__).resolve(), REPO / 'benchmarks/cpu_gpu_adjoint.py',
+           REPO / 'torchfdtd/differentiable.py', REPO / 'torchfdtd/_simulation.py', REPO / 'torchfdtd/streamed.py']
 data = dict(hardware=hardware(), platform=platform.platform(), torch=torch.__version__, steps=args.steps,
             repeats=args.repeats, method=__doc__, gpu_budget_gib=args.gpu_budget_gib, host_budget_gib=args.host_budget_gib,
             source_sha256={p.relative_to(REPO).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources},
@@ -74,7 +74,7 @@ for n in args.sizes:
             torch.cuda.reset_peak_memory_stats()
             with torch.no_grad(), _MemorySample() as rss:
                 start = time.perf_counter()
-                result = StreamedSimulation(project.model_copy(deep=True), opts)(epsilon)
+                result = DifferentiableSimulation(project.model_copy(deep=True), opts, execution='streamed')(epsilon)
                 torch.cuda.synchronize()
                 wall = time.perf_counter() - start
             row = dict(wall_seconds=wall, peak_allocated_bytes=torch.cuda.max_memory_allocated(),

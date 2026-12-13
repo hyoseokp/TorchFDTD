@@ -10,7 +10,7 @@ import torch
 
 from .models import Project, FieldMonitor
 from .differentiable import AdjointOptions
-from .mode_injection import prepare_modal_launch, ModeInjectedPlaneSimulation, _profile
+from .mode_injection import prepare_modal_launch, _ModeInjectedPlaneSimulation as ModeInjectedPlaneSimulation, _profile
 from .mode_ports import C0, _amplitudes, _uniform_cell_quadrature
 from .recomputed_batch import recompute_cases
 

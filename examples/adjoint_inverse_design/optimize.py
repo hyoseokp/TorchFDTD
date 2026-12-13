@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn.functional as F
-from torchfdtd import (AdjointOptions, DifferentiablePlaneSimulation, FieldMonitor,
+from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor,
                        Material, Project, Region, Source, SpectrumSettings, Structure)
 
 WAVELENGTHS_UM = (1.31, 1.55)       # routed to the upper and the lower output
@@ -119,7 +119,7 @@ def objective(t):
 
 def reference_flux():
     project = make_project(reference=True)
-    model = DifferentiablePlaneSimulation(project, AdjointOptions(checkpoints=4))
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), observation="plane")
     with torch.no_grad():
         planes = model(fixed_guides(project, reference=True), FREQUENCIES_HZ)
     return planes["reference"].flux()[:2].detach()
@@ -159,7 +159,7 @@ def field_image(project, epsilon):
     view.monitors = [FieldMonitor(id=f"view-{i}", normal="x", center=(x, 0, 0), size=(0, 5.2, .04), inherit_apodization=False)
                      for i, x in enumerate(xs)]
     view = Project.model_validate(view.model_dump())
-    model = DifferentiablePlaneSimulation(view, AdjointOptions(checkpoints=4))
+    model = DifferentiableSimulation(view, AdjointOptions(checkpoints=4), observation="plane")
     with torch.no_grad():
         planes = model(epsilon, FREQUENCIES_HZ)
     first = planes[view.monitors[0].id]
@@ -235,7 +235,7 @@ def main():
     started = time.perf_counter()
     incident = reference_flux()
     project = make_project()
-    model = DifferentiablePlaneSimulation(project, AdjointOptions(checkpoints=4))
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), observation="plane")
     background = fixed_guides(project)
     xs, ys = design_slices(project)
     n = (xs.stop - xs.start, ys.stop - ys.start)

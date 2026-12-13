@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import numpy as np
 import torch
-from torchfdtd import Project, Region, Source, FieldMonitor, DifferentiablePlaneSimulation, AdjointOptions
+from torchfdtd import Project, Region, Source, FieldMonitor, DifferentiableSimulation, AdjointOptions
 from torchfdtd.radiation import project_farfield, C0
 
 
@@ -30,7 +30,7 @@ def run(device='cuda'):
                 monitors.append(FieldMonitor(id='xyz'[a]+('_min' if side == 0 else '_max'),
                     center=tuple(center), size=tuple(size), normal='xyz'[a]))
         project = Project(region=region, sources=[source], monitors=monitors)
-        model = DifferentiablePlaneSimulation(project, AdjointOptions(checkpoints=0),
+        model = DifferentiableSimulation(project, AdjointOptions(checkpoints=0), observation='plane',
                                               quadrature_counts={m.id: (32, 32) for m in monitors})
         epsilon = torch.ones(region.shape, device=device, dtype=torch.float32)
         start = time.perf_counter()
@@ -63,7 +63,8 @@ if __name__ == '__main__':
     args=parser.parse_args()
     report=run(args.device)
     report['source_sha256']={p:hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in
-        ('torchfdtd/radiation.py','benchmarks/radiation_dipole.py','torchfdtd/adjoint_planes.py')}
+        ('torchfdtd/radiation.py','benchmarks/radiation_dipole.py','torchfdtd/adjoint_planes.py',
+         'torchfdtd/differentiable.py', 'torchfdtd/_simulation.py')}
     Path(args.output).write_text(json.dumps(report,indent=2)+'\n',encoding='utf8',newline='\n')
     print(json.dumps({'passed':report['passed'],'cases':[{k:v for k,v in c.items() if k!='pattern'} for c in report['cases']]}))
     if not report['passed']:

@@ -5,13 +5,16 @@ import math
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .adjoint_batch import AdjointBatchOptions, RecomputedAdjointBatch, _PreparedCase
 from .density_layer import _overlap
 from .execution_tuning import _streamed_options
 from .memory_profile import host_memory
 from .solver import field_axes
 from .streamed import _reservation
-from .streamed_geometry import (StreamedGeometrySimulation, StreamedGeometryPlaneSimulation,
+from .streamed_geometry import (
+    StreamedGeometrySimulation, _StreamedGeometrySimulation,
+    StreamedGeometryPlaneSimulation, _StreamedGeometryPlaneSimulation,
     _GeometryExecution, _GeometrySlabOperator, _SlabMaterial, _plane_construction_preflight)
 
 
@@ -157,7 +160,7 @@ class _DensityExecution(_GeometryExecution):
         return reservation
 
 
-class StreamedDensitySimulation(StreamedGeometrySimulation):
+class _StreamedDensitySimulation(_StreamedGeometrySimulation):
     _execution_type = _DensityExecution
 
     def _validate_geometry(self, geometry):
@@ -174,11 +177,21 @@ class StreamedDensitySimulation(StreamedGeometrySimulation):
             raise ValueError('Streamed density does not yet support one-way source material validation.')
 
 
-class StreamedDensityPlaneSimulation(StreamedGeometryPlaneSimulation):
+@legacy_simulation('(project, options, execution="streamed", material="density")')
+class StreamedDensitySimulation(_StreamedDensitySimulation, StreamedGeometrySimulation):
+    pass
+
+
+class _StreamedDensityPlaneSimulation(_StreamedGeometryPlaneSimulation):
     _streamed_model_type = StreamedDensitySimulation
 
 
-class _DensityPlaneCaseModel(StreamedDensityPlaneSimulation):
+@legacy_simulation('(project, options, execution="streamed", material="density", observation="plane")')
+class StreamedDensityPlaneSimulation(_StreamedDensityPlaneSimulation, StreamedGeometryPlaneSimulation):
+    pass
+
+
+class _DensityPlaneCaseModel(_StreamedDensityPlaneSimulation):
     def __init__(self, project, options, *, layer, quadrature_counts):
         super().__init__(project, options, quadrature_counts=quadrature_counts)
         self.layer = dict(layer)

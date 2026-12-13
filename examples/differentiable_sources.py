@@ -11,8 +11,7 @@ import json
 
 import torch
 
-from torchfdtd import AdjointOptions, Monitor, Project, Region, Source
-from torchfdtd.source_adjoint import SourceWaveformSimulation
+from torchfdtd import AdjointOptions, DifferentiableSimulation, Monitor, Project, Region, Source
 from torchfdtd.source_parameters import gaussian_waveform
 from torchfdtd.solver import field_axes
 
@@ -43,7 +42,7 @@ def main():
                 component='Hy', center=position('Hy', (3, 3, 7)), wavelength=.6)],
         monitors=[Monitor(id='target', name='Target Ex', component='Ex',
                           center=position('Ex', (3, 3, 5)))])
-    model = SourceWaveformSimulation(project, AdjointOptions(checkpoints=4,
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4,
         host_budget_bytes=256*1024**2, gpu_budget_bytes=512*1024**2,
         resident_budget_bytes=512*1024**2))
     times = model.source_times(device=args.device)
@@ -70,7 +69,7 @@ def main():
             frequency_hz=299792458/.6e-6, sigma_s=4*region.time_step,
             delay_s=8*region.time_step, amplitude=amplitude[i], phase_rad=phase[i])
             for i in range(2)], dim=1)
-        response = model(epsilon, waveforms)
+        response = model(epsilon, waveforms=waveforms)
         loss = (response.signals[:, 0]-target).square().mean()
         loss.backward()
         records.append(dict(iteration=iteration, loss=float(loss.detach()),

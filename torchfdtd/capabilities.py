@@ -879,21 +879,13 @@ def radiation_box_bounds():
     return tuple((-BOX_UM/2, BOX_UM/2) for _ in range(3))
 
 
-def fp64_adjoint_solver(operator, dispersion, execution, gradient, device):
-    """Select an FP64 derivative implementation before allocating a grid.
-
-    The returned class still checks the particular source, monitor, layout,
-    and memory budget. This is independent of the browser capability table.
-    A forward-only CUDA graph cannot satisfy a request for a graph VJP.
-    """
-    from .differentiable import DifferentiableSimulation
-
+def _check_adjoint_axes(operator, dispersion, execution, gradient):
+    """Conditions common to the public entry and the FP64 capability query."""
     for name, value, choices in (
         ("operator", operator, ("yee", "corrected", "hodge")),
         ("dispersion", dispersion, ("none", "ade", "lorentz")),
         ("execution", execution, ("resident", "streamed", "tiled")),
         ("gradient", gradient, ("checkpoint", "reverse", "graph")),
-        ("device", device, ("cpu", "cuda")),
     ):
         if value not in choices:
             raise ValueError(f"Unknown {name} {value!r}. Choose from {choices}.")
@@ -907,22 +899,16 @@ def fp64_adjoint_solver(operator, dispersion, execution, gradient, device):
         raise ValueError("Streamed and tiled gradients use checkpoints.")
     if operator != "yee" and dispersion == "ade":
         raise ValueError("Project ADE derivatives are unavailable for a nonlocal filter.")
-    if gradient != "checkpoint":
-        if dispersion == "ade":
-            raise ValueError("Recorded project ADE gradients currently require FP32.")
-        if device != "cuda":
-            raise ValueError("Plane reconstruction and graph replay require CUDA.")
+    if dispersion == "ade" and gradient != "checkpoint":
+        raise ValueError("Recorded project ADE gradients currently require FP32.")
 
-    if execution == "tiled":
-        from .tiled import TiledPlaneSimulation
-        return TiledPlaneSimulation
-    if execution == "streamed":
-        if dispersion == "ade":
-            from .streamed_dispersive import StreamedDispersiveSimulation
-            return StreamedDispersiveSimulation
-        from .streamed import StreamedSimulation
-        return StreamedSimulation
-    if dispersion == "ade":
-        from .dispersive_adjoint import DispersiveSimulation
-        return DispersiveSimulation
+
+def fp64_adjoint_solver(operator, dispersion, execution, gradient, device):
+    """Validate the FP64 matrix and return the common differentiable entry."""
+    from .differentiable import DifferentiableSimulation
+    if device not in ("cpu", "cuda"):
+        raise ValueError(f"Unknown device {device!r}. Choose cpu or cuda.")
+    _check_adjoint_axes(operator, dispersion, execution, gradient)
+    if gradient != "checkpoint" and device != "cuda":
+        raise ValueError("Plane reconstruction and graph replay require CUDA.")
     return DifferentiableSimulation

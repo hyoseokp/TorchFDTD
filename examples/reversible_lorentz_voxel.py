@@ -9,7 +9,7 @@ import json
 import torch
 
 from torchfdtd import (Project, Region, Boundaries, BoundaryFace, Source, FieldMonitor,
-    ReversibleCPMLPlaneSimulation, ReversibleCPMLOptions, fit_discrete_lorentz)
+    DifferentiableSimulation, ReversibleCPMLOptions, fit_discrete_lorentz)
 
 
 def main():
@@ -33,8 +33,8 @@ def main():
         (3.5250338280915408,.034835477625238975)),
         dt_s=project.region.time_step,wavelength_range_um=(.42,.67),name='TiO2 approximation')
     material = fit.require_tolerance()
-    model = ReversibleCPMLPlaneSimulation(project,ReversibleCPMLOptions(
-        offload_terminal=args.device=='cuda'),material=material,
+    model = DifferentiableSimulation(project,ReversibleCPMLOptions(
+        offload_terminal=args.device=='cuda'), gradient="reverse", observation="plane", material=material,
         quadrature_counts={'exit':(3,3)})
     a,b = model.interior_z
     nx,ny,nz = project.region.shape

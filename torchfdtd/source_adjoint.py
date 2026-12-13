@@ -5,8 +5,9 @@ import hashlib
 import numpy as np
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import AdjointOptions, DifferentiableSimulation, _System
-from .adjoint_planes import DifferentiablePlaneSimulation
+from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
 from .adjoint_memory import _resident_reservation, _resident_contract
 from .waveforms import source_time_signal
 
@@ -72,7 +73,7 @@ class _SourceSystem(_System):
         return (e_bar,h_bar+contribution,*psi_bar)
 
 
-class SourceWaveformSimulation(DifferentiableSimulation):
+class _SourceWaveformSimulation(DifferentiableSimulation):
     """Train additive temporal increments, with fixed source geometry/profiles.
 
     Columns follow enabled source order then native polarization term order.
@@ -194,7 +195,12 @@ class SourceWaveformSimulation(DifferentiableSimulation):
         return torch.stack(signals)
 
 
-class SourceWaveformPlaneSimulation(DifferentiablePlaneSimulation):
+@legacy_simulation('(project, options)(epsilon, waveforms=waveforms)')
+class SourceWaveformSimulation(_SourceWaveformSimulation):
+    pass
+
+
+class _SourceWaveformPlaneSimulation(_DifferentiablePlaneSimulation):
     """Fixed collocated six-field planes with online DFT and waveform VJPs.
 
     As with DifferentiablePlaneSimulation, host interpolation maps are constructed
@@ -215,18 +221,28 @@ class SourceWaveformPlaneSimulation(DifferentiablePlaneSimulation):
     def default_waveforms(self,device='cpu'):return self.model.default_waveforms(device)
 
     def forward(self,epsilon,waveforms,frequency_hz,*,block_size=32):
-        result=self._planes(epsilon,frequency_hz,block_size,
-            lambda spectral:self.model._evaluate(epsilon,waveforms,spectral))
-        # Hash bounded row blocks after admission, without a device-wide host
-        # copy or retaining live parameter references in normalization metadata.
-        digest=hashlib.sha256(str((waveforms.dtype,tuple(waveforms.shape),self.term_layout)).encode())
-        rows_per_block=max(1,(64*1024)//(waveforms.shape[1]*waveforms.element_size()))
-        detached=waveforms.detach()
-        for start in range(0,waveforms.shape[0],rows_per_block):
-            block=detached[start:start+rows_per_block]
-            digest.update(block.resolve_conj().contiguous().cpu().numpy().tobytes())
-        signature=self.signature+':source-waveforms:'+digest.hexdigest()
-        for plane in result.values():
-            plane.run_signature=signature
-            plane.run_fingerprint=self.fingerprint+':source-waveforms:'+digest.hexdigest()
-        return result
+        return _waveform_planes(self, self.model, epsilon, waveforms, frequency_hz, block_size=block_size)
+
+
+def _waveform_planes(planes, source, epsilon, waveforms, frequency_hz, *, block_size=32):
+    """Reuse the prepared plane layout with a differentiable source."""
+    result = planes._planes(epsilon, frequency_hz, block_size,
+                            lambda spectral: source._evaluate(epsilon, waveforms, spectral))
+    # Hash bounded row blocks after admission, without a device-wide host
+    # copy or retaining live parameter references in normalization metadata.
+    digest = hashlib.sha256(str((waveforms.dtype, tuple(waveforms.shape), source.term_layout)).encode())
+    rows_per_block = max(1, (64*1024)//(waveforms.shape[1]*waveforms.element_size()))
+    detached = waveforms.detach()
+    for start in range(0, waveforms.shape[0], rows_per_block):
+        block = detached[start:start+rows_per_block]
+        digest.update(block.resolve_conj().contiguous().cpu().numpy().tobytes())
+    suffix = ':source-waveforms:' + digest.hexdigest()
+    for plane in result.values():
+        plane.run_signature = planes.signature + suffix
+        plane.run_fingerprint = planes.fingerprint + suffix
+    return result
+
+
+@legacy_simulation('(project, options, observation="plane")(epsilon, frequency_hz, waveforms=waveforms)')
+class SourceWaveformPlaneSimulation(_SourceWaveformPlaneSimulation, DifferentiablePlaneSimulation):
+    pass

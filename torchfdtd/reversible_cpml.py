@@ -14,6 +14,7 @@ import time
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .adjoint_run import drain, forward_steps, reverse_steps
 from .boundaries import BoundaryDescription
 from .differentiable import DifferentiableResult, _System
@@ -523,7 +524,7 @@ class _RecordedCPML(torch.autograd.Function):
             ctx.lock.release()
 
 
-class ReversibleCPMLSimulation(torch.nn.Module):
+class _ReversibleCPMLSimulation(torch.nn.Module):
     """Scalar or diagonal material differentiation in a fixed absorbing exterior.
 
     ``model(epsilon, fixed_epsilon=background)`` uses epsilon only on
@@ -664,3 +665,8 @@ class ReversibleCPMLSimulation(torch.nn.Module):
             return spectral.result(signals, report)
         return DifferentiableResult(signals, project.region.time_step,
                                     tuple(m.component for m in project.monitors if m.enabled), report)
+
+
+@legacy_simulation('(project, options, gradient="reverse")(epsilon, fixed_epsilon=fixed_epsilon)')
+class ReversibleCPMLSimulation(_ReversibleCPMLSimulation):
+    pass

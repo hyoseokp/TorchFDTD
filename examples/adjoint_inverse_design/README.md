@@ -5,18 +5,17 @@ connects to two output waveguides. The design routes **1.31 um to the upper
 guide and 1.55 um to the lower guide**. Only the dielectric pattern inside the
 square changes. The three guides remain fixed.
 
-The public `DifferentiablePlaneSimulation` API computes the discrete Yee/CPML
-adjoint of the output fluxes at both wavelengths in one run. PyTorch carries
+`DifferentiableSimulation(project, observation="plane")` computes the discrete
+Yee/CPML adjoint of the output fluxes at both wavelengths in one run. PyTorch carries
 that material gradient through a density filter and a tanh projection and takes
 an Adam step.
 
 ## Run
 
-Install TorchFDTD from PyPI, download `optimize.py` or enter this directory in a
-repository checkout, and run:
+Run these commands in `examples/adjoint_inverse_design` to use the solver from this checkout.
 
 ```sh
-pip install torchfdtd matplotlib
+python -m pip install ../.. matplotlib
 python optimize.py --iterations 60 --check-gradient --output results/wavelength-splitter
 ```
 

@@ -14,6 +14,7 @@ import time
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import DifferentiableResult, _System
 from .models import Project
 
@@ -190,7 +191,7 @@ class _Reversible(torch.autograd.Function):
             ctx.lock.release()
 
 
-class ReversibleSimulation(torch.nn.Module):
+class _ReversibleSimulation(torch.nn.Module):
     """Opt-in FP32 scalar, lossless periodic FDTD and first material VJP.
 
     Input is a contiguous (Nx, Ny, Nz) epsilon tensor. Impressed electric
@@ -276,3 +277,8 @@ class ReversibleSimulation(torch.nn.Module):
         signals = _Reversible.apply(epsilon, project, self.options, report)
         return DifferentiableResult(signals, project.region.time_step,
                                     tuple(m.component for m in project.monitors if m.enabled), report)
+
+
+@legacy_simulation('(project, options, gradient="reverse")')
+class ReversibleSimulation(_ReversibleSimulation):
+    pass

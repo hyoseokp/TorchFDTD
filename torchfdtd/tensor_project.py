@@ -3,6 +3,8 @@ import math
 import numpy as np
 import torch
 
+from ._compat_simulation import build_adapter
+
 
 def uses_tensor(project):
     active={s.material for s in project.structures if s.enabled}
@@ -54,7 +56,8 @@ class TensorProject:
         remaining=None if tensor_budget_bytes is None else tensor_budget_bytes-self.adapter_bytes
         if remaining is not None and remaining<=0:raise ValueError('Tensor adapter preparation exceeds tensor budget.')
         options=AdjointOptions(checkpoints=checkpoints,resident_budget_bytes=remaining,backward_kernel='torch')
-        self.simulation=TensorDielectricSimulation(self.project,options,cpml_background_epsilon=self.project.region.background_index**2)
+        self.simulation=build_adapter(TensorDielectricSimulation, self.project, options,
+                                      cpml_background_epsilon=self.project.region.background_index**2)
         self._fingerprint=self.project.model_dump_json()
         self._ownership=None
         self._admit()

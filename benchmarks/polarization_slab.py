@@ -3,7 +3,7 @@ import argparse,json,math,time
 from pathlib import Path
 import torch
 from torchfdtd import (Project,Region,Source,Structure,FieldMonitor,BoundaryFace,Boundaries,
-    AdjointOptions,DifferentiablePlaneSimulation,calibrate_plane_polarization,mix_plane_fields)
+    AdjointOptions,DifferentiableSimulation,calibrate_plane_polarization,mix_plane_fields)
 from torchfdtd.solver import voxelize,C0
 
 
@@ -23,7 +23,8 @@ def main():
     frequency=[C0/(wavelength*1e-6)];models=[]
     for component in ('Ex','Ey'):
         p=base.model_copy(deep=True);p.sources[0].component=component
-        models.append(DifferentiablePlaneSimulation(p,AdjointOptions(checkpoints=4,backward_kernel='torch')))
+        models.append(DifferentiableSimulation(p,AdjointOptions(checkpoints=4,backward_kernel='torch'),
+                                                observation='plane'))
     started=time.perf_counter()
     with torch.no_grad():refs=[model(torch.ones_like(mask),frequency) for model in models]
     pvec=torch.tensor([math.cos(theta)*math.cos(phi),math.cos(theta)*math.sin(phi)],device='cuda',dtype=torch.float64)

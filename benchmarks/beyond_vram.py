@@ -18,7 +18,7 @@ import psutil
 import torch
 import torchfdtd
 from torchfdtd import (Region, Project, Source, Monitor, BoundaryFace,
-    StreamedSimulation, StreamedAdjointOptions, DifferentiableSimulation,
+    StreamedAdjointOptions, DifferentiableSimulation,
     estimate_streamed_memory)
 
 
@@ -165,7 +165,7 @@ def main(argv=None):
         streamed_restart.RestartJournal.record_backward=record_then_exit
     try:
         epsilon=torch.full(p.region.shape,1.7,dtype=dtype,requires_grad=True)
-        result=StreamedSimulation(p,options)(epsilon)
+        result=DifferentiableSimulation(p,options,execution='streamed')(epsilon)
         record.update(stage='forward_complete',forward_seconds=time.perf_counter()-started,
             signals_real=result.signals.detach().real.tolist(),
             signals_imag=result.signals.detach().imag.tolist() if result.signals.is_complex() else None,

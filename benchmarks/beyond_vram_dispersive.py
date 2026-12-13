@@ -16,7 +16,7 @@ import psutil
 import torch
 import torchfdtd
 from torchfdtd import (Region, Project, Source, Monitor, BoundaryFace,
-    DispersiveSimulation, AdjointOptions, StreamedDispersiveSimulation,
+    DifferentiableSimulation, AdjointOptions,
     StreamedAdjointOptions, estimate_streamed_dispersive_memory)
 
 
@@ -80,17 +80,19 @@ def main():
     save()
     print(json.dumps({k:record[k] for k in ('stage','grid','eh_bytes','pq_bytes','reservation')}),flush=True)
     if not args.execute:return
-    def material(epsilon,variables):
-        return epsilon, variables[:1]*1e30, variables[1]*1e15, variables[2]*1e15
+    def rates(variables):
+        return variables[:1]*1e30, variables[1]*1e15, variables[2]*1e15
     # >2*T cells separate source and observation from the oracle CPML.
     # Material recurrence is pointwise and does not widen this dependency cone.
     small = project((56,56,56));small.region.memory_mode='resident';small.region.cuda_kernel='torch'
     eps_ref = torch.full(small.region.shape,1.7,dtype=torch.float64,device='cuda',requires_grad=True)
     theta_ref = torch.tensor([.8,1.4,.15],dtype=torch.float64,device='cuda',requires_grad=True)
-    oracle = DispersiveSimulation(small,AdjointOptions(checkpoints=2,backward_kernel='torch'))(*material(eps_ref,theta_ref))
+    reference = DifferentiableSimulation(small, AdjointOptions(checkpoints=2, backward_kernel='torch'),
+                                         material='ade')
+    oracle = reference(eps_ref, ade=rates(theta_ref))
     grad_ref,rate_ref = torch.autograd.grad(oracle.signals.abs().square().sum(),(eps_ref,theta_ref))
     expected_signals=oracle.signals.detach().cpu();expected_gradient=grad_ref.cpu();expected_rates=rate_ref.cpu()
-    del oracle,grad_ref,rate_ref,eps_ref,theta_ref
+    del reference,oracle,grad_ref,rate_ref,eps_ref,theta_ref
     gc.collect();torch.cuda.empty_cache();torch.cuda.synchronize()
     process=psutil.Process();stop=threading.Event();peak=[process.memory_info().rss]
     def sample():
@@ -100,7 +102,7 @@ def main():
     try:
         epsilon=torch.full(p.region.shape,1.7,dtype=torch.float64,requires_grad=True)
         theta=torch.tensor([.8,1.4,.15],dtype=torch.float64,requires_grad=True)
-        result=StreamedDispersiveSimulation(p,options)(*material(epsilon,theta))
+        result=DifferentiableSimulation(p,options,execution='streamed',material='ade')(epsilon,ade=rates(theta))
         torch.testing.assert_close(result.signals,expected_signals,rtol=1e-10,atol=1e-12)
         record.update(stage='forward_complete',forward_seconds=time.perf_counter()-started,report=result.report)
         save();print('ADE forward complete, beginning VJP',flush=True)

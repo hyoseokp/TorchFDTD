@@ -21,6 +21,7 @@ from benchmarks.provenance import git_revision
 
 OUTPUT = Path(__file__).with_suffix('.json')
 PATHS = [Path(__file__), *[ROOT/'torchfdtd'/name for name in (
+    'differentiable.py', '_simulation.py', 'adjoint_planes.py',
     'recorded_execution.py', 'execution_tuning.py', 'adjoint_batch.py',
     'periodic_adjoint.py', 'density_layer.py', 'reversible_cpml.py',
     'reversible_cpml_planes.py', 'reversible_cpml_memory.py', 'reversible_trace.py',

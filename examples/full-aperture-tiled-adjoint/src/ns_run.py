@@ -186,7 +186,8 @@ def unit_fwd(u, Dg, keep=False):
             before = torch.cuda.memory_allocated(dev)
             with torch.no_grad(): leaf = tile_q(Dg, i0, j0)
             leaf.requires_grad_(True)
-            a, b, pts = ns_solve(leaf, u[0], pol, ADJ_KEEP); KEEP.store(u, leaf, a, b, pts, before)
+            a, b, pts = ns_solve(leaf, u[0], pol, KEEP.options(ADJ_KEEP))
+            KEEP.store(u, leaf, a, b, pts, before)
             return torch.view_as_real(torch.stack([a.detach(), b.detach()])).contiguous(), pts.contiguous()
     with torch.no_grad():
         try: a, b, pts = ns_solve(tile_q(Dg, i0, j0), u[0], pol)

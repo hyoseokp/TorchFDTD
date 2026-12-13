@@ -20,8 +20,9 @@ import torch
 
 from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion, _slice, FaceCurl, face_slices, face_index,
                          material_shape)
+from ._compat_simulation import simulation_name
 from .models import Project
-from .plan import check_snapshot, project_snapshot
+from .plan import PlanInvalidated, check_snapshot, project_snapshot
 from .adjoint_run import binomial_reverse, drain, forward_steps
 from .solver import field_axes, index_at, _operator_fit, _check_operator_inputs
 
@@ -650,11 +651,21 @@ class _FDTD(torch.autograd.Function):
 
 
 class DifferentiableSimulation(torch.nn.Module):
-    """Torch-native epsilon-to-point-signal operation with a discrete adjoint.
+    """Bind a fixed Cartesian experiment and its first-order discrete adjoint.
 
-    Epsilon has shape (Nx,Ny,Nz), or (Nx,Ny,Nz,3) for diagonal Yee values.
-    Geometry uses the existing micrometre convention. This is an experimental
-    fixed-mesh design API, not a claim that every forward feature differentiates.
+    By default, pass a scalar (Nx,Ny,Nz) or diagonal (Nx,Ny,Nz,3)
+    Yee permittivity to obtain point signals. Use observation="plane"
+    with explicit frequency_hz for interpolated fields, or .spectrum()
+    for point DFTs. Lengths are in micrometres.
+
+    Choose execution="resident", "streamed" or "tiled" and a compatible
+    gradient="checkpoint", "reverse" or "graph". Typed options may
+    supply the schedule. A tile_plan supplies the overlapping crops.
+    For material="ade" or "tensor_ade", pass epsilon infinity and
+    ade=(strength, omega0, gamma). Use material="tensor" for dielectric
+    node tensors, or "geometry" and "density" for streamed packets.
+    Supply waveforms for additive soft drives. Each supported input's
+    requires_grad determines whether its derivative is requested.
 
     With a ``decomposition`` (torchfdtd.domain_decomposition.SlabDecomposition)
     every rank passes only its owned epsilon rows and receives the complete
@@ -671,52 +682,72 @@ class DifferentiableSimulation(torch.nn.Module):
     """
     _explicit_dispersive_parameters = False
 
-    def __init__(self, project, options: AdjointOptions | None = None, *, decomposition=None,
-                 operator="yee", fit=None, wave=None, polarization="x", taper=None, chunk=32, engine="torch"):
+    def __init__(self, project, options=None, *, operator="yee", fit=None, execution=None,
+                 gradient=None, observation=None, material=None, decomposition=None,
+                 quadrature_counts=None, launch=None, tile_plan=None, cancel=None,
+                 cpml_background_epsilon=None, cpml_material=None, wave=None, polarization="x",
+                 taper=None, chunk=32, engine="torch"):
         super().__init__()
-        self.operator = operator
-        self.fit = _operator_fit(operator, fit)
+        from ._simulation import select
+
+        self._operator = operator
+        self._fit = _operator_fit(operator, fit)
         self._planes = self._plane_options = None
-        plane = operator != "yee" or not isinstance(project, Project)
-        if plane or (options is not None and not isinstance(options, AdjointOptions)):
-            from .hodge import CUDAOptions, HodgeGrid
-            plane = plane or isinstance(options, CUDAOptions)
-            if plane and (decomposition is not None or
-                          (options is not None and not isinstance(options, CUDAOptions))):
-                raise ValueError("Use chunk and CUDAOptions for staggered plane gradients.")
-            self._plane_options = options if plane else None
+        self._requested_gradient = gradient
+        route, resolved, self._driver = select(
+            project, options, operator=operator, execution=execution, gradient=gradient, observation=observation,
+            material=material, decomposition=decomposition, quadrature_counts=quadrature_counts,
+            launch=launch, tile_plan=tile_plan, cancel=cancel, cpml_background_epsilon=cpml_background_epsilon,
+            cpml_material=cpml_material, wave=wave, polarization=polarization, taper=taper, chunk=chunk, engine=engine,
+        )
+        self._route = route
+        self.decomposition = decomposition
+        if self._driver is not None:
+            # Keep one fixed project and one set of observation maps.
+            self.project = tile_plan.project if tile_plan is not None else self._driver.project
+            if resolved is None:
+                base = self._driver.models[0] if tile_plan is not None else self._driver
+                point = base.model if route.observation == "plane" else base
+                resolved = point.options
+            self.options = self._bound_options = resolved
+            self._bound_decomposition = decomposition
+            self._plan_snapshot = getattr(self._driver, "_plan_snapshot", None)
+            if self._plan_snapshot is None:
+                self._plan_snapshot = project_snapshot(self.project)
+            return
+
+        if route.observation == "staggered":
+            from .hodge import HodgeGrid
+            self._plane_options = options
+            self._default_cuda = resolved
             if isinstance(project, HodgeGrid):
                 from .hodge.simulation import _PlaneSchedule
                 if fit is not None and fit != project.fit:
                     raise ValueError("Set the Fit on HodgeGrid only.")
                 if operator == "yee":
                     project = replace(project, fit=project.fit.local())
-                self.fit = project.fit
+                self._fit = project.fit
                 self.project = None
                 self._planes = _PlaneSchedule(project, wave, polarization=polarization, taper=taper,
                                               chunk=chunk, engine=engine)
-                return
-        if not isinstance(project, Project):
-            raise TypeError("Expected a Project or HodgeGrid.")
-        if wave is not None or polarization != "x" or taper is not None or engine != "torch":
-            raise ValueError("A Project supplies the source, taper and backend. Use HodgeGrid for a custom wave.")
-        self.project = Project.model_validate(project.model_dump())
-        if plane:
-            from .hodge.project import project_schedule
-            if operator == "yee":
-                from .hodge import GENERAL
-                self.fit = GENERAL.local(self.project.region.rectangular_courant)
-            self._planes = project_schedule(self.project, self.fit, chunk)
-            self._plan_snapshot = project_snapshot(self.project)
+            else:
+                from .hodge.project import project_schedule
+                self.project = Project.model_validate(project.model_dump())
+                if operator == "yee":
+                    from .hodge import GENERAL
+                    self._fit = GENERAL.local(self.project.region.rectangular_courant)
+                self._planes = project_schedule(self.project, self.fit, chunk)
+                self._plan_snapshot = project_snapshot(self.project)
+            if route.gradient != "checkpoint" and self._planes.engine != "cuda":
+                raise ValueError("Plane reconstruction and graph replay require CUDA.")
             return
-        if chunk != 32:
-            raise ValueError("Use AdjointOptions for Yee checkpointing.")
-        self.options=options or AdjointOptions()
-        self.decomposition=decomposition
+
+        self.project = Project.model_validate(project.model_dump())
+        self.options = resolved or AdjointOptions()
         p=self.project;r=p.region
         if r.interface_method!='staircase':
             raise ValueError('DifferentiableSimulation currently requires staircase coefficients.')
-        reject_pml_dispersion(p,type(self).__name__,self._explicit_dispersive_parameters)
+        reject_pml_dispersion(p,simulation_name(self),self._explicit_dispersive_parameters)
         active={s.material for s in p.structures if s.enabled}
         if not self._explicit_dispersive_parameters and any(m.oscillators and m.name in active for m in p.materials):
             raise ValueError('Dispersive ADE derivatives are not implemented yet.')
@@ -729,10 +760,116 @@ class DifferentiableSimulation(torch.nn.Module):
         # The scene and its realized mesh are fixed here; _run rejects any later change.
         self._plan_snapshot=project_snapshot(self.project)
 
+    @property
+    def operator(self):
+        return self._operator
+
+    @property
+    def fit(self):
+        return self._fit
+
+    @property
+    def execution(self):
+        return self._route.execution
+
+    @property
+    def observation(self):
+        return self._route.observation
+
+    @property
+    def gradient(self):
+        return self._route.gradient
+
+    def _check_driver_project(self):
+        """Specialized drivers can bypass the native point _run check."""
+        if self._driver is not None and self.observation != "endpoints":
+            if self.options is not self._bound_options or self.decomposition is not self._bound_decomposition:
+                raise PlanInvalidated("The adjoint options changed. Rebuild the simulation with the new settings.")
+            bound = self._driver.plan.project if self.execution == "tiled" else self._driver.project
+            if self.project is not bound:
+                raise PlanInvalidated("The project changed. Rebuild the simulation.")
+            check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
+
+    @classmethod
+    def endpoints(cls, nodes_um, faces, *, dt_seconds, sources, observations, device="cpu",
+                  checkpoints=4, tensor_budget_bytes=None, pml_cells=None,
+                  background_epsilon=None, reflection=1e-6):
+        """Bind a packed Cartesian endpoint grid and explicit source waveforms."""
+        from ._simulation import AdjointRoute, fixed
+        from .pmc_simulation import _EndpointSimulation
+        from .pmc_cpml import _EndpointCPMLSimulation
+
+        for value, name in ((dt_seconds, "dt_seconds"), (background_epsilon, "background_epsilon"),
+                            (reflection, "reflection"), (nodes_um, "nodes_um")):
+            fixed(value, name)
+        faces = tuple(tuple(pair) for pair in faces)
+        absorbing = any(str(f).lower() == "pml" for pair in faces for f in pair)
+        opts = dict(dt_seconds=dt_seconds, sources=sources, observations=observations, device=device,
+                    checkpoints=checkpoints, tensor_budget_bytes=tensor_budget_bytes)
+        if absorbing:
+            if pml_cells is None or background_epsilon is None:
+                raise ValueError("PML faces require pml_cells and background_epsilon.")
+            opts.update(pml_cells=pml_cells, background_epsilon=background_epsilon, reflection=reflection)
+        elif pml_cells is not None or background_epsilon is not None or reflection != 1e-6:
+            raise ValueError("CPML parameters require at least one PML face.")
+        model = cls.__new__(cls)
+        torch.nn.Module.__init__(model)
+        model._driver = (_EndpointCPMLSimulation if absorbing else _EndpointSimulation)(nodes_um, faces, **opts)
+        model._route = AdjointRoute("resident", "checkpoint", "endpoints", "endpoint")
+        model._operator = "yee"
+        model.project = model._fit = model._planes = model._plane_options = None
+        return model
+
+    def __getattr__(self, name):
+        """Preserve the selected driver's planning, sampling and reservation helpers."""
+        try:
+            return super().__getattr__(name)
+        except AttributeError:
+            if name.startswith("_"):
+                raise
+            driver = self.__dict__.get("_driver")
+            if driver is None:
+                driver = self.__dict__.get("_modules", {}).get("_driver")
+            if driver is None:
+                raise
+            return getattr(driver, name)
+
+    @property
+    def _waveform_driver(self):
+        from .source_adjoint import _SourceWaveformSimulation
+        if (not self._route.accepts_waveforms or self._explicit_dispersive_parameters
+                or type(self)._run is not DifferentiableSimulation._run):
+            raise ValueError("Source waveforms require resident dielectric checkpoint observations.")
+        if self.decomposition is not None:
+            raise ValueError("Source waveform derivatives do not support decomposition.")
+        point = self
+        if self.observation == "plane":
+            self._check_driver_project()
+            point = self._driver.model
+        # A previous default_waveforms() can outlive the original source
+        # or mesh. Check the live project before returning its cached drive.
+        check_snapshot(point.project, point._plan_snapshot, simulation_name(self))
+        source = self._modules.get("_waveforms")
+        if source is None or source.options is not point.options:
+            self._waveforms = _SourceWaveformSimulation(point.project, point.options)
+        return self._waveforms
+
+    @property
+    def term_layout(self):
+        return self._waveform_driver.term_layout
+
+    def source_times(self, device="cpu"):
+        return self._waveform_driver.source_times(device)
+
+    def default_waveforms(self, device="cpu"):
+        return self._waveform_driver.default_waveforms(device)
+
     @cached_property
     def plan(self):
         """The resolved plan of the fixed project (torchfdtd.plan.resolve_plan), shared with every entry point."""
         from .plan import resolve_plan
+        if self._driver is not None:
+            return self._driver.plan
         if self.project is None:
             raise ValueError("A tensor grid has no Project plan. Use schedule() for its samples.")
         plan = resolve_plan(self.project)
@@ -745,14 +882,27 @@ class DifferentiableSimulation(torch.nn.Module):
     def plan_hash(self):
         return self.plan.plan_hash
 
-    def spectrum(self,epsilon,frequency_hz,*,window=None,block_size=32):
-        """Online DFT with fixed settings and a bounded observation transpose."""
+    def spectrum(self, epsilon, frequency_hz, *, ade=None, waveforms=None, window=None, block_size=32):
+        """Online point DFT with a bounded observation transpose."""
+        from ._simulation import fixed
+        fixed(frequency_hz, "frequency_hz")
+        fixed(window, "window")
         if self._planes is not None:
             raise ValueError("Plane wavelengths are fixed by the grid. Call the module directly.")
+        if self.observation != "point" or self.gradient != "checkpoint":
+            raise ValueError("spectrum() requires checkpointed point observations.")
+        self._check_driver_project()
+        args = self._route.arguments(epsilon, ade)
+        if waveforms is not None:
+            return self._waveform_driver.spectrum(epsilon, waveforms, frequency_hz,
+                                                  window=window, block_size=block_size)
+        if self._driver is not None:
+            return self._driver.spectrum(*args, frequency_hz, window=window, block_size=block_size)
         from .adjoint_spectrum import SpectralObservation
-        spectral=SpectralObservation(epsilon,self.project.region,
-                                     [m.component for m in self.project.monitors if m.enabled],frequency_hz,window,block_size)
-        return self._run(epsilon,spectral)
+        spectral = SpectralObservation(epsilon, self.project.region,
+                                       [m.component for m in self.project.monitors if m.enabled],
+                                       frequency_hz, window, block_size)
+        return self._run(epsilon, spectral)
 
     def schedule(self):
         """Read-only drive, quadrature and CPML samples for a staggered plane solve."""
@@ -760,11 +910,30 @@ class DifferentiableSimulation(torch.nn.Module):
             raise ValueError("schedule() requires a staggered plane operator.")
         return self._planes.schedule()
 
-    def forward(self, epsilon=None, *, metric=None, poles=None, cuda=None):
+    def forward(self, epsilon=None, frequency_hz=None, *, ade=None, waveforms=None, metric=None,
+                poles=None, fixed_epsilon=None, cuda=None, block_size=32, blend="hard"):
+        """Evaluate the selected experiment using the supplied tensors' gradient flags."""
         _check_operator_inputs(self.operator, metric, poles)
+        self._check_driver_project()
+        args = self._route.arguments(epsilon, ade)
+        plane = self.observation == "plane"
+        if plane:
+            from ._simulation import fixed
+            if frequency_hz is None:
+                raise ValueError("Supply frequency_hz for interpolated planes.")
+            fixed(frequency_hz, "frequency_hz")
+        if not plane and (frequency_hz is not None or block_size != 32):
+            raise ValueError("frequency_hz and block_size require interpolated planes or spectrum().")
+        if self.execution != "tiled" and blend != "hard":
+            raise ValueError("blend applies only to tiled planes.")
+        if fixed_epsilon is not None and (self.gradient != "reverse" or self._planes is not None):
+            raise ValueError("fixed_epsilon applies only to a recorded Yee solve.")
+
         if self._planes is not None:
+            if waveforms is not None:
+                raise ValueError("A staggered plane uses the fixed wave supplied with its grid.")
             if self.project is not None:
-                check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+                check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
                 if epsilon is None and metric is None:
                     from .hodge.project import project_edges
                     epsilon = project_edges(self.project, self._planes)
@@ -773,15 +942,43 @@ class DifferentiableSimulation(torch.nn.Module):
                     raise ValueError("Use an empty vacuum project for external material tensors.")
             if cuda is not None and self._plane_options is not None:
                 raise ValueError("Specify the plane schedule once, at construction or at evaluation.")
+            if cuda is not None and self._requested_gradient is not None:
+                from ._simulation import plane_gradient
+                if plane_gradient(cuda) != self._requested_gradient:
+                    raise ValueError("gradient conflicts with CUDAOptions.")
             return self._planes.apply(epsilon=epsilon, metric=metric, poles=poles,
-                                      cuda=self._plane_options if cuda is None else cuda)
+                                      cuda=self._default_cuda if cuda is None else cuda)
         if cuda is not None:
-            raise ValueError("Use AdjointOptions for Yee gradients.")
-        return self._run(epsilon,None)
+            raise ValueError("CUDAOptions require staggered observations. Use AdjointOptions for Yee gradients.")
+        if self.observation == "endpoints":
+            if waveforms is None:
+                raise ValueError("Endpoint observations require waveforms.")
+            return self._driver(epsilon, waveforms)
+        if waveforms is not None:
+            source = self._waveform_driver
+            if plane:
+                from .source_adjoint import _waveform_planes
+                return _waveform_planes(self._driver, source, epsilon, waveforms, frequency_hz,
+                                        block_size=block_size)
+            return source(epsilon, waveforms)
+        if self._driver is None:
+            return self._run(epsilon, None)
+
+        kwargs = {}
+        if self.gradient == "reverse":
+            from .reversible_cpml import ReversibleCPMLOptions
+            if isinstance(self.options, ReversibleCPMLOptions) and fixed_epsilon is None:
+                raise ValueError("Recorded CPML requires fixed_epsilon for the exterior.")
+            kwargs["fixed_epsilon"] = fixed_epsilon
+        if self.execution == "tiled":
+            kwargs["blend"] = blend
+        if plane:
+            return self._driver(*args, frequency_hz, block_size=block_size, **kwargs)
+        return self._driver(*args, **kwargs)
 
     def _run(self,epsilon,spectral,*,system_factory=None,autograd_input=None,
              pole_count=0,material_parameter_elements=0):
-        check_snapshot(self.project,self._plan_snapshot,type(self).__name__)
+        check_snapshot(self.project,self._plan_snapshot,simulation_name(self))
         r=self.project.region
         d=self.decomposition
         from .adjoint_memory import _resident_contract
@@ -847,20 +1044,35 @@ class DifferentiableSimulation(torch.nn.Module):
         if spectral is not None:return spectral.result(signals,report)
         return DifferentiableResult(signals,r.time_step,tuple(m.component for m in self.project.monitors if m.enabled),report)
 
-    def reference(self,epsilon,*,graph_budget_bytes=None):
-        """Small-problem full-autograd oracle. Not the large-simulation path.
-
-        The retained graph is admitted by its estimated memory against free
-        device or host memory. graph_budget_bytes caps it further.
-        """
+    def reference(self, epsilon, *args, ade=None, waveforms=None, graph_budget_bytes=None, **kwargs):
+        """Use the selected small-problem full-autograd oracle, when available."""
+        self._check_driver_project()
         if self._planes is not None:
             raise ValueError("Use engine='torch' with HodgeGrid as the plane reference.")
+        if waveforms is not None:
+            if args or ade is not None or kwargs or self.observation != "point":
+                raise ValueError("The source reference requires epsilon and point waveforms.")
+            return self._waveform_driver.reference(epsilon, waveforms, graph_budget_bytes=graph_budget_bytes)
+        if self._driver is not None:
+            if self.execution != "resident" or self._route.kind not in ("tensor", "tensor_ade", "ade", "modal"):
+                raise ValueError("This layout has no full-autograd reference.")
+            if not hasattr(self._driver, "reference"):
+                raise ValueError("This layout has no full-autograd reference.")
+            if graph_budget_bytes is not None:
+                kwargs["graph_budget_bytes"] = graph_budget_bytes
+            values = self._route.arguments(epsilon, ade) if ade is not None else (epsilon,)
+            return self._driver.reference(*values, *args, **kwargs)
+        if args or ade is not None or kwargs:
+            raise TypeError("The dielectric reference takes epsilon and an optional graph_budget_bytes.")
         from .oracle_memory import admit_oracle,check_oracle_dtype,oracle_graph_bytes,oracle_source_terms
         r=self.project.region
         # The graph runs at epsilon's dtype and the estimate counts the project precision.
         check_oracle_dtype(epsilon,r)
         admit_oracle(oracle_graph_bytes(r,'yee',material_elements=epsilon.numel(),source_terms=oracle_source_terms(self.project)),
                      epsilon.device,graph_budget_bytes)
+        # Preserve the oracle's memory diagnostic for an oversized request.
+        # Reject a changed, otherwise admissible experiment before allocating fields.
+        check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
         system=_System(self.project,epsilon)
         state=tuple(torch.zeros_like(x) for x in system.state())
         signals=[]

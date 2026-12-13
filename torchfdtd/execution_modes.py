@@ -1,8 +1,8 @@
-"""Workbench execution modes: GPU or CPU placement and resident or streamed memory.
+"""Project execution modes shared by the Python API and workbench.
 
 `resolve_execution` turns `Region.execution_mode` into a concrete plan from the
 resources the server reports. Resident scenes keep running through
-`Simulation`. Scenes resolved to a streamed mode run the `StreamedSimulation`
+`Simulation`. Scenes resolved to a streamed mode run the existing
 slab operator forward only, with DRAM or file-backed field banks, point and
 plane monitors as tile observations and one field snapshot at the final step.
 The explicit tiled mode runs the approximate overlapping-tile decomposition of
@@ -185,10 +185,10 @@ def _browser_scene(project):
     p = Project.model_validate(project.model_dump())
     from .tensor_project import uses_tensor
     if uses_tensor(p):
-        raise ValueError('Anisotropic tensor materials stream only through the Python StreamedTensorSimulation API. Run this scene resident.')
+        raise ValueError('Project node tensors require resident execution. To stream a tensor input use DifferentiableSimulation with material="tensor".')
     from .endpoint_native import uses_endpoint
     if uses_endpoint(p.region):
-        raise ValueError('PMC/symmetric faces run resident only in the workbench.')
+        raise ValueError('PMC/symmetric faces require resident execution for project runs.')
     observations = BrowserObservations(p)
     internal = p.model_copy(deep=True)
     internal.region.memory_mode = 'streamed'
@@ -315,7 +315,8 @@ def resolve_execution(project, *, health, scratch, summary=None):
     backend = 'cuda' if r.backend == 'cuda' or (r.backend == 'auto' and health.get('cuda')) else 'cpu'
     cells = math.prod(r.shape)
     record = dict(requested=requested, mode=None, backend=backend, gpu=health.get('gpu') if backend == 'cuda' else None,
-                  cells=cells, reason=None, error=None, warnings=[], scratch_directory=str(scratch),
+                  cells=cells, reason=None, error=None, warnings=[],
+                  scratch_directory=None if scratch is None else str(scratch),
                   policy=None, reservation=None, options=None)
     record['resident'] = resident = _resident_fit(project, summary, backend, health, cells)
     if requested == 'tiled':
@@ -358,6 +359,69 @@ def _choose_streamed(record, storage, candidate, backend):
 DISK_SLOWDOWN = 'measured 1.9 to 2.4 times the DRAM time'
 
 
+def _tile_capacity_error(backend, health, largest):
+    free = health.get('gpu_free_bytes') if backend == 'cuda' else health.get('host_available_bytes')
+    fraction = RESIDENT_DEVICE_FRACTION if backend == 'cuda' else RESIDENT_HOST_FRACTION
+    if free is not None and largest > int(free*fraction):
+        return (f'The largest tile ({_gib(largest)}) exceeds {fraction:.0%} of the free memory '
+                f'({_gib(free)}). Reduce the tile size.')
+    return None
+
+
+def _forward_resources(project, execution):
+    """Admit Python job preparation before building observation or tile maps."""
+    from .solver import admit_planning, preadmission_bytes
+    from .models import RunControl
+    control = project.region.run_control
+    if control.auto_shutoff:
+        raise ValueError(f"{execution} execution needs fixed steps. Disable auto_shutoff.")
+    if control.field_limit is not None and (execution == "streamed" or not control.divergence_check):
+        raise ValueError("field_limit requires resident field checks with divergence_check enabled.")
+    if execution == "streamed" and control.divergence_check:
+        defaults = RunControl()
+        for key in ("growth_limit", "check_interval", "min_steps", "source_tail_amplitude", "after_source_s"):
+            if getattr(control, key) != getattr(defaults, key):
+                raise ValueError(f"Streamed forward jobs cannot apply {key}. Use resident execution for domain checks.")
+    admit_planning(project)
+    health = execution_resources()
+    available = health.get("host_available_bytes")
+    if available is not None and preadmission_bytes(project) > int(available * RESIDENT_HOST_FRACTION):
+        raise ValueError("Project preparation exceeds the host budget for source and monitor maps.")
+    return health
+
+
+def _run_forward_job(project, execution, health, *, scratch, progress, cancel):
+    """Resolve a fresh, explicitly selected project job without starting a server."""
+    # Override only the resolver's placement. Keep the original project
+    # (including any revision hash) on the Simulation and its Result.
+    mode = 'tiled' if execution == 'tiled' else 'streamed_host'
+    if execution == 'streamed' and project.region.execution_mode == 'streamed_disk':
+        mode = 'streamed_disk'
+    region = project.region.model_copy(update={'execution_mode': mode})
+    request = project.model_copy(update={'region': region})
+    resolved = resolve_execution(request, health=health, scratch=scratch)
+    if resolved['error']:
+        raise ValueError(resolved['error'])
+    if resolved['mode'] == 'tiled':
+        error = _tile_capacity_error(resolved['backend'], health, resolved['tiled']['plan']['largest_tile_estimate_bytes'])
+        if error:
+            raise ValueError('Tiling rejected the scene. '+error)
+        result = run_tiled_job(project, resolved, progress=progress, cancel=cancel)
+    else:
+        result = run_streamed_job(project, resolved, progress=progress, cancel=cancel)
+    stats = result.summary
+    if execution == 'streamed':
+        stats['backend'] = resolved['policy']['tile_device']
+        if project.region.run_control.divergence_check:
+            stats['warnings'].append('Streamed execution checks samples and the final slice for non-finite '
+                                     'values. Full-domain divergence diagnostics require resident execution.')
+    for warning in resolved['warnings']:
+        if warning not in stats['warnings']:
+            stats['warnings'].append(warning)
+    stats['estimated_memory_scope'] = 'Whole-device resident reference. See execution for the selected job.'
+    return result
+
+
 def _resolve_auto(project, record, resident, backend, health, scratch):
     """Auto after resident was rejected: DRAM banks, then consented tiles, then refuse.
 
@@ -377,12 +441,10 @@ def _resolve_auto(project, record, resident, backend, health, scratch):
     if r.tiling.allow_approximate:
         tiled = record['tiled'] = _tiled_candidate(project, backend, health)
         if tiled['admitted']:
-            free = health.get('gpu_free_bytes') if backend == 'cuda' else health.get('host_available_bytes')
-            fraction = RESIDENT_DEVICE_FRACTION if backend == 'cuda' else RESIDENT_HOST_FRACTION
-            largest = tiled['plan']['largest_tile_estimate_bytes']
-            if free is not None and largest > int(free*fraction):
+            error = _tile_capacity_error(backend, health, tiled['plan']['largest_tile_estimate_bytes'])
+            if error:
                 tiled['admitted'] = False
-                tiled['reason'] = f'the largest tile ({_gib(largest)}) exceeds {fraction:.0%} of the free memory ({_gib(free)}); reduce the tile size'
+                tiled['reason'] = error
         if tiled['admitted']:
             record.update(mode='tiled', reason=f'resident: {resident["reason"]} -> DRAM banks: {candidate["reason"]} -> approximate tiles (allowed): {tiled["reason"]}')
             record['warnings'].extend(tiled['notes'])
@@ -453,8 +515,8 @@ def _final_snapshot(state, r, width):
 
 
 def run_streamed_job(project, resolution, *, progress=None, cancel=None):
-    """Forward-only streamed execution of a browser job; returns a solver Result."""
-    from .streamed import StreamedAdjointOptions, StreamedSimulation, _reservation, _backing, _StreamedExecution
+    """Execute a forward-only streamed job and return a solver Result."""
+    from .streamed import StreamedAdjointOptions, _StreamedSimulation, _reservation, _backing, _StreamedExecution
     from .spacetime import SlabBlockOperator
     from .solver import Result, estimate, voxelize, field_axes, run_signature
     started = time.perf_counter()
@@ -462,7 +524,7 @@ def run_streamed_job(project, resolution, *, progress=None, cancel=None):
     r = p.region
     options = StreamedAdjointOptions(**resolution['options'])
     internal, observations = _browser_scene(p)
-    StreamedSimulation(internal, options)  # the streamed API's scene contract
+    _StreamedSimulation(internal, options)  # the streamed API's scene contract
     stats = estimate(p)
     eps, counts, _ = voxelize(p, with_ownership=True)
     for obj in p.structures:
@@ -496,11 +558,15 @@ def run_streamed_job(project, resolution, *, progress=None, cancel=None):
         if cancel is not None and cancel.is_set():
             raise _Cancelled()
         report_progress(block, tile, tiles)
+        if cancel is not None and cancel.is_set():
+            raise _Cancelled()
     with torch.no_grad(), _backing(options, report, 'forward') as store:
         operator = execution.operator(host, options, store)
         tiles = math.ceil(r.shape[0]/operator.width)
         state = host.state()
         try:
+            if cancel is not None and cancel.is_set():
+                raise _Cancelled()
             for index in range(blocks):
                 operator.observer = lambda tile, count, block=index+1: tile_started(block, tile+1, count)
                 state, values = operator.forward(epsilon, state, starts[index], starts[index+1]-starts[index])
@@ -509,7 +575,8 @@ def run_streamed_job(project, resolution, *, progress=None, cancel=None):
         except _Cancelled:
             termination = 'cancelled'
         operator.observer = None
-        report_progress(min(blocks, completed//options.temporal_depth), tiles, tiles)
+        if termination != 'cancelled':
+            report_progress(blocks, tiles, tiles)
         snapshot, plane_index, peak = _final_snapshot(state, r, operator.width)
         if operator.workspace is not None:
             report['forward_workspace'] = operator.workspace_report()
@@ -554,6 +621,8 @@ def run_streamed_job(project, resolution, *, progress=None, cancel=None):
 def _tiled_plan(project):
     """Plan the tiles from Region.tiling; returns the plan and the planner's warnings."""
     from .tiled import plan_tiles
+    if project.region.run_control.auto_shutoff:
+        raise ValueError('Tiled projects require fixed steps. Disable auto_shutoff to use the same DFT window on every tile.')
     t = project.region.tiling
     monitors = [m for m in project.monitors if m.enabled and m.kind == 'field']
     normal = monitors[0].normal if len(monitors) == 1 else None
@@ -594,10 +663,9 @@ def _tiled_candidate(project, backend, health):
     report = plan.report
     t = project.region.tiling
     suggestion = report['suggestion']
-    free = health.get('gpu_free_bytes') if backend == 'cuda' else health.get('host_available_bytes')
-    fraction = RESIDENT_DEVICE_FRACTION if backend == 'cuda' else RESIDENT_HOST_FRACTION
-    if free is not None and largest_bytes > int(free*fraction):
-        notes.append(f'The largest tile ({_gib(largest_bytes)}) exceeds {fraction:.0%} of the free memory ({_gib(free)}). Reduce the tile size.')
+    capacity_error = _tile_capacity_error(backend, health, largest_bytes)
+    if capacity_error:
+        notes.append(capacity_error)
     propagation = None
     if t.propagation_um is not None:
         propagation = dict(distance_um=t.propagation_um, index=project.region.background_index, pad=_propagation_pad(plan, t.propagation_um))
@@ -643,7 +711,7 @@ def _relative(values):
 
 
 def run_tiled_job(project, resolution, *, progress=None, cancel=None):
-    """Forward-only overlapping-tile execution of a browser job; returns a solver Result."""
+    """Run overlapping tiles and return a Result only for a complete stitched plane."""
     from .tiled import propagate_plane, run_tiled
     from .solver import Result, estimate
     started = time.perf_counter()
@@ -657,6 +725,13 @@ def run_tiled_job(project, resolution, *, progress=None, cancel=None):
     done, last_step = 0, None
     compute_start = time.perf_counter()
 
+    def check_cancel():
+        # A partial tile has no valid output plane to stitch. Interrupt the
+        # sequential executor at its regular per-step cancellation check.
+        if cancel is not None and cancel.is_set():
+            raise _Cancelled()
+        return False
+
     def tile_progress(data):
         # Simulation.run reports increasing steps within one tile; a step that
         # does not increase means the next tile has started.
@@ -667,9 +742,17 @@ def run_tiled_job(project, resolution, *, progress=None, cancel=None):
         if progress:
             progress(dict(step=done*steps+data['step'], total=tiles*steps, frame=None, elapsed=time.perf_counter()-compute_start,
                           tile=done+1, tiles=tiles, mode='tiled'))
-    stitched = run_tiled(p, plan, backend=resolution['backend'], executor='sequential',
-                         options=dict(progress=tile_progress, cancel=cancel))
-    cancelled = cancel is not None and cancel.is_set()
+        check_cancel()
+
+    try:
+        check_cancel()
+        event = SimpleNamespace(is_set=check_cancel) if cancel is not None else None
+        stitched = run_tiled(p, plan, backend=resolution['backend'], executor='sequential',
+                             options=dict(progress=tile_progress, cancel=event))
+        check_cancel()
+    except _Cancelled:
+        stitched = None
+    cancelled = stitched is None
     seconds = time.perf_counter()-compute_start
     records, frames, labels = [], [], []
     propagation = resolution['tiled']['plan']['propagation']
@@ -685,12 +768,14 @@ def run_tiled_job(project, resolution, *, progress=None, cancel=None):
                                             tiled=dict(plane='angular-spectrum focal plane', **propagation)))
             frames.append(_relative(focal.intensity()[0].numpy()))
             labels.append(dict(label=f'focal plane |E|^2 / peak at {propagation["distance_um"]:g} um', plane='focal'))
-    u_span = float(stitched.u_um[-1]-stitched.u_um[0])+stitched.spacing_um[0]
-    v_span = float(stitched.v_um[-1]-stitched.v_um[0])+stitched.spacing_um[1] if len(stitched.v_um) > 1 else float(r.size[2])
-    for label in labels:
-        label['span_um'] = [u_span, v_span]
-        label['axes'] = list(stitched.axes)
-    report = dict(stitched.report)
+        u_span = float(stitched.u_um[-1]-stitched.u_um[0])+stitched.spacing_um[0]
+        v_span = float(stitched.v_um[-1]-stitched.v_um[0])+stitched.spacing_um[1] if len(stitched.v_um) > 1 else float(r.size[2])
+        for label in labels:
+            label['span_um'] = [u_span, v_span]
+            label['axes'] = list(stitched.axes)
+        report = dict(stitched.report)
+    else:
+        report = dict(tiles=tiles, pairs=[], cancelled=True, execution=dict(method='sequential Simulation.run'))
     # The executor record echoes Simulation.run's keyword arguments; keep the JSON-compatible ones.
     report['execution'] = {**report['execution'], 'options': {k: v for k, v in report['execution'].get('options', {}).items()
                                                               if isinstance(v, (int, float, str, bool)) or v is None}}
@@ -706,7 +791,7 @@ def run_tiled_job(project, resolution, *, progress=None, cancel=None):
                  steps=steps if not cancelled else 0, requested_steps=steps, cancelled=cancelled,
                  termination_reason='cancelled' if cancelled else 'max_steps', auto_shutoff=False, diagnostics=[],
                  diagnostic_seconds=0., diagnostic_backend=None, source_end_s=None, seconds=seconds,
-                 setup_seconds=compute_start-started, mcells_per_second=tile_cells*steps/max(seconds, 1e-9)/1e6,
+                 setup_seconds=compute_start-started, mcells_per_second=0. if cancelled else tile_cells*steps/max(seconds, 1e-9)/1e6,
                  field_peak=peak, field_peak_scope='stitched and focal plane |E|', slice_index=None, slice_position=None,
                  complex_fields=False, complex_display=r.complex_display, material_update='resident tiles',
                  dispersive_samples=0, material_sampling=r.material_sampling,

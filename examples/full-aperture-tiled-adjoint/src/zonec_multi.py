@@ -110,14 +110,14 @@ import fa_keep_trace as _KT                                              # FA_KE
 if _KT.ENABLED: _KT.install()
 _KEEP = _KT.Keeper(dev)
 
-def _keep_model(key, pol):                                                 # the unit's model with the host-trace options of the kept path
+def _keep_model(key, pol, options=ADJ_KEEP):
     global project
     if pol == "x": p, counts = tile_project(*key)
     else:
         p0 = project; project = project_y
         try: p, counts = tile_project(*key)
         finally: project = p0
-    return shared_model(p, counts, 3, ADJ_KEEP)
+    return shared_model(p, counts, 3, options)
 
 def _mp_fwd_unit(unit, keep=False):
     key, pol = unit; i0, j0 = tile_window(*key)
@@ -125,6 +125,9 @@ def _mp_fwd_unit(unit, keep=False):
         global FA_LAST_REPORT
         m = _keep_model(key, pol)
         if _KEEP.admit(_KEEP.reservation(m, FREQ_T), math.prod(shape)):
+            options = _KEEP.options(ADJ_KEEP)
+            if options is not ADJ_KEEP:
+                m = _keep_model(key, pol, options)
             before = torch.cuda.memory_allocated(dev)
             with torch.no_grad(): leaf = rho_tile_of(theta, i0, j0).clone()
             leaf.requires_grad_(True)

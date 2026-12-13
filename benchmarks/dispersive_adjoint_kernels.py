@@ -8,7 +8,7 @@ import statistics
 import time
 
 import torch
-from torchfdtd import (AdjointOptions, BoundaryFace, DispersiveSimulation,
+from torchfdtd import (AdjointOptions, BoundaryFace, DifferentiableSimulation,
                         Monitor, Project, Region, Source)
 
 
@@ -38,7 +38,8 @@ def main():
     models={}
     for name,(forward,backward) in modes.items():
         scene=p.model_copy(deep=True);scene.region.cuda_kernel=forward
-        models[name]=DispersiveSimulation(scene,AdjointOptions(checkpoints=3,backward_kernel=backward))
+        models[name]=DifferentiableSimulation(scene,AdjointOptions(checkpoints=3,backward_kernel=backward),
+                                             material='ade')
     records={name:[] for name in modes}
     reference=None
     tolerance=dict(rtol=2e-4,atol=3e-6) if dtype==torch.float32 else dict(rtol=2e-9,atol=2e-11)
@@ -46,7 +47,7 @@ def main():
         nonlocal reference
         gc.collect();torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
         start=time.perf_counter()
-        result=models[name](epsilon,poles[:2]*1e30,poles[2:4]*1e15,poles[4]*1e15)
+        result=models[name](epsilon,ade=(poles[:2]*1e30,poles[2:4]*1e15,poles[4]*1e15))
         loss=result.signals.abs().square().sum()
         gradients=torch.autograd.grad(loss,(epsilon,poles))
         torch.cuda.synchronize()

@@ -4,11 +4,12 @@ from functools import partial
 import hashlib
 import json
 
-from .adjoint_planes import DifferentiablePlaneSimulation
+from ._compat_simulation import build_adapter, legacy_simulation
+from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
 from .reversible_cpml import ReversibleCPMLOptions, ReversibleCPMLSimulation
 
 
-class ReversibleCPMLPlaneSimulation(DifferentiablePlaneSimulation):
+class _ReversibleCPMLPlaneSimulation(_DifferentiablePlaneSimulation):
     """Collocated six-component spectra with an explicit fixed exterior.
 
     Construction builds fixed host quadrature/interpolation maps before plan().
@@ -23,7 +24,7 @@ class ReversibleCPMLPlaneSimulation(DifferentiablePlaneSimulation):
         if options is not None and not isinstance(options, ReversibleCPMLOptions):
             raise ValueError('Recorded CPML planes require ReversibleCPMLOptions.')
         if material is not None:
-            self._resident_model_type = partial(ReversibleCPMLSimulation, material=material)
+            self._resident_model_type = partial(build_adapter, ReversibleCPMLSimulation, material=material)
             self._resident_model_type._explicit_dispersive_parameters = True
         super().__init__(project, options, quadrature_counts=quadrature_counts, decomposition=decomposition)
         self._material_snapshot = None if self.model.material is None else self.model.material.model_dump(mode='json')
@@ -80,3 +81,8 @@ class ReversibleCPMLPlaneSimulation(DifferentiablePlaneSimulation):
         return _cpml_reversible_reservation(project, self.model.options,
             torch.device(device), interval, material_components=material_components,
             spectral=spectral)
+
+
+@legacy_simulation('(project, options, gradient="reverse", observation="plane")(epsilon, frequency_hz, fixed_epsilon=fixed_epsilon)')
+class ReversibleCPMLPlaneSimulation(_ReversibleCPMLPlaneSimulation, DifferentiablePlaneSimulation):
+    pass

@@ -31,7 +31,7 @@ import numpy as np
 import torch
 
 from torchfdtd import (Project, Region, Structure, Source, Monitor, Material, LorentzPole, Simulation,
-                       Boundaries, BoundaryFace, RunControl)
+                       Boundaries, BoundaryFace, RunControl, DifferentiableSimulation)
 from torchfdtd.materials import pml_cell_mask
 from torchfdtd.run_control import DecayDecision, StateDiagnostics, source_end_time
 
@@ -356,12 +356,11 @@ def manual_loop(system, steps, eps, mask, advance, extra_state):
 
 
 def run_reversible(p):
-    from torchfdtd.reversible import ReversibleSimulation
     from torchfdtd.differentiable import _System
     from torchfdtd.plan import resolve_plan
-    model = ReversibleSimulation(p)
-    project_ = model._snapshot()
-    eps = torch.as_tensor(np.ascontiguousarray(resolve_plan(project_).material.epsilon), dtype=torch.float32)
+    model = DifferentiableSimulation(p, gradient='reverse')
+    project_ = model.project
+    eps = torch.tensor(resolve_plan(project_).material.epsilon, dtype=torch.float32)
     if eps.ndim == 4:
         eps = eps[..., 0].contiguous()
     system = _System(project_, eps, prepare_kernels=False)
@@ -371,14 +370,13 @@ def run_reversible(p):
 
 
 def run_streamed(p):
-    from torchfdtd import StreamedSimulation, StreamedAdjointOptions
+    from torchfdtd import StreamedAdjointOptions
     from torchfdtd.differentiable import _System
     from torchfdtd.spacetime import SlabBlockOperator
-    from torchfdtd.plan import resolve_plan
     options = StreamedAdjointOptions(device='cpu', slab_width=40, temporal_depth=10)
-    model = StreamedSimulation(p, options)
+    model = DifferentiableSimulation(p, options, execution='streamed')
     r = model.project.region
-    eps = torch.as_tensor(np.ascontiguousarray(resolve_plan(model.project).material.epsilon), dtype=torch.float64)
+    eps = torch.tensor(model.plan.material.epsilon, dtype=torch.float64)
     host = _System(model.project, eps, prepare_updates=False)
     operator = SlabBlockOperator(host, options.slab_width, 'cpu')
     state = operator.new_state()
@@ -401,20 +399,21 @@ def run_streamed(p):
 
 
 def run_tensor(tensor_name, p):
-    from torchfdtd.anisotropy import TensorDielectricSimulation, _TensorSystem
+    from torchfdtd.anisotropy import _TensorSystem
     values = TENSORS[tensor_name]
     r = p.region
-    model = TensorDielectricSimulation(p, cpml_material='tensor')
+    # Inspect the admitted state after each step, including all CPML auxiliaries.
+    model = DifferentiableSimulation(p, material='tensor', cpml_material='tensor')
     epsilon = torch.eye(3, dtype=torch.float32).expand(r.shape+(3, 3)).clone()
     axes = [torch.as_tensor(np.array(v[:-1]), dtype=torch.float32) for v in r.mesh_nodes]
     inside = (axes[0].abs() <= .4)[:, None, None].expand(r.shape)
     epsilon[inside] = torch.diag(torch.tensor(values, dtype=torch.float32))
-    model._validate_input_shape(epsilon)
+    model._driver._validate_input_shape(epsilon)
     try:
         with torch.no_grad():
-            model._validate_epsilon(epsilon)
+            model._driver._validate_epsilon(epsilon)
     except ValueError as exc:
-        return [], dict(termination='rejected', engine='TensorDielectricSimulation admission'), f'ValueError: {exc}'
+        return [], dict(termination='rejected', engine='DifferentiableSimulation tensor admission'), f'ValueError: {exc}'
     with torch.no_grad():
         system = _TensorSystem(p.model_copy(deep=True), epsilon, None, fixed_collar=False)
         mask = ~pml_cell_mask(r, r.shape)
@@ -532,7 +531,8 @@ def environment():
 
 def source_hashes():
     names = ('benchmarks/stability_sweep.py', 'torchfdtd/run_control.py', 'torchfdtd/materials.py', 'torchfdtd/boundaries.py',
-             'torchfdtd/solver.py', 'torchfdtd/differentiable.py', 'torchfdtd/spacetime.py', 'torchfdtd/anisotropy.py',
+             'torchfdtd/solver.py', 'torchfdtd/differentiable.py', 'torchfdtd/_simulation.py',
+             'torchfdtd/reversible.py', 'torchfdtd/streamed.py', 'torchfdtd/spacetime.py', 'torchfdtd/anisotropy.py',
              'torchfdtd/tensor_batch.py', 'torchfdtd/endpoint_native.py')
     return {name: hashlib.sha256((ROOT/name).read_bytes()).hexdigest() for name in names}
 

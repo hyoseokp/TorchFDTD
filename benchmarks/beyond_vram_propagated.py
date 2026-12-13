@@ -27,6 +27,7 @@ import platform
 import sys
 import threading
 import time
+import weakref
 
 import numpy as np
 import psutil
@@ -165,24 +166,29 @@ class _EnergySpectrum:
 
 
 def energy_plane_model(project, options):
-    """DifferentiablePlaneSimulation whose spectral observation also records the sample energy history."""
-    from torchfdtd import DifferentiablePlaneSimulation
+    """Record sample energy on the same plane observations as the timed VJP."""
+    from torchfdtd import DifferentiableSimulation
     from torchfdtd.adjoint_planes import _PlaneSpectrum
 
     class EnergyPlaneSpectrum(_EnergySpectrum, _PlaneSpectrum):
         pass
 
-    class EnergyPlaneSimulation(DifferentiablePlaneSimulation):
-        def _spectral(self, epsilon, frequency_hz, block_size):
-            points = sum(len(plan['weights']) for _, _, plan, _ in self.plans)
-            maps = sum(i.nbytes+w.nbytes for _, _, _, entries in self.plans for i, w in entries)
-            spectral = EnergyPlaneSpectrum(epsilon, self.project.region, self.components, frequency_hz,
-                                           block_size=block_size, points=points, maps=maps)
-            spectral.observers = self.observers
-            spectral.energy_history = torch.zeros(self.project.region.steps, dtype=torch.float64)
-            self.last_spectral = spectral
-            return spectral
-    return EnergyPlaneSimulation(project, options)
+    model = DifferentiableSimulation(project, options, observation='plane')
+    # Install the probe on this driver only. A weak reference lets its maps
+    # be released immediately between capacity measurements.
+    plane = weakref.proxy(model._driver)
+    def energy_spectrum(epsilon, frequency_hz, block_size):
+        points = sum(len(plan['weights']) for _, _, plan, _ in plane.plans)
+        maps = sum(i.nbytes+w.nbytes for _, _, _, entries in plane.plans for i, w in entries)
+        spectral = EnergyPlaneSpectrum(epsilon, plane.project.region, plane.components, frequency_hz,
+                                       block_size=block_size, points=points, maps=maps)
+        spectral.observers = plane.observers
+        spectral.energy_history = torch.zeros(plane.project.region.steps, dtype=torch.float64)
+        plane.last_spectral = spectral
+        return spectral
+
+    model._driver._spectral = energy_spectrum
+    return model
 
 
 def objective(plane, spec):
@@ -315,7 +321,7 @@ def plane_reservation(plane, spec, options):
     """
     from torchfdtd.streamed import _reservation
     meta = torch.empty(plane.model.project.region.shape, dtype=torch.float32, device='meta')
-    spectral = plane._spectral(torch.empty((), dtype=torch.float32), spec['frequencies_hz'], 32)
+    spectral = plane._driver._spectral(torch.empty((), dtype=torch.float32), spec['frequencies_hz'], 32)
     reservation = _reservation(plane.model.project, meta, options, spectral)
     reservation.update(spectral.reservation(min(options.temporal_depth, spec['project'].region.steps)))
     reservation['plane_layout_reservation_bytes'] = plane.layout_reservation_bytes

@@ -4,6 +4,7 @@ import math
 
 import torch
 
+from ._compat_simulation import build_adapter
 from .adjoint_memory import estimate_adjoint_memory
 from .differentiable import AdjointOptions, DifferentiableSimulation
 from .memory_profile import host_memory
@@ -70,7 +71,7 @@ class AdjointExecutionPolicy:
         if dispersive:
             from .streamed_dispersive import StreamedDispersiveSimulation
             model=StreamedDispersiveSimulation
-        return model(project,_streamed_options(self))
+        return build_adapter(model, project, _streamed_options(self))
 
 
 def _streamed_options(policy):
@@ -174,7 +175,7 @@ class _ResidentFromHost(torch.nn.Module):
         if dispersive:
             from .dispersive_adjoint import DispersiveSimulation
             model=DispersiveSimulation
-        self.model=model(self.project,policy.resident)
+        self.model=build_adapter(model, self.project, policy.resident)
 
     def _run(self,values,frequency_hz=None,window=None,block_size=32):
         values=_host_design(self.project,values,self.dispersive)

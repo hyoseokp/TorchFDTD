@@ -10,7 +10,7 @@ import statistics
 import time
 
 import torch
-from torchfdtd import FieldMonitor, Project, Region, ReversibleCPMLOptions, ReversibleCPMLPlaneSimulation, Source
+from torchfdtd import FieldMonitor, Project, Region, ReversibleCPMLOptions, DifferentiableSimulation, Source
 from torchfdtd.solver import field_axes
 
 
@@ -50,9 +50,10 @@ def run(nx=192, steps=512, repeats=15, diagonal=True, complex_fields=False, quad
     fixed = torch.ones((*region.shape, 3) if diagonal else region.shape, device=device)
     base = fixed.clone()
     base[nx//4:3*nx//4, nx//4:3*nx//4, 46:81] = (torch.tensor([2.1, 2.25, 2.4], device=device) if diagonal else 2.25)
-    model = ReversibleCPMLPlaneSimulation(project,
+    model = DifferentiableSimulation(project,
         ReversibleCPMLOptions(interior_z=(45, 81), resident_budget_bytes=9*1024**3,
-                              diagnostic_chunk_elements=1 << 24), quadrature_counts={'output': (quadrature, quadrature)})
+                              diagnostic_chunk_elements=1 << 24), gradient='reverse', observation='plane',
+        quadrature_counts={'output': (quadrature, quadrature)})
     frequency = [299792458./(.98e-6)]
     modes = ('baseline', 'observations')
     rows = {mode: [] for mode in modes}
@@ -117,7 +118,8 @@ if __name__ == '__main__':
         parser.error('Use nx >= 16, steps >= 128, repeats >= 5 and 1 <= quadrature <= nx.')
     cases = [run(nx, args.steps, args.repeats, not args.scalar, args.complex, args.quadrature) for nx in args.nx]
     root = Path(__file__).resolve().parents[1]
-    paths = ['torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
+    paths = ['torchfdtd/differentiable.py', 'torchfdtd/_simulation.py', 'torchfdtd/reversible_cpml_planes.py',
+             'torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
              'torchfdtd/recorded_observations.py', 'torchfdtd/reversible_cpml_memory.py',
              'benchmarks/recorded_cpml_dispatch_perf.py']
     result = {'device': torch.cuda.get_device_name(0), 'torch_version': torch.__version__,

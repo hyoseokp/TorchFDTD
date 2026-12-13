@@ -20,7 +20,7 @@ import torchfdtd
 import torch
 
 from torchfdtd import (FieldMonitor, Project, Region, ReversibleCPMLOptions,
-                       ReversibleCPMLPlaneSimulation, Source)
+                       DifferentiableSimulation, Source)
 import torchfdtd.reversible_cpml_kernels as kernels
 from torchfdtd.solver import field_axes
 
@@ -74,10 +74,10 @@ def run(nx=256, steps=192, repeats=5):
     base[nx//4:3*nx//4, nx//4:3*nx//4, 46:81] = torch.tensor([2.1, 2.25, 2.4], device=device)
     frequency = [299792458./(.98e-6)]
     modes = ('split', 'fused', 'fused_interval')
-    models = {mode: ReversibleCPMLPlaneSimulation(project,
+    models = {mode: DifferentiableSimulation(project,
         ReversibleCPMLOptions(interior_z=cut if mode == 'fused_interval' else None,
             resident_budget_bytes=8*1024**3, diagnostic_chunk_elements=1 << 24),
-        quadrature_counts={'output': (8, 8)})
+        gradient='reverse', observation='plane', quadrature_counts={'output': (8, 8)})
         for mode in modes}
     samples = {mode: [] for mode in modes}
     retained = {}
@@ -124,7 +124,8 @@ def run(nx=256, steps=192, repeats=5):
     assert all(row['reconstruction_relative_l2'] < 1e-4 for rows in samples.values() for row in rows)
     medians = {mode: statistics.median(row['seconds'] for row in rows) for mode, rows in samples.items()}
     root = Path(__file__).resolve().parents[1]
-    paths = ['torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
+    paths = ['torchfdtd/differentiable.py', 'torchfdtd/_simulation.py',
+             'torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
              'torchfdtd/reversible_cpml_planes.py', 'benchmarks/reversible_cpml_kernel_perf.py']
     return dict(kind='recorded_cpml_kernel_comparison', device=torch.cuda.get_device_name(device),
         torch_version=torch.__version__, cuda_version=torch.version.cuda, shape=list(region.shape),

@@ -35,6 +35,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(ROOT))
 import examples.design_metagrating as dm  # noqa: E402
+from torchfdtd import AdjointOptions, DifferentiableSimulation  # noqa: E402
 from torchfdtd.adjoint_planes import COMPONENTS  # noqa: E402
 from torchfdtd.field_monitors import interpolation_map  # noqa: E402
 from torchfdtd.models import Project  # noqa: E402
@@ -119,8 +120,8 @@ def energy_balance(mesh_um, steps, densities):
     project.monitors.append(dm.FieldMonitor(id='reflected', normal='z', size=(dm.PERIOD_UM, dm.SLAB_UM, 0),
                                             center=(0, 0, REFLECTION_Z_UM)))
     quad = forward_quadrature(mesh_um)
-    model = dm.DifferentiablePlaneSimulation(project, dm.AdjointOptions(checkpoints=4),
-                                             quadrature_counts={'transmitted': quad, 'reflected': quad})
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), observation='plane',
+                                     quadrature_counts={'transmitted': quad, 'reflected': quad})
     out = {}
     with torch.no_grad():
         ref = model(torch.ones(project.region.shape+(3,)), FREQUENCIES_HZ)
@@ -149,7 +150,7 @@ def field_maps(steps, densities):
     """Complex DFT fields at 1.0 um on the x-z plane (y=0), plus the transmitted-plane orders."""
     started = time.perf_counter()
     project = field_project(steps)
-    model = dm.DifferentiablePlaneSimulation(project, dm.AdjointOptions(checkpoints=4), quadrature_counts={
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), observation='plane', quadrature_counts={
         'transmitted': forward_quadrature(FINE['mesh_um']), 'xz': (FIELD_NX, FIELD_NZ)})
     f0 = [dm.C0/(dm.WAVELENGTH_UM*1e-6)]
     region = model.project.region
@@ -462,7 +463,7 @@ def main():
             method='GratingForward with the module frequency list replaced by these 41 frequencies for the reference '
                    'and the design runs, efficiencies() = diffraction_efficiency against that matched reference. '
                    'T_total and R_total come from build_project(mesh, steps) plus one extra z-normal plane at '
-                   'z=-0.8 um (DifferentiablePlaneSimulation, normalized_flux, subtract_incident for R).',
+                   'z=-0.8 um (DifferentiableSimulation with plane observations, normalized_flux, subtract_incident for R).',
             coarse=spectra_block('coarse', COARSE, 'design mesh (build_problem forward)'),
             fine=spectra_block('fine', FINE, 'final-evaluation mesh (FineEvaluator forward)'),
             bandwidth_T_plus1=bandwidth,
@@ -481,9 +482,8 @@ def main():
                       dz_um=2*WINDOW_HALF_Z_UM/FIELD_NZ, x_range_um=[float(x3[0]), float(x3[-1])],
                       z_range_um=[float(z[0]), float(z[-1])], points='cell centres of a uniform subdivision; '
                       'fields trilinearly interpolated from the Yee grid (collocated)'),
-            method='DifferentiablePlaneSimulation (the workflow model class) with a y-normal FieldMonitor: frequency-'
-                   'domain (running DFT) plane at 1.0 um, one broadband Gaussian pulse run per design plus one empty-'
-                   'cell reference run for the normalization.',
+            method='DifferentiableSimulation accumulates the 1.0 um DFT on a y-normal FieldMonitor. '
+                   'Each design uses one broadband Gaussian pulse and shares the empty-cell normalization run.',
             project='FineEvaluator settings (25 nm mesh, 16 PML cells = 0.4 um, periodic x/y, Yee material sampling, '
                     'float32, same plane source Ex 1.0 um 1 cycle) with three changes: z span +-2.95 um instead of '
                     '+-1.8 um, source at z=-2.45 um instead of -1.2 um (below the saved window, so the region under '

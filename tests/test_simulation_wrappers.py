@@ -1,5 +1,6 @@
 """The 1.x names retain their signatures, classes and user-level warnings."""
 
+import ast
 from importlib import import_module
 import inspect
 from pathlib import Path
@@ -179,3 +180,22 @@ def test_legacy_tensor_rejects_unrelated_source_parameters():
         model(tensor, waveforms=torch.ones(12, 1))
     with pytest.raises(ValueError, match="waveforms"):
         model.spectrum(tensor, [1e14], waveforms=torch.ones(12, 1))
+
+
+def test_examples_and_benchmarks_use_current_constructors():
+    root = Path(__file__).resolve().parents[1]
+    legacy = {cls.__name__ for cls in SIGNATURES}
+    calls = []
+    for directory in ("examples", "benchmarks"):
+        for path in sorted((root/directory).rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            aliases = {a.asname or a.name for node in ast.walk(tree)
+                       if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[0] == "torchfdtd"
+                       for a in node.names if a.name in legacy}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn = node.func
+                    if ((isinstance(fn, ast.Name) and fn.id in aliases) or
+                            (isinstance(fn, ast.Attribute) and fn.attr in legacy)):
+                        calls.append(f"{path.relative_to(root)}:{node.lineno}")
+    assert not calls, calls

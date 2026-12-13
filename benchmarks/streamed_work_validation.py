@@ -14,7 +14,7 @@ import time
 import torch
 
 from torchfdtd import (BoundaryFace,Monitor,Project,Region,Source,
-    StreamedAdjointOptions,StreamedSimulation,estimate_streamed_work,plan_streamed_work)
+    StreamedAdjointOptions,DifferentiableSimulation,estimate_streamed_work,plan_streamed_work)
 
 
 def scene(shape=(64,32,32)):
@@ -56,7 +56,7 @@ def main():
         for name,policy in (('manual',base),('selected',plan.options)):
             predicted=estimate_streamed_work(project,policy)
             started=time.perf_counter()
-            result=StreamedSimulation(project,policy)(epsilon)
+            result=DifferentiableSimulation(project,policy,execution='streamed')(epsilon)
             gradient,=torch.autograd.grad(result.signals.square().sum(),epsilon)
             elapsed=time.perf_counter()-started
             observed={}

@@ -5,9 +5,9 @@ from pathlib import Path
 import time
 import numpy as np
 import torch
-from torchfdtd import Project, Region, Source, FieldMonitor, AdjointOptions
+from torchfdtd import Project, Region, Source, FieldMonitor, AdjointOptions, DifferentiableSimulation
 from torchfdtd.open_mode_injection import OpenPortOptions, prepare_open_modal_launch
-from torchfdtd.mode_injection import ModeInjectedPlaneSimulation, modal_plane_amplitudes, _profile
+from torchfdtd.mode_injection import modal_plane_amplitudes, _profile
 
 
 def fiber(u, v):
@@ -34,7 +34,7 @@ def run_case(direction='+', device='cuda', cycles=2):
     p = make_case(direction=direction, cycles=cycles)
     launch = prepare_open_modal_launch(p, fiber, options=OpenPortOptions(1.))
     print('prepared fixed open mode', launch.mode.beta_per_um, flush=True)
-    model = ModeInjectedPlaneSimulation(p, launch, AdjointOptions(checkpoints=8))
+    model = DifferentiableSimulation(p, AdjointOptions(checkpoints=8), observation='plane', launch=launch)
     section = np.stack([_profile(launch.epsilon[...,c],launch.mode.normal) for c in range(3)],-1)
     base = torch.tensor(section, device=device).expand(p.region.shape+(3,)).clone()
     with torch.no_grad():

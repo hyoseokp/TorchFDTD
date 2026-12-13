@@ -32,10 +32,8 @@ import psutil
 import torch
 
 from torchfdtd import (Project, Region, Structure, Source, Monitor, FieldMonitor, Material, Boundaries, BoundaryFace,
-                       AdjointOptions, DifferentiableSimulation, DifferentiablePlaneSimulation, DispersiveSimulation,
-                       StreamedSimulation, StreamedAdjointOptions, PlaneReferenceCache, tensor_from_project)
-from torchfdtd.reversible import ReversibleSimulation
-from torchfdtd.source_adjoint import SourceWaveformSimulation
+                       AdjointOptions, DifferentiableSimulation, StreamedAdjointOptions,
+                       PlaneReferenceCache, tensor_from_project)
 
 ROOT = Path(__file__).resolve().parents[1]
 CASE = ROOT/'docs'/'validation'/'cases'/'ADJOINT_LEAK_SOAK.json'
@@ -92,7 +90,7 @@ def differentiable(kernel):
 def plane(device):
     p = grid_2d(monitors=[FieldMonitor(center=(.6, 0, 0), size=(0, 1.2, 1.), normal='x', downsample=2),
                           FieldMonitor(center=(1.1, .1, 0), size=(0, 1., 1.), normal='x', downsample=2)])
-    model = DifferentiablePlaneSimulation(p, AdjointOptions(checkpoints=3))
+    model = DifferentiableSimulation(p, AdjointOptions(checkpoints=3), observation='plane')
     eps = epsilon_parameter(p.region.shape, device, torch.float32)
     frequency = torch.tensor([2.1e14, 2.6e14], device=device, dtype=torch.float32)
     def loss():
@@ -104,20 +102,20 @@ def plane(device):
 def reversible(device):
     faces = {f'{a}_{s}': BoundaryFace(kind='periodic') for a in 'xyz' for s in ('min', 'max')}
     p = grid_3d(faces=faces)
-    model = ReversibleSimulation(p)
+    model = DifferentiableSimulation(p, gradient='reverse')
     eps = torch.nn.Parameter(torch.full(p.region.shape, 1.8, device=device, dtype=torch.float32).contiguous())
     return model, [eps], lambda: model(eps).signals.square().mean(), lambda: clamp_epsilon(eps)
 
 
 def dispersive(device):
     p = grid_2d()
-    model = DispersiveSimulation(p, AdjointOptions(checkpoints=2))
+    model = DifferentiableSimulation(p, AdjointOptions(checkpoints=2), material='ade')
     eps = epsilon_parameter(p.region.shape, device, torch.float32)
     strength = torch.nn.Parameter(torch.tensor([.8, .4], device=device))
     omega = torch.nn.Parameter(torch.tensor([0., 1.7], device=device))
     gamma = torch.nn.Parameter(torch.tensor([.2, .3], device=device))
     def loss():
-        return model(eps, strength*1e30, omega*1e15, gamma*1e15).signals.square().mean()
+        return model(eps, ade=(strength*1e30, omega*1e15, gamma*1e15)).signals.square().mean()
     def clamp():
         clamp_epsilon(eps)
         with torch.no_grad():
@@ -144,17 +142,17 @@ def tensor_project(device):
 def streamed(device):
     p = grid_2d()
     options = StreamedAdjointOptions(device=device, slab_width=8, temporal_depth=4, checkpoints=2, state_storage='host')
-    model = StreamedSimulation(p, options)
+    model = DifferentiableSimulation(p, options, execution='streamed')
     eps = epsilon_parameter(p.region.shape, 'cpu', torch.float32)
     return model, [eps], lambda: model(eps).signals.square().mean(), lambda: clamp_epsilon(eps)
 
 
 def source_waveform(device):
     p = grid_2d(sources=[Source(component='Ez', center=(-1., .2, 0), **PULSE), Source(component='Ey', center=(-.8, -.3, 0), **PULSE)])
-    model = SourceWaveformSimulation(p, AdjointOptions(checkpoints=3))
+    model = DifferentiableSimulation(p, AdjointOptions(checkpoints=3))
     eps = epsilon_parameter(p.region.shape, device, torch.float32)
     waves = torch.nn.Parameter(model.default_waveforms(device=device))
-    return model, [eps, waves], lambda: model(eps, waves).signals.square().mean(), lambda: clamp_epsilon(eps)
+    return model, [eps, waves], lambda: model(eps, waveforms=waves).signals.square().mean(), lambda: clamp_epsilon(eps)
 
 
 PATHS = {
@@ -303,7 +301,8 @@ def environment():
 
 
 def source_hashes():
-    names = ('benchmarks/adjoint_leak_soak.py', 'torchfdtd/differentiable.py', 'torchfdtd/adjoint_planes.py', 'torchfdtd/reversible.py',
+    names = ('benchmarks/adjoint_leak_soak.py', 'torchfdtd/differentiable.py', 'torchfdtd/_simulation.py',
+             'torchfdtd/adjoint_run.py', 'torchfdtd/adjoint_planes.py', 'torchfdtd/reversible.py',
              'torchfdtd/dispersive_adjoint.py', 'torchfdtd/cuda_dispersive_adjoint.py', 'torchfdtd/cuda_adjoint.py', 'torchfdtd/cuda_kernels.py',
              'torchfdtd/streamed.py', 'torchfdtd/spacetime.py', 'torchfdtd/tile_workspace.py', 'torchfdtd/source_adjoint.py',
              'torchfdtd/tensor_project.py', 'torchfdtd/anisotropy.py', 'torchfdtd/adjoint_memory.py', 'torchfdtd/reference_cache.py',

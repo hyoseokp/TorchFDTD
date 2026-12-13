@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from torchfdtd import (Project, Region, Source, FieldMonitor, Boundaries, BoundaryFace,
-    AdjointOptions, DifferentiablePlaneSimulation, DifferentiableSolid, smooth_geometry_epsilon)
+    AdjointOptions, DifferentiableSimulation, DifferentiableSolid, smooth_geometry_epsilon)
 from torchfdtd.solver import C0
 
 # Off-grid coordinates so no vertex coincides with a Yee sample at any mesh.
@@ -44,7 +44,7 @@ class Grating:
         self.project = make_project(mesh, precision, duration_fs, pml_um)
         self.width, self.device = width, device
         self.dtype = getattr(torch, precision)
-        self.model = DifferentiablePlaneSimulation(self.project, AdjointOptions(checkpoints=8))
+        self.model = DifferentiableSimulation(self.project, AdjointOptions(checkpoints=8), observation='plane')
         self.frequency = torch.tensor([C0/1.55e-6], device=device, dtype=self.dtype)
         with torch.no_grad():
             self.reference = self.model(torch.ones_like(self.epsilon(self.vertices())), self.frequency)

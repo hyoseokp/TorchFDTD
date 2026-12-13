@@ -100,19 +100,17 @@ def enable(g=None, **kw):
     if g is not None and g.get("pil") is not None: set_pil(g["pil"])
     if CFG["interval"] == "pil" and _PIL is None: raise ValueError("FF_B200_INTERVAL=pil needs the pillar layers: enable(globals()) after `pil` is defined")
     if not _ORIG:
-        _ORIG.update(snapshot=_rc.ReversibleCPMLSimulation._snapshot, run=_rc.ReversibleCPMLSimulation._run,
+        _ORIG.update(snapshot=_rc._ReversibleCPMLSimulation._snapshot, run=_rc._ReversibleCPMLSimulation._run,
                      interior=_rk._InteriorCUDA, undo=_rk.InteriorReconstruction._undo_sources,
                      yee_init=_ck.FusedYeeCUDA.__init__, yee_update=_ck.FusedYeeCUDA.update,
                      adj_init=_ca.FusedAdjointCUDA.__init__, adj_step=_ca.FusedAdjointCUDA.step)
-        _rc.ReversibleCPMLSimulation._snapshot = _snapshot
-        _rc.ReversibleCPMLSimulation._run = _run
+        _rc._ReversibleCPMLSimulation._snapshot = _snapshot
+        _rc._ReversibleCPMLSimulation._run = _run
         _rk._InteriorCUDA = _Interior
         _rk.InteriorReconstruction._undo_sources = _undo_sources
         _ck.FusedYeeCUDA.__init__ = _yee_init; _ck.FusedYeeCUDA.update = _yee_update
         _ca.FusedAdjointCUDA.__init__ = _adj_init; _ca.FusedAdjointCUDA.step = _adj_step
         _ORIG["advance"] = _rc._advance_recorded; _rc._advance_recorded = _advance_recorded
-    if g is not None and callable(g.get("_forward_only")) and g["_forward_only"] is not _forward_only:
-        _ORIG["forward_only"] = (g, g["_forward_only"]); g["_forward_only"] = _forward_only          # ff_opt's no-grad path (phase 2)
     _say(f"enabled: interval {CFG['interval']}{' z %d..%d' % _PIL[:2] if CFG['interval'] == 'pil' else ''}, fuse_eg {int(CFG['fuse_eg'])}, "
          f"hygiene {int(CFG['hygiene'])}, block {CFG['block'] or ('autotune' if CFG['autotune'] else 'default')}, fused_eh {CFG['fused_eh'] or 0}, fused_adj {int(CFG['fused_adj'])}"
          f", fast_obs {int(CFG['fast_obs'])}, adj_fast {int(CFG['adj_fast'])}")
@@ -121,12 +119,11 @@ def enable(g=None, **kw):
 def disable():
     """Restore the vendored methods (objects built while enabled keep their kernels)."""
     if not _ORIG: return
-    _rc.ReversibleCPMLSimulation._snapshot = _ORIG["snapshot"]; _rc.ReversibleCPMLSimulation._run = _ORIG["run"]
+    _rc._ReversibleCPMLSimulation._snapshot = _ORIG["snapshot"]; _rc._ReversibleCPMLSimulation._run = _ORIG["run"]
     _rk._InteriorCUDA = _ORIG["interior"]; _rk.InteriorReconstruction._undo_sources = _ORIG["undo"]
     _ck.FusedYeeCUDA.__init__ = _ORIG["yee_init"]; _ck.FusedYeeCUDA.update = _ORIG["yee_update"]
     _ca.FusedAdjointCUDA.__init__ = _ORIG["adj_init"]; _ca.FusedAdjointCUDA.step = _ORIG["adj_step"]
     _rc._advance_recorded = _ORIG["advance"]
-    if "forward_only" in _ORIG: g, f = _ORIG["forward_only"]; g["_forward_only"] = f
     _ORIG.clear()
 
 
@@ -149,7 +146,7 @@ def _snapshot(self):
 
 
 def _run(self, epsilon, spectral, *, fixed_epsilon):
-    """The current _run (ff_opt's _run_fast or the vendored one), on the full interval when epsilon differs from fixed_epsilon
+    """Run the solver on the full interval when epsilon differs from fixed_epsilon
     on a layer the restricted interval would take from fixed_epsilon."""
     if CFG.get("interval") == "pil" and _PIL is not None and isinstance(epsilon, torch.Tensor) and isinstance(fixed_epsilon, torch.Tensor) \
             and epsilon.shape == fixed_epsilon.shape and epsilon.device == fixed_epsilon.device and epsilon.dim() >= 3:
@@ -240,10 +237,9 @@ def _select(label, source, name, tensors, arrays, count, device, default):
 
 # ---------------- 2+3. reverse interior kernels ----------------
 class _Interior:
-    """Drop-in for reversible_cpml_kernels._InteriorCUDA (real fields). run('h') reverses H, run('e') reverses E, run('g') adds the
-    material VJP. With fuse_eg, run('e') is a no-op and run('g') runs the fused kernel (reverse E + VJP from one curl H); the
-    InteriorReconstruction.step order (h, undo E sources, e, adjoint step, g) then puts the E update after the adjoint step, which
-    reads no primal field. Expression strings are the vendored ones, so the floats are identical."""
+    """Real-field reconstruction. The solver calls run('h') then run('eg').
+    The latter reverses E and adds its material VJP with one curl H when
+    fusion is enabled, or with the two original kernels otherwise."""
 
     def __init__(self, s, a, b, gradient, eb):
         self.s = s; self.cp = prepare_cuda_kernels(); self.a = a; self.b = b
@@ -317,9 +313,10 @@ class _Interior:
                 self.bar_variants[name] = {t.data_ptr(): arrays[:k] + (_ck._direct_cuda_view(self.cp, t),) + arrays[k + 1:] for t in self.adj._b200_one.ebar}
 
     def run(self, name):
-        if self.fuse:
-            if name == 'e': return
-            if name == 'g': name = 'eg'
+        if name == 'eg' and not self.fuse:
+            self.run('e')
+            self.run('g')
+            return
         fn, arrays, _, bs = self.kernels[name]
         if self.adj is not None: arrays = self.bar_variants[name][self.adj.e_bar.data_ptr()]
         dev = self.s.device.index
@@ -735,34 +732,11 @@ def _advance_recorded(system, step, frame, a, b):
             return _ORIG["advance"](system, step, frame, a, b)
         eng = system._b200_eh = _eh_engine(system)
     eng.step(step)
-    frame[0].copy_(eng.E[1 - eng.parity][:, :, b + 1, :2])          # post-E-update, post-injection E at b+1
-    frame[1].copy_(eng.H[eng.parity][:, :, a - 1, :2])              # pre-H-update H at a-1
+    if frame is not None:  # A forward-only call uses the same step without a tape.
+        frame[0].copy_(eng.E[1 - eng.parity][:, :, b + 1, :2])
+        frame[1].copy_(eng.H[eng.parity][:, :, a - 1, :2])
     eng.swap()
     system.current_step = step + 1
-
-
-def _forward_only(epsilon, project, options, interval, report, spectral):
-    """ff_opt._forward_only with the one-pass E+H kernel (same loop, same observation and accumulation order)."""
-    g, orig = _ORIG["forward_only"]
-    if not (CFG.get("fused_eh") and epsilon.is_cuda): return orig(epsilon, project, options, interval, report, spectral)
-    import time
-    system = _rc._System(project, epsilon.detach(), prepare_kernels=False, observation_monitors=None if spectral is None else spectral.observers)
-    if not _eh_eligible(system):
-        del system; return orig(epsilon, project, options, interval, report, spectral)
-    eng = _eh_engine(system)
-    steps = project.region.steps; block_size = steps if spectral is None else spectral.block_size
-    samples = system.grid.E.new_empty((block_size, len(system.monitors))); signals = samples if spectral is None else spectral.zeros()
-    started = time.perf_counter()
-    for step in range(steps):
-        eng.step(step); eng.swap()
-        system.current_step = step + 1
-        row = step % block_size; samples[row] = system.observe(system.state())
-        if spectral is not None and (row + 1 == block_size or step + 1 == steps): spectral.accumulate(signals, samples[:row + 1], step - row)
-    rf = g["_require_finite_once"]
-    rf(signals, 'Forward-only CPML observations became nonfinite.', 0)
-    e, h, *_ = system.state(); rf(e, 'Forward-only E became nonfinite.', 0); rf(h, 'Forward-only H became nonfinite.', 0)
-    torch.cuda.synchronize(epsilon.device); report.update(forward_seconds=time.perf_counter() - started, forward_only=True, fused_eh=True)
-    return signals
 
 
 # ---------------- phase 2 (FF_B200_FUSED_ADJ=1, default off): one-pass adjoint step ----------------

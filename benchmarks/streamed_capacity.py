@@ -8,7 +8,8 @@ import time
 
 import torch
 
-from torchfdtd import Region, Project, Source, Monitor, StreamedSimulation, StreamedAdjointOptions
+from torchfdtd import (Region, Project, Source, Monitor, DifferentiableSimulation,
+                       StreamedAdjointOptions, estimate_streamed_memory)
 
 
 def main():
@@ -32,9 +33,8 @@ def main():
                                  local_checkpoints=args.local_checkpoints,
                                  gpu_budget_bytes=args.gpu_budget_mib*1024**2,host_budget_bytes=args.host_budget_gib*1024**3)
     policies = [base,replace(base,slab_width=2*args.width,temporal_depth=2*args.depth)]
-    from torchfdtd.streamed import _reservation
-    metadata = torch.empty(region.shape,device='meta',dtype=torch.float32)
-    for policy in policies:_reservation(project,metadata,policy)
+    for policy in policies:
+        estimate_streamed_memory(project, policy)
     epsilon = torch.full(region.shape,1.7,dtype=torch.float32,requires_grad=True)
     reference = None
     records = []
@@ -44,7 +44,7 @@ def main():
         torch.cuda.synchronize()
         torch.cuda.reset_peak_memory_stats()
         started = time.perf_counter()
-        result = StreamedSimulation(project,policy)(epsilon)
+        result = DifferentiableSimulation(project,policy,execution='streamed')(epsilon)
         gradient, = torch.autograd.grad(result.signals.square().sum(),epsilon)
         elapsed = time.perf_counter()-started
         assert torch.isfinite(gradient).all() and torch.linalg.vector_norm(gradient)>0

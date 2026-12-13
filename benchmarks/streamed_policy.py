@@ -22,17 +22,24 @@ else:
     from atomic_output import replace_file
 
 from torchfdtd import (AdjointOptions, BoundaryFace, DifferentiableSimulation, Monitor, FieldMonitor, Project,
-                        Region, Source, StreamedAdjointOptions, StreamedSimulation,
-                        DispersiveSimulation, StreamedDispersiveSimulation,
+                        Region, Source, StreamedAdjointOptions,
                         tune_streamed, tune_streamed_dispersive,
                         AdjointExecutionPolicy, tune_adjoint_execution)
 
 
-def evaluate(model, design, region, *, dispersive=False, spectrum=False, planes=False):
+def evaluate(model, design, region, *, dispersive=False, spectrum=False, planes=False, policy=False):
     """Return outputs and VJPs in well-scaled, shared material coordinates."""
-    parameters = (design[0], design[1]*1e30, design[2]*1e15, design[3]*1e15) if dispersive else design
+    # Host adapters returned by AdjointExecutionPolicy.simulation take the
+    # three ADE tensors positionally. The direct solver takes one tuple.
+    parameters, kwargs = design, {}
+    if dispersive:
+        ade = (design[1]*1e30, design[2]*1e15, design[3]*1e15)
+        if policy:
+            parameters = (design[0], *ade)
+        else:
+            parameters, kwargs = (design[0],), dict(ade=ade)
     if planes:
-        output=model(*parameters,frequency_hz=[1.5e14,2e14,2.5e14])
+        output=model(*parameters,frequency_hz=[1.5e14,2e14,2.5e14],**kwargs)
         scale=region.steps*region.time_step
         values=torch.cat([p.fields.reshape(-1) for p in output.values()])/scale
         loss=values.abs().square().sum()
@@ -42,10 +49,10 @@ def evaluate(model, design, region, *, dispersive=False, spectrum=False, planes=
         gradients=torch.autograd.grad(loss,design)
         return SimpleNamespace(report=next(iter(output.values())).report),values.detach(),tuple(g.detach() for g in gradients)
     if spectrum:
-        result = model.spectrum(*parameters, [1.5e14, 2e14, 2.5e14])
+        result = model.spectrum(*parameters, [1.5e14, 2e14, 2.5e14], **kwargs)
         values = result.fields/(region.steps*region.time_step)
     else:
-        result = model(*parameters)
+        result = model(*parameters, **kwargs)
         values = result.signals
     gradients = torch.autograd.grad(values.abs().square().sum(), design)
     return result, values.detach(), tuple(g.detach() for g in gradients)
@@ -209,11 +216,10 @@ def main(argv=None):
         save()
         print(f'Tuning complete: selected {tuning.report["selected_index"]}, resident reference next',flush=True)
         reference_design = tuple(v.detach().to(args.device).requires_grad_() for v in design)
-        resident = DispersiveSimulation if args.dispersive else DifferentiableSimulation
-        if args.planes:
-            from torchfdtd import DifferentiablePlaneSimulation, DispersivePlaneSimulation
-            resident=DispersivePlaneSimulation if args.dispersive else DifferentiablePlaneSimulation
-        reference_model = resident(project,AdjointOptions(backward_kernel='fused' if args.device=='cuda' else 'torch'))
+        material = 'ade' if args.dispersive else None
+        reference_model = DifferentiableSimulation(
+            project, AdjointOptions(backward_kernel='fused' if args.device=='cuda' else 'torch'),
+            material=material, observation='plane' if args.planes else 'point')
         reference_result,values,gradients = evaluate(reference_model,reference_design,region,
             dispersive=args.dispersive,spectrum=args.spectrum,planes=args.planes)
         reference = tuple(t.detach().cpu().clone() for t in (values,*gradients))
@@ -228,9 +234,10 @@ def main(argv=None):
             if args.device=='cuda':
                 torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
             started = time.perf_counter()
-            streamed = StreamedDispersiveSimulation if args.dispersive else StreamedSimulation
-            model = candidates[index].simulation(project,dispersive=args.dispersive) if args.unified else streamed(project,candidates[index])
-            result,values,gradients = evaluate(model,design,region,dispersive=args.dispersive,spectrum=args.spectrum,planes=args.planes)
+            model = (candidates[index].simulation(project, dispersive=args.dispersive) if args.unified else
+                     DifferentiableSimulation(project, candidates[index], execution='streamed', material=material))
+            result,values,gradients = evaluate(model,design,region,dispersive=args.dispersive,
+                spectrum=args.spectrum,planes=args.planes,policy=args.unified)
             if args.device=='cuda':torch.cuda.synchronize()
             elapsed = time.perf_counter()-started
             errors = compare(values,gradients,reference,dtype)

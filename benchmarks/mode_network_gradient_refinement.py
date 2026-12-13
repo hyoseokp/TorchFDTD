@@ -1,7 +1,7 @@
 """Exactly two native FP32 modal-network gradient measurements on local RTX3060.
 
 No old physical case, finite-difference FDTD pair, or existing test is rerun.
-The reporting subclass retains report dictionaries only and changes no solver
+The reporting hook retains report dictionaries only and changes no solver
 operation. Raw measured source bytes are copied to a private .local directory.
 """
 import argparse
@@ -12,11 +12,13 @@ import hashlib
 import json
 from pathlib import Path
 import time
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
 from torchfdtd import AdjointOptions
+from torchfdtd.mode_injection import _ModeInjectedPlaneSimulation
 import torchfdtd.mode_network as network_module
 from torchfdtd.solver import field_axes
 from benchmarks.mode_network_refinement import make, digest, summarize
@@ -32,13 +34,25 @@ def scalar_derivative(function, epsilon=2.6, delta=1e-5):
     return float((objective(function(epsilon+delta))-objective(function(epsilon-delta)))/(2*delta))
 
 
+def report_modal_solves(collect):
+    """Observe the existing calibration and replay calls without changing their factory."""
+    original = _ModeInjectedPlaneSimulation.forward
+
+    def measured(driver, *args, **kwargs):
+        planes = original(driver, *args, **kwargs)
+        collect(driver.launch, next(iter(planes.values())).report)
+        return planes
+
+    return patch.object(_ModeInjectedPlaneSimulation, 'forward', measured)
+
+
 def source_manifest(root):
     names = [
         'benchmarks/mode_network_gradient_refinement.py',
         'benchmarks/mode_network_refinement.py', 'benchmarks/mode_network_slab_oracle.py',
         *['torchfdtd/'+name+'.py' for name in (
             'mode_network', 'mode_injection', 'mode_ports', 'recomputed_batch',
-            'differentiable', 'adjoint_planes', 'adjoint_spectrum', 'adjoint_memory',
+            'differentiable', '_simulation', 'adjoint_run', 'adjoint_planes', 'adjoint_spectrum', 'adjoint_memory',
             'cuda_adjoint', 'cuda_kernels', 'cuda_memory', 'memory_profile',
             'models', 'solver', 'boundaries', 'field_monitors', 'injection', 'waveforms')]]
     raw = {name: (root/name).read_bytes() for name in names}
@@ -74,20 +88,14 @@ def run_mesh(h, device, hashes, manifest_hash):
     preparation_seconds = time.perf_counter()-prepared
     reports = []
     stage = ['network_forward']
-    original = network_module.ModeInjectedPlaneSimulation
-    class ReportingSimulation(original):
-        def forward(self, *args, **kwargs):
-            value = super().forward(*args, **kwargs)
-            report = next(iter(value.values())).report
-            reports.append(dict(stage=stage[0], source_direction=self.launch.direction,
-                                launch_identity=self.launch.identity, report=report))
-            return value
-    network_module.ModeInjectedPlaneSimulation = ReportingSimulation
+    def collect(launch, report):
+        reports.append(dict(stage=stage[0], source_direction=launch.direction,
+                            launch_identity=launch.identity, report=report))
     torch.cuda.reset_peak_memory_stats(device)
     baseline_allocated = torch.cuda.memory_allocated(device)
     baseline_reserved = torch.cuda.memory_reserved(device)
     started = time.perf_counter()
-    try:
+    with report_modal_solves(collect):
         result = network(base+parameter*mask)
         loss = objective(result.s)
         torch.cuda.synchronize(device)
@@ -101,8 +109,6 @@ def run_mesh(h, device, hashes, manifest_hash):
         backward_seconds = time.perf_counter()-reversing
         peak_allocated = torch.cuda.max_memory_allocated(device)
         peak_reserved = torch.cuda.max_memory_reserved(device)
-    finally:
-        network_module.ModeInjectedPlaneSimulation = original
     # Only scalar independent oracle calculations, not finite-difference FDTD.
     exact_discrete = scalar_derivative(lambda value: discrete_slab(h, project.region.time_step, epsilon=value))
     exact_continuum = scalar_derivative(lambda value: continuum_slab(epsilon=value))
@@ -170,7 +176,7 @@ def run(device, output_path):
         objective='Re(S21) + 0.3 Im(S12)', precision='float32',
         scope='Exactly one native network forward/backward per mesh, fixed homogeneous slab epsilon parameter. Matched calibration and per-column recomputation are part of each invocation. No eigenmode or exterior material gradients, no FDTD finite differences, no physical optimization step.',
         checkpoint_scope='Four device restart states per active native launch. Backward reconstructs one launch graph at a time. No full time-autograd graph and no simultaneous launch graphs.',
-        reporting_instrumentation='Benchmark-only subclass retains native result report dictionaries, which the existing adjoint updates during backward. Numerical methods and source files are not modified.',
+        reporting_instrumentation='A scoped probe around the native forward call keeps the report dictionaries updated by the adjoint during backward.',
         source_sha256=hashes, source_manifest_sha256=manifest_hash,
         raw_source_snapshot_directory=snapshot,
         scalar_gradient_record_sha256=hashlib.sha256(previous_bytes).hexdigest(),

@@ -116,7 +116,7 @@ def _yee(steps, device, dimension='3d', precision='float64', boundary='cpml', di
 
 def _ade(steps, device, dimension='3d', precision='float64', boundary='cpml', diag=False, cells=None, poles=1, parameters='P'):
     import torch
-    from torchfdtd import DispersiveSimulation, Monitor, Project, Source
+    from torchfdtd import DifferentiableSimulation, Monitor, Project, Source
     from torchfdtd.oracle_memory import oracle_source_terms
     p = Project(region=_region(steps, dimension, precision, boundary, cells),
                 sources=[Source(center=(-.2, 0, 0), pulse='continuous', wavelength=1.1)],
@@ -132,8 +132,8 @@ def _ade(steps, device, dimension='3d', precision='float64', boundary='cpml', di
         values = torch.linspace(low, high, poles, dtype=dtype).reshape((poles,)+(1,)*(len(pshape)-1))
         return values.expand(pshape).clone().to(device).requires_grad_()
     strength, omega, gamma = rates(.4, .8), rates(0., 1.7), rates(.2, .3)
-    model = DispersiveSimulation(p)
-    run = lambda: model.reference(epsilon, strength*1e30, omega*1e15, gamma*1e15)
+    model = DifferentiableSimulation(p, material='ade')
+    run = lambda: model.reference(epsilon, ade=(strength*1e30, omega*1e15, gamma*1e15))
     extra = dict(pole_count=poles, material_elements=epsilon.numel(), parameter_elements=strength.numel(),
                  source_terms=oracle_source_terms(p))
     return p.region, extra, run, (epsilon, strength, omega, gamma)
@@ -141,8 +141,7 @@ def _ade(steps, device, dimension='3d', precision='float64', boundary='cpml', di
 
 def _tensor_ade(steps, device, precision='float64', boundary='pml', poles=1):
     import torch
-    from torchfdtd import Monitor, Project, Region, Source
-    from torchfdtd.anisotropy_dispersive import TensorDispersiveSimulation
+    from torchfdtd import DifferentiableSimulation, Monitor, Project, Region, Source
     from torchfdtd.oracle_memory import oracle_source_terms
     dtype = torch.float64 if precision == 'float64' else torch.float32
     boundaries = {a+'_'+side: dict(kind=boundary) for a in 'xyz' for side in ('min', 'max')}
@@ -164,11 +163,13 @@ def _tensor_ade(steps, device, precision='float64', boundary='pml', poles=1):
                 ).to(device).requires_grad_()
     omega = torch.linspace(0., 1.7, poles, dtype=dtype, device=device).requires_grad_()
     gamma = torch.linspace(.2, .3, poles, dtype=dtype, device=device).requires_grad_()
-    model = TensorDispersiveSimulation(p)
-    args = lambda: (epsilon, strength*1e30, omega*1e15, gamma*1e15)
+    model = DifferentiableSimulation(p, material='tensor_ade')
+    def rates():
+        return strength*1e30, omega*1e15, gamma*1e15
     with torch.no_grad():
-        _, layout, _ = model._pack(*args())
-    run = lambda: model.reference(*args())
+        # The graph estimate uses the exact Neumann count selected for these rates.
+        _, layout, _ = model._driver._pack(epsilon, *rates())
+    run = lambda: model.reference(epsilon, ade=rates())
     extra = dict(pole_count=poles, iterations=layout.iterations, source_terms=oracle_source_terms(p))
     return p.region, extra, run, (epsilon, strength, omega, gamma)
 
@@ -176,9 +177,8 @@ def _tensor_ade(steps, device, precision='float64', boundary='pml', poles=1):
 def _modal(steps, device):
     import numpy as np
     import torch
-    from torchfdtd import AdjointOptions, FieldMonitor, Project, Region, Source
+    from torchfdtd import AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Source
     from torchfdtd.mode_branches import prepare_aperture_modal_launch
-    from torchfdtd.mode_injection import ModeInjectedPlaneSimulation
     faces = {a+'_'+s: dict(kind='periodic') for a in 'yz' for s in ('min', 'max')}
     r = Region(dimension='3d', size=(2.4, 1.4, .5), mesh=.1, pml_cells=5, steps=steps, material_sampling='yee',
                boundaries=faces, precision='float64')
@@ -191,7 +191,7 @@ def _modal(steps, device):
         axes = [float(r.mesh_nodes[a][0])+(np.arange(r.shape[a])+(.5 if a == c else 0.))*r.axis_steps[a] for a in range(3)]
         out[..., c] = guide(*np.meshgrid(*axes, indexing='ij')[1:])
     epsilon = torch.tensor(out, device=device).requires_grad_()
-    model = ModeInjectedPlaneSimulation(p, launch, AdjointOptions(checkpoints=1))
+    model = DifferentiableSimulation(p, AdjointOptions(checkpoints=1), observation='plane', launch=launch)
     frequency = [299792458/1.55e-6]
     run = lambda: model.reference(epsilon, frequency)['out'].fields
     extra = dict(material_elements=epsilon.numel(), source_terms=len(launch.terms))
@@ -200,8 +200,7 @@ def _modal(steps, device):
 
 def _source(steps, device, complex_case=False):
     import torch
-    from torchfdtd import BoundaryFace, Monitor, Project, Region, Source
-    from torchfdtd.source_adjoint import SourceWaveformSimulation
+    from torchfdtd import BoundaryFace, DifferentiableSimulation, Monitor, Project, Region, Source
     precision = 'float64' if complex_case else 'float32'
     r = Region(dimension='3d', size=(1.5, 1.5, 1.5), mesh=.1, pml_cells=3, steps=steps, precision=precision, backend='cpu')
     if complex_case:
@@ -211,14 +210,14 @@ def _source(steps, device, complex_case=False):
                 Source(component='Hy', center=(0, 0, 0), pulse='continuous')],
                 monitors=[Monitor(component='Ex', center=(0, 0, 0)), Monitor(component='Hy', center=(0, 0, 0))])
     p = Project.model_validate(p.model_dump())
-    model = SourceWaveformSimulation(p)
+    model = DifferentiableSimulation(p)
     dtype = torch.float64 if complex_case else torch.float32
     epsilon = torch.full(p.region.shape+((3,) if complex_case else ()), 1.6, dtype=dtype, device=device, requires_grad=True)
     wave_dtype = torch.complex128 if complex_case else torch.float32
     g = torch.Generator().manual_seed(82)
     waves = (torch.randn(steps, 2, dtype=wave_dtype, generator=g)*.1).to(device).requires_grad_()
     extra = dict(material_elements=epsilon.numel(), source_terms=len(model.term_layout))
-    return p.region, extra, (lambda: model.reference(epsilon, waves)), (epsilon, waves)
+    return p.region, extra, (lambda: model.reference(epsilon, waveforms=waves)), (epsilon, waves)
 
 
 BUILDERS = {'yee': _yee, 'ade': _ade, 'tensor_ade': _tensor_ade, 'modal': _modal, 'source': _source}

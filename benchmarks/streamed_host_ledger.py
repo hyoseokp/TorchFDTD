@@ -26,8 +26,8 @@ from pathlib import Path
 import psutil
 import torch
 
-from torchfdtd import Project, Region, Source, Monitor, StreamedSimulation, StreamedAdjointOptions
-from torchfdtd import streamed, spacetime, state_store
+from torchfdtd import Project, Region, Source, Monitor, DifferentiableSimulation, StreamedAdjointOptions
+from torchfdtd import streamed
 
 
 class Ledger:
@@ -143,7 +143,7 @@ def main():
     sampler.start()
     started = time.perf_counter()
     with Ledger(parameter_bytes // 2) as ledger:
-        model = StreamedSimulation(p, options)
+        model = DifferentiableSimulation(p, options, execution='streamed')
         result = model(epsilon)
         forward_peak_live = ledger.peak
         forward_rss_peak = sampler.peak
@@ -168,8 +168,8 @@ def main():
               'ADE, tensor, spectral-plane or geometry paths.',
         platform=platform.platform(), torch_version=torch.__version__,
         device=torch.cuda.get_device_name(0) if args.device == 'cuda' else 'cpu',
-        runtime_source_sha256={name: hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest()
-                               for name, module in (('streamed.py', streamed), ('spacetime.py', spacetime), ('state_store.py', state_store))},
+        runtime_source_sha256={name: hashlib.sha256(Path(streamed.__file__).with_name(name).read_bytes()).hexdigest()
+                               for name in ('differentiable.py', '_simulation.py', 'streamed.py', 'spacetime.py', 'state_store.py')},
         grid=[args.nx, args.ny, args.nz], cells=cells, steps=args.steps, periodic_x=args.periodic,
         options=dict(slab_width=args.width, temporal_depth=args.depth, checkpoints=args.checkpoints, local_checkpoints=1,
                      state_storage='disk', device=args.device),

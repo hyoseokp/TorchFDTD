@@ -12,7 +12,7 @@ import time
 
 import torch
 
-from torchfdtd import (AdjointOptions, DifferentiableSimulation, DispersiveSimulation,
+from torchfdtd import (AdjointOptions, DifferentiableSimulation,
     Monitor, Project, Region, Source, estimate_adjoint_memory)
 from torchfdtd.differentiable import _System
 from torchfdtd.dispersive_adjoint import _DispersiveSystem
@@ -28,8 +28,13 @@ def scene(shape,precision,steps):
                   Monitor(center=(source[0],source[1]+.1,source[2]),component='Hy')])
 
 
+def rates(theta):
+    return theta[:1]*1e30, theta[1]*1e15, theta[2]*1e15
+
+
 def material(epsilon,theta):
-    return epsilon,theta[:1]*1e30,theta[1]*1e15,theta[2]*1e15
+    """Positional inputs for batch admission and the state-level oracle."""
+    return epsilon, *rates(theta)
 
 
 def oracle(project,dispersive):
@@ -38,7 +43,9 @@ def oracle(project,dispersive):
     design=(epsilon,)
     if dispersive:
         theta=torch.tensor([.8,1.4,.15],dtype=dtype,requires_grad=True)
-        parameters,layout=DispersiveSimulation(project)._pack(*material(epsilon,theta),reference=True)
+        # The finite-cone check inspects the oracle's final CPML state.
+        model = DifferentiableSimulation(project, material='ade')
+        parameters,layout=model._driver._pack(*material(epsilon,theta),reference=True)
         system=_DispersiveSystem(project,epsilon,parameters,layout)
         design+=(theta,)
     else:
@@ -117,7 +124,7 @@ def main(argv=None):
         design=(epsilon,)
         if args.dispersive:
             theta=torch.tensor([.8,1.4,.15],dtype=epsilon.dtype,device=args.device,requires_grad=True)
-            result=DispersiveSimulation(project,options)(*material(epsilon,theta))
+            result=DifferentiableSimulation(project,options,material='ade')(epsilon,ade=rates(theta))
             design+=(theta,)
         else:result=DifferentiableSimulation(project,options)(epsilon)
         gradients=torch.autograd.grad(result.signals.abs().square().sum(),design)

@@ -39,7 +39,7 @@ REPEATS = 3
 SOURCE_STATE = ('recorded from the uncommitted working tree on top of environment.commit; the code measured is the '
                 'commit that adds this record')
 BUDGET_ROLE = ('tensor_budget_bytes and host_preparation_budget_bytes are only compared with the planned payload '
-               '(EndpointSimulation/EndpointCPMLSimulation constructors and memory_plan checks, EndpointProject._admit); the '
+               '(endpoint constructors, memory_plan checks and EndpointProject._admit). The '
                'checkpoint count and the raster chunk size are separate arguments, so a budget cannot change the executed work. '
                'identical_work compares the executed step counts of every old- and new-default run.')
 EXECUTION_KEYS = ('forward_steps', 'replayed_steps', 'reverse_steps', 'checkpoint_saves', 'peak_checkpoints')

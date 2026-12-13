@@ -928,8 +928,6 @@ class DifferentiableSimulation(torch.nn.Module):
         if fixed_epsilon is not None and (self.gradient != "reverse" or self._planes is not None):
             raise ValueError("fixed_epsilon applies only to a recorded Yee solve.")
 
-        if epsilon is None and self._planes is None:
-            raise ValueError("Supply the material input for this calculation.")
         if self._planes is not None:
             if waveforms is not None:
                 raise ValueError("A staggered plane uses the fixed wave supplied with its grid.")

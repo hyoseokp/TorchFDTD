@@ -14,7 +14,7 @@ from .mode_ports import solve_waveguide_modes, _amplitudes, _uniform_cell_quadra
 from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
 from .differentiable import DifferentiableSimulation, _System
 from .injection import oneway_plan
-from .streamed import _StreamedSimulation, _StreamedExecution, _reservation
+from .streamed import StreamedSimulation, _StreamedSimulation, _StreamedExecution, _reservation
 from .waveforms import source_time_signal
 
 
@@ -254,13 +254,17 @@ class _ModalStreamedExecution(_StreamedExecution):
                             observation_monitors=None if spectral is None else spectral.observers)
 
 
-class _ModalStreamedSimulation(_StreamedSimulation):
+class _ModalStreamedSimulation(StreamedSimulation):
     """Streamed X-slab execution of the fixed modal sheets and plane observers.
 
     Tiles receive only their rows of each sheet and accumulate only their own
     plane observers; the transposes are the existing tile transposes. The
     source neighbourhood is frozen exactly as in the resident path.
     """
+    # Keep the public base of the exposed plane.model without warning on
+    # the internal construction of this specialized solver.
+    __init__ = _StreamedSimulation.__init__
+
     def _run(self,epsilon,spectral):
         launch=self.launch
         _check_launch_signatures(self.project,launch,epsilon)

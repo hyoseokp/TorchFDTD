@@ -20,6 +20,7 @@ import torch
 
 from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion, _slice, FaceCurl, face_slices, face_index,
                          material_shape)
+from ._compat_simulation import simulation_name
 from .models import Project
 from .plan import PlanInvalidated, check_snapshot, project_snapshot
 from .adjoint_run import binomial_reverse, drain, forward_steps
@@ -746,7 +747,7 @@ class DifferentiableSimulation(torch.nn.Module):
         p=self.project;r=p.region
         if r.interface_method!='staircase':
             raise ValueError('DifferentiableSimulation currently requires staircase coefficients.')
-        reject_pml_dispersion(p,type(self).__name__,self._explicit_dispersive_parameters)
+        reject_pml_dispersion(p,simulation_name(self),self._explicit_dispersive_parameters)
         active={s.material for s in p.structures if s.enabled}
         if not self._explicit_dispersive_parameters and any(m.oscillators and m.name in active for m in p.materials):
             raise ValueError('Dispersive ADE derivatives are not implemented yet.')
@@ -787,7 +788,7 @@ class DifferentiableSimulation(torch.nn.Module):
             bound = self._driver.plan.project if self.execution == "tiled" else self._driver.project
             if self.project is not bound:
                 raise PlanInvalidated("The project changed. Rebuild the simulation.")
-            check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+            check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
 
     @classmethod
     def endpoints(cls, nodes_um, faces, *, dt_seconds, sources, observations, device="cpu",
@@ -847,7 +848,7 @@ class DifferentiableSimulation(torch.nn.Module):
             point = self._driver.model
         # A previous default_waveforms() can outlive the original source
         # or mesh. Check the live project before returning its cached drive.
-        check_snapshot(point.project, point._plan_snapshot, type(self).__name__)
+        check_snapshot(point.project, point._plan_snapshot, simulation_name(self))
         source = self._modules.get("_waveforms")
         if source is None or source.options is not point.options:
             self._waveforms = _SourceWaveformSimulation(point.project, point.options)
@@ -932,7 +933,7 @@ class DifferentiableSimulation(torch.nn.Module):
             if waveforms is not None:
                 raise ValueError("A staggered plane uses the fixed wave supplied with its grid.")
             if self.project is not None:
-                check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+                check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
                 if epsilon is None and metric is None:
                     from .hodge.project import project_edges
                     epsilon = project_edges(self.project, self._planes)
@@ -977,7 +978,7 @@ class DifferentiableSimulation(torch.nn.Module):
 
     def _run(self,epsilon,spectral,*,system_factory=None,autograd_input=None,
              pole_count=0,material_parameter_elements=0):
-        check_snapshot(self.project,self._plan_snapshot,type(self).__name__)
+        check_snapshot(self.project,self._plan_snapshot,simulation_name(self))
         r=self.project.region
         d=self.decomposition
         from .adjoint_memory import _resident_contract
@@ -1071,7 +1072,7 @@ class DifferentiableSimulation(torch.nn.Module):
                      epsilon.device,graph_budget_bytes)
         # Preserve the oracle's memory diagnostic for an oversized request.
         # Reject a changed, otherwise admissible experiment before allocating fields.
-        check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+        check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
         system=_System(self.project,epsilon)
         state=tuple(torch.zeros_like(x) for x in system.state())
         signals=[]

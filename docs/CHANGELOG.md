@@ -8,6 +8,9 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- Changing a bound `Simulation.project` after planning or running raises `PlanInvalidated` on the next plan access or run.
+- `DifferentiableSimulation.operator` and `.fit` are read-only after construction.
+- `capabilities.fp64_adjoint_solver(...)` returns `DifferentiableSimulation` for every supported FP64 configuration.
 - [CUDA layout selection](HODGE.md#storage-and-parallelism) keeps real fused resident nonlocal projects and plane field transposes on shared tiles. FP32 planes with filters or active CPML reuse a single curl workspace. Plane strips use four ghost rows per side.
 - [Spatial Lorentz weights](HODGE.md#material-and-transpose) now use the project ADE state and its material transpose. `Simulation.run(fused_ade=True)` supports real fused CUDA Hodge grids, including multiple spatial poles. The Yee update and existing default settings are unchanged.
 - [The Cartesian simulation API](design/1.8-simulation-api.md) brings resident, streamed and tiled projects to `Simulation` and material inputs, observations, source waveforms and adjoint options to `DifferentiableSimulation`. Existing Yee defaults and cylindrical coordinates are unchanged.

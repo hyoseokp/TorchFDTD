@@ -206,7 +206,7 @@ class _SourceWaveformPlaneSimulation(_DifferentiablePlaneSimulation):
     As with DifferentiablePlaneSimulation, host interpolation maps are constructed
     at initialization. Execution uses bounded blocks rather than a time history.
     """
-    _resident_model_type=_SourceWaveformSimulation
+    _resident_model_type=SourceWaveformSimulation
 
     def __init__(self,project,options=None,*,quadrature_counts=None):
         if options is not None and not isinstance(options,AdjointOptions):

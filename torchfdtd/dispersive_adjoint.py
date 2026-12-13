@@ -376,12 +376,12 @@ from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneS
 
 class _DispersivePlaneSimulation(_DifferentiablePlaneSimulation):
     """Fixed spectral planes, flux and normalization with ADE material VJPs."""
-    _resident_model_type = _DispersiveSimulation
+    _resident_model_type = DispersiveSimulation
 
     @property
     def _streamed_model_type(self):
-        from .streamed_dispersive import _StreamedDispersiveSimulation
-        return _StreamedDispersiveSimulation
+        from .streamed_dispersive import StreamedDispersiveSimulation
+        return StreamedDispersiveSimulation
 
     def __init__(self, project, options=None, *, quadrature_counts=None):
         from .streamed import StreamedAdjointOptions

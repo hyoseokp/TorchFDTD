@@ -5,7 +5,7 @@ import hashlib
 import json
 import numpy as np
 import torch
-from ._compat_simulation import legacy_simulation
+from ._compat_simulation import build_adapter, legacy_simulation, simulation_name
 from .adjoint_spectrum import SpectralObservation, _spectral_product
 from .differentiable import DifferentiableSimulation
 from .field_monitors import plane_plan, interpolation_map
@@ -13,7 +13,7 @@ from .mesh import freeze_refinements
 from .models import Project, Monitor
 from .plan import SAMPLE_TIME_STEPS, PlanInvalidated
 from .solver import field_axes
-from .streamed import _StreamedSimulation, StreamedAdjointOptions
+from .streamed import StreamedSimulation, StreamedAdjointOptions
 from .waveforms import source_time_signal
 
 COMPONENTS = ('Ex','Ey','Ez','Hx','Hy','Hz')
@@ -166,8 +166,9 @@ class _DifferentiablePlaneSimulation(torch.nn.Module):
         super().__init__()
         self.project=Project.model_validate(project.model_dump())
         from .boundaries import reject_pmc_faces, reject_pml_dispersion
-        reject_pmc_faces(self.project.region,type(self).__name__)
-        reject_pml_dispersion(self.project,type(self).__name__,getattr(self._resident_model_type,'_explicit_dispersive_parameters',False))
+        name = simulation_name(self)
+        reject_pmc_faces(self.project.region, name)
+        reject_pml_dispersion(self.project, name, getattr(self._resident_model_type,'_explicit_dispersive_parameters',False))
         active=[m for m in self.project.monitors if m.enabled]
         if not active or any(m.kind!='field' for m in active):
             raise ValueError('DifferentiablePlaneSimulation requires enabled field monitors only.')
@@ -219,8 +220,10 @@ class _DifferentiablePlaneSimulation(torch.nn.Module):
         internal.monitors=[Monitor()]
         if isinstance(options,StreamedAdjointOptions):
             if decomposition is not None:raise ValueError('Slab decomposition runs the resident solver; use AdjointOptions.')
-            self.model=getattr(self, '_streamed_model_type', _StreamedSimulation)(internal,options)
-        else:self.model=self._resident_model_type(internal,options,decomposition=decomposition)
+            factory = getattr(self, '_streamed_model_type', StreamedSimulation)
+            self.model = build_adapter(factory, internal, options)
+        else:
+            self.model = build_adapter(self._resident_model_type, internal, options, decomposition=decomposition)
         inner=self.model.project.region
         for axis,(planned,solved) in enumerate(zip(region.mesh_nodes,inner.mesh_nodes)):
             if not np.array_equal(planned,solved):

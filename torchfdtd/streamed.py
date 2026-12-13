@@ -9,7 +9,7 @@ import time
 
 import torch
 
-from ._compat_simulation import legacy_simulation
+from ._compat_simulation import legacy_simulation, simulation_name
 from .boundaries import BoundaryDescription, material_shape
 from .differentiable import DifferentiableResult, DifferentiableSimulation, _System, _split
 from .spacetime import SlabBlockOperator
@@ -580,7 +580,7 @@ class _StreamedSimulation(DifferentiableSimulation):
         return self._run(epsilon, None)
 
     def _run(self, epsilon, spectral, *, execution=None):
-        check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
+        check_snapshot(self.project, self._plan_snapshot, simulation_name(self))
         region = self.project.region
         if not isinstance(epsilon, torch.Tensor) or epsilon.device.type != 'cpu':
             raise ValueError('Streamed epsilon must be a CPU tensor to avoid full-volume VRAM allocation.')

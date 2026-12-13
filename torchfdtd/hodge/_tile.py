@@ -37,6 +37,20 @@ __device__ __forceinline__ int periodic(int x, int n) {
     return r < 0 ? r+n : r;
 }
 
+// Combine the required load barrier with an exact block-wide test.
+// A signed sum would miss opposite currents, and the four halo cells
+// can drive a block whose owned currents are all zero.
+template<class Sample>
+__device__ __forceinline__ bool load_current_tile(FilterTile& tile, const Sample& sample) {
+    int live = 0;
+    for (int t = tile_lane(); t < OC; t += THREADS) {
+        const REAL v = sample(t%OX-4, (t/OX)%OY-4, t/(OX*OY)-4);
+        tile.v[t] = v;
+        live |= v != 0;
+    }
+    return __syncthreads_or(live);
+}
+
 // Map a physical (dx,dy,dz) reader to the polynomial in (dk,dj,di).
 template<class Sample>
 __device__ __forceinline__ REAL tile_filter(int c, const Sample& sample, const REAL* w) {

@@ -94,19 +94,19 @@ _TILE_START = r"""
 _CURRENT = r"""
     #pragma unroll
     for (int c = 0; c < 3; ++c) {
-        for (int t = lane; t < OC; t += THREADS) {
-            int x = x0 + t/(OX*OY)-4, y = y0 + (t/OX)%OY-4, z = z0 + t%OX-4;
+        auto current_at = [&](int lz, int ly, int lx) -> REAL {
+            int x = x0+lx, y = y0+ly, z = z0+lz;
             const int sign = reflect_tap(x, y, z, c, false);
             const int i = cell_index(x, y, z);
-            tile.v[t] = i < 0 || !sign ? (REAL)0 : sign * current[3*i+c];
-        }
-        __syncthreads();
+            return i < 0 || !sign ? (REAL)0 : sign * current[3*i+c];
+        };
+        const bool live = load_current_tile(tile, current_at);
         for (int t = lane; t < IC; t += THREADS) {
             const int lx = t/(IX*IY)-2, ly = (t/IX)%IY-2, lz = t%IX-2;
             auto sample = [&](int dx, int dy, int dz) {
                 return tile.v[outer(lz+dz, ly+dy, lx+dx)];
             };
-            tile.g[c][t] = tile_filter(c, sample, wm);
+            tile.g[c][t] = live ? tile_filter(c, sample, wm) : (REAL)0;
         }
         __syncthreads();
     }

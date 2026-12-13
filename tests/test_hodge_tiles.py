@@ -98,3 +98,39 @@ def test_tile_edges_and_batch_tail(shape, profile, dtype):
     for a, b in zip(expected, actual):
         rel, absolute = (5e-6, 4e-10) if dtype == torch.float32 else (1e-13, 1e-18)
         assert (a - b.cpu()).norm() <= rel * a.norm() + absolute
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_opposite_currents_at_outer_halo(dtype):
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from torchfdtd.hodge.stencils import stencil
+
+    grid = HodgeGrid((33, 13, 15), .06, 2, 3, 10, (.55,))
+    wave = torch.zeros(grid.steps, dtype=dtype, device="cuda")
+    sim = DifferentiableSimulation(grid, operator="hodge", wave=wave, engine="cuda")
+    cy = CudaYee(sim.schedule(), grid.fit.k0, grid.fit.n0)
+    m = (.001, -.02, .001, .003, .004, .006)
+    cy.set_poles(((.12, .3),), m)
+    state = cy.new_state(1)
+    scales = tuple(torch.ones_like(state[k]) for k in ("Ex", "Ey", "Ez"))
+    # The block ending at x=15 has no local current. Its last edge
+    # still depends on x=19, where the two currents sum to zero.
+    j = state["JSZ"]
+    j[0, 7, 2, 19] = 1.
+    j[0, 7, 4, 19] = -1.
+    expected = -grid.courant * stencil(stencil(j.cpu(), m, 2), grid.fit.k0, 2)
+    far = (0, 7, [2, 4], 15)
+    assert expected[far].abs().min() > 1e-7
+    tol = 5e-6 if dtype == torch.float32 else 1e-13
+    cy.e_half(state, 0, scales, None, None, scales, None, grid.courant, 0., -1, None, "x")
+    actual = state["Ez"].cpu()
+    # Compare both nonzero far taps separately. On the symmetry plane
+    # a pointwise relative error would divide by a cancelling zero.
+    torch.testing.assert_close(actual[far], expected[far], rtol=tol, atol=0)
+    assert (actual - expected).norm() <= tol * expected.norm()
+    j.zero_()
+    cy.e_half(state, 1, scales, None, None, scales, None, grid.courant, 0., -1, None, "x")
+    assert torch.equal(state["Ez"].cpu().view(torch.uint8), actual.view(torch.uint8))
+    assert not state["Ex"].count_nonzero() and not state["Ey"].count_nonzero()

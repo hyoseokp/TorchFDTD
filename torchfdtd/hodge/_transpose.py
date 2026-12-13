@@ -105,39 +105,15 @@ class _Adjoint:
         )
         if self.W is not None:
             PJb = (adj["PX"], adj["JX"], adj["PY"], adj["JY"], adj["PZ"], adj["JZ"])
-            if cy.wm is None:
-                cy._launch_q(
-                    "adea",
-                    B,
-                    P,
-                    N,
-                    float(cy.g.courant),
-                    cy.ade_coef,
-                    *e,
-                    *self.W,
-                    adj["Ex"],
-                    adj["Ey"],
-                    adj["Ez"],
-                    *PJb,
-                    *self.dW,
-                )
-            else:  # Ebar += M (dt sum S W Jbar), drive M e on the fly
-                cy._launch_q(
-                    "adeam",
-                    B,
-                    P,
-                    N,
-                    float(cy.g.courant),
-                    cy.ade_coef,
-                    cy.wm,
-                    *e,
-                    *self.W,
-                    *self.t,
-                    *PJb,
-                    *self.dW,
-                )
+            electric = (adj["Ex"], adj["Ey"], adj["Ez"])
+            output = self.t if self.t is not None else electric
+            cy._launch_q(
+                "adea", B, P, N, float(cy.g.courant), cy.ade_coef, cy.wm,
+                *e, *self.W, *output, *PJb, *self.dW,
+            )
+            if self.t is not None:
                 yield "t", self.t
-                cy.mapply(*self.t, out=[adj["Ex"], adj["Ey"], adj["Ez"]], acc=True)
+                cy.mapply(*self.t, out=electric, acc=True)
         yield "Ebar", (adj["Ex"], adj["Ey"], adj["Ez"])
 
     def part2_gen(self, n, S, XY, g, q=(None, None, None)):
@@ -197,10 +173,7 @@ class _Adjoint:
             )
         yield "gbar", gb
         if self.W is not None:  # Jbar_q -= M gbar
-            if cy.wm is None:
-                cy._launch_q("jsuba", B, P, N, gb[0], gb[1], gb[2], adj["JX"], adj["JY"], adj["JZ"])
-            else:
-                cy._launch_q("jsubam", B, P, N, gb[0], gb[1], gb[2], cy.wm, adj["JX"], adj["JY"], adj["JZ"])
+            cy._launch_q("jsuba", B, P, N, *gb, cy.wm, adj["JX"], adj["JY"], adj["JZ"])
         # F1^T
         cy._launch("a1a", B, P, N, adj["Pex"], adj["Pey"], cy.be, cy.ae, gb[0], gb[1], dh[0], dh[1])
         cy._launch("a1b", B, P, N, adj["Hx"], adj["Hy"], adj["Hz"], gb[0], gb[1], gb[2], dh[0], dh[1], cy.ae)

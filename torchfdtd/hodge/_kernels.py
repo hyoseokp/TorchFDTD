@@ -24,6 +24,7 @@ SOFTWARE.
 """
 
 from ..cuda_bootstrap import prepare_cuda_kernels
+from ..cuda_material import _WEIGHTED_ADE, _WEIGHTED_TRANSPOSE
 import torch
 
 # The tensor and resident CUDA layouts differ in strides and boundary conditions.
@@ -54,7 +55,7 @@ template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(REAL s
 }
 """
 
-_SRC = _STENCIL_SUM + r"""
+_SRC = _STENCIL_SUM + _WEIGHTED_ADE + _WEIGHTED_TRANSPOSE + r"""
 #define IDX(b,k,j,i) ((((long long)(b)*Kp + (k))*NY + (j))*N + (i))
 __device__ __forceinline__ int wrap(int a, int n) { return a < 0 ? a + n : (a >= n ? a - n : a); }
 __device__ __forceinline__ REAL at(const REAL* u, int b, int k, int j, int i, int Kp, int N, int NY) {
@@ -341,116 +342,86 @@ extern "C" __global__ void o3a(int B, int P, int N, int NY, const REAL* __restri
 #undef PN
 #undef QN
 
-// ---------------- Lorentz poles on the edges (explicit leapfrog ADE) ----------------
-// Packed pole states (B, NQ, planes, N, N); coef[2q] = S_q, coef[2q+1] = w0_q^2 (grid units); W = per-edge weights.
-#define PQ(a,q,kk,Kp) a[((((long long)b*NQ + (q))*(Kp) + (kk))*NY + j)*N + i]
-
-// ADEF: P += dt J; J += dt (S W e - w0^2 P) (after F2).  sign = -1: exact inverse (J -= ..., P -= dt J).
-extern "C" __global__ void adef(int B, int P, int N, int NY, int NQ, REAL dt, const REAL* coef, int inverse,
-        const REAL* Ex, const REAL* Ey, const REAL* Ez, const REAL* Wx, const REAL* Wy, const REAL* Wz,
-        REAL* Px, REAL* Jx, REAL* Py, REAL* Jy, REAL* Pz, REAL* Jz, REAL* JSx, REAL* JSy, REAL* JSz, int K0, int NK) {
-    GRID_IDX_R
-    int Q = P - 1;
-    for (int c = 0; c < 3; ++c) {
-        if (c == 2 && k >= Q) break;
-        int Kp = (c == 2) ? Q : P;
-        long long id = (((long long)b*Kp + k)*NY + j)*N + i;
-        const REAL* E = (c == 0) ? Ex : (c == 1) ? Ey : Ez;
-        const REAL* W = (c == 0) ? Wx : (c == 1) ? Wy : Wz;
-        REAL* Pp = (c == 0) ? Px : (c == 1) ? Py : Pz;
-        REAL* Jp = (c == 0) ? Jx : (c == 1) ? Jy : Jz;
-        REAL* JS = (c == 0) ? JSx : (c == 1) ? JSy : JSz;
-        REAL e = E[id], w = W[id], js = 0;
-        for (int q = 0; q < NQ; ++q) {
-            REAL S = coef[2*q], w2 = coef[2*q+1];
-            REAL pq = PQ(Pp,q,k,Kp), jq = PQ(Jp,q,k,Kp);
-            if (!inverse) { REAL p1 = pq + dt * jq; PQ(Pp,q,k,Kp) = p1; jq = jq + dt * (S * w * e - w2 * p1); PQ(Jp,q,k,Kp) = jq; }
-            else { jq = jq - dt * (S * w * e - w2 * pq); PQ(Jp,q,k,Kp) = jq; PQ(Pp,q,k,Kp) = pq - dt * jq; }
-            js += jq;
-        }
-        JS[id] = js;
-    }
+// Weighted poles use one field bank (B,Kp,NY,N) and pole banks (B,NQ,Kp,NY,N).
+struct PoleEdge { long long id, base, stride; };
+__device__ __forceinline__ PoleEdge pole_edge(int b, int k, int j, int i, int Kp, int N, int NY, int NQ) {
+    const long long id = IDX(b,k,j,i), stride = (long long)Kp*NY*N;
+    return PoleEdge{id, id + (long long)b*(NQ-1)*stride, stride};
 }
 
-// ADEA: transpose of ADEF given the forward e of that step: Ebar += dt S W Jbar; dW += dt S Jbar e;
-// Pbar -= dt w0^2 Jbar; Jbar += dt Pbar.
-extern "C" __global__ void adea(int B, int P, int N, int NY, int NQ, REAL dt, const REAL* coef,
-        const REAL* Ex, const REAL* Ey, const REAL* Ez, const REAL* Wx, const REAL* Wy, const REAL* Wz,
-        REAL* Ebx, REAL* Eby, REAL* Ebz, REAL* Pbx, REAL* Jbx, REAL* Pby, REAL* Jby, REAL* Pbz, REAL* Jbz,
-        REAL* dWx, REAL* dWy, REAL* dWz, int K0, int NK) {
+// Drive by E or M E after the source. Inverse uses the same drive at the same time level.
+extern "C" __global__ void adef(int B, int P, int N, int NY, int NQ, REAL dt,
+        const REAL* __restrict__ coef, int inverse, const REAL* __restrict__ wm,
+        const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez,
+        const REAL* __restrict__ Wx, const REAL* __restrict__ Wy, const REAL* __restrict__ Wz,
+        REAL* __restrict__ Px, REAL* __restrict__ Jx, REAL* __restrict__ Py, REAL* __restrict__ Jy,
+        REAL* __restrict__ Pz, REAL* __restrict__ Jz, REAL* __restrict__ JSx, REAL* __restrict__ JSy,
+        REAL* __restrict__ JSz, int K0, int NK) {
     GRID_IDX_R
-    int Q = P - 1;
-    for (int c = 0; c < 3; ++c) {
-        if (c == 2 && k >= Q) break;
-        int Kp = (c == 2) ? Q : P;
-        long long id = (((long long)b*Kp + k)*NY + j)*N + i;
-        const REAL* E = (c == 0) ? Ex : (c == 1) ? Ey : Ez;
-        const REAL* W = (c == 0) ? Wx : (c == 1) ? Wy : Wz;
-        REAL* Eb = (c == 0) ? Ebx : (c == 1) ? Eby : Ebz;
-        REAL* Pb = (c == 0) ? Pbx : (c == 1) ? Pby : Pbz;
-        REAL* Jb = (c == 0) ? Jbx : (c == 1) ? Jby : Jbz;
-        REAL* dW = (c == 0) ? dWx : (c == 1) ? dWy : dWz;
-        REAL e = E[id], w = W[id], eb = 0, dw = 0;
-        for (int q = 0; q < NQ; ++q) {
-            REAL S = coef[2*q], w2 = coef[2*q+1];
-            REAL jb = PQ(Jb,q,k,Kp);
-            eb += dt * S * w * jb;
-            dw += dt * S * jb * e;
-            REAL pb = PQ(Pb,q,k,Kp) - dt * w2 * jb;
-            PQ(Pb,q,k,Kp) = pb;
-            PQ(Jb,q,k,Kp) = jb + dt * pb;
-        }
-        Eb[id] += eb; dW[id] += dw;
-    }
-}
-
-// ADEAM: ADEA with the coupling M: the forward drive M e is formed on the fly and t = dt sum_q S_q W Jbar_q is
-// written (not accumulated) for Ebar += M t (MST).
-extern "C" __global__ void adeam(int B, int P, int N, int NY, int NQ, REAL dt, const REAL* __restrict__ coef, const REAL* __restrict__ wm,
-        const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez, const REAL* __restrict__ Wx, const REAL* __restrict__ Wy, const REAL* __restrict__ Wz,
-        REAL* __restrict__ tx, REAL* __restrict__ ty, REAL* __restrict__ tz, REAL* __restrict__ Pbx, REAL* __restrict__ Jbx, REAL* __restrict__ Pby, REAL* __restrict__ Jby, REAL* __restrict__ Pbz, REAL* __restrict__ Jbz,
-        REAL* __restrict__ dWx, REAL* __restrict__ dWy, REAL* __restrict__ dWz, int K0, int NK) {
-    GRID_IDX_R
-    int Q = P - 1;
-    #define PQ2(a,q,kk,Kp) a[((((long long)b*NQ + (q))*(Kp) + (kk))*NY + j)*N + i]
     #pragma unroll
     for (int c = 0; c < 3; ++c) {
-        if (c == 2 && k >= Q) break;
-        int Kp = (c == 2) ? Q : P;
-        long long id = (((long long)b*Kp + k)*NY + j)*N + i;
-        const REAL* E = (c == 0) ? Ex : (c == 1) ? Ey : Ez;
-        const REAL* W = (c == 0) ? Wx : (c == 1) ? Wy : Wz;
-        REAL* t = (c == 0) ? tx : (c == 1) ? ty : tz;
-        REAL* Pb = (c == 0) ? Pbx : (c == 1) ? Pby : Pbz;
-        REAL* Jb = (c == 0) ? Jbx : (c == 1) ? Jby : Jbz;
-        REAL* dW = (c == 0) ? dWx : (c == 1) ? dWy : dWz;
-        REAL w = W[id], eb = 0, dw = 0;
-        REAL e = stencil(E, b, k, j, i, Kp, N, NY, c, wm);
-        for (int q = 0; q < NQ; ++q) {
-            REAL S = coef[2*q], w2 = coef[2*q+1];
-            REAL jb = PQ2(Jb,q,k,Kp);
-            eb += dt * S * w * jb;
-            dw += dt * S * jb * e;
-            REAL pb = PQ2(Pb,q,k,Kp) - dt * w2 * jb;
-            PQ2(Pb,q,k,Kp) = pb;
-            PQ2(Jb,q,k,Kp) = jb + dt * pb;
-        }
-        t[id] = eb; dW[id] += dw;
+        const int Kp = c == 2 ? P - 1 : P;
+        if (k >= Kp) break;
+        const PoleEdge edge = pole_edge(b, k, j, i, Kp, N, NY, NQ);
+        const REAL w = (c == 0 ? Wx : c == 1 ? Wy : Wz)[edge.id];
+        if (wm && w == 0) continue;  // zero-initialized poles never see a drive here
+        const REAL* E = c == 0 ? Ex : c == 1 ? Ey : Ez;
+        const REAL e = wm ? stencil(E, b, k, j, i, Kp, N, NY, c, wm) : E[edge.id];
+        REAL* p = c == 0 ? Px : c == 1 ? Py : Pz;
+        REAL* current = c == 0 ? Jx : c == 1 ? Jy : Jz;
+        REAL* sum = c == 0 ? JSx : c == 1 ? JSy : JSz;
+        sum[edge.id] = ade_advance_edge(p + edge.base, current + edge.base, edge.stride,
+                                         NQ, coef, dt, w, e, inverse, false);
     }
-    #undef PQ2
 }
 
-// JSUBA: transpose of JSUB: Jbar_q -= gbar (after A2b / O3A).
-extern "C" __global__ void jsuba(int B, int P, int N, int NY, int NQ, const REAL* gbx, const REAL* gby, const REAL* gbz,
-        REAL* Jbx, REAL* Jby, REAL* Jbz, int K0, int NK) {
+// With M, store the drive cotangent for halo exchange before applying M^T.
+// A zero forward weight can still have a nonzero derivative.
+extern "C" __global__ void adea(int B, int P, int N, int NY, int NQ, REAL dt,
+        const REAL* __restrict__ coef, const REAL* __restrict__ wm,
+        const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez,
+        const REAL* __restrict__ Wx, const REAL* __restrict__ Wy, const REAL* __restrict__ Wz,
+        REAL* __restrict__ tx, REAL* __restrict__ ty, REAL* __restrict__ tz,
+        REAL* __restrict__ Pbx, REAL* __restrict__ Jbx, REAL* __restrict__ Pby, REAL* __restrict__ Jby,
+        REAL* __restrict__ Pbz, REAL* __restrict__ Jbz, REAL* __restrict__ dWx, REAL* __restrict__ dWy,
+        REAL* __restrict__ dWz, int K0, int NK) {
     GRID_IDX_R
-    int Q = P - 1;
-    { long long id = (((long long)b*P + k)*NY + j)*N + i;                  // every plane: with M, the masked gbar spreads
-      for (int q = 0; q < NQ; ++q) { PQ(Jbx,q,k,P) -= gbx[id]; PQ(Jby,q,k,P) -= gby[id]; } }
-    if (k < Q) { long long id = (((long long)b*Q + k)*NY + j)*N + i;
-      for (int q = 0; q < NQ; ++q) PQ(Jbz,q,k,Q) -= gbz[id]; }
+    #pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int Kp = c == 2 ? P - 1 : P;
+        if (k >= Kp) break;
+        const PoleEdge edge = pole_edge(b, k, j, i, Kp, N, NY, NQ);
+        const REAL* E = c == 0 ? Ex : c == 1 ? Ey : Ez;
+        const REAL e = wm ? stencil(E, b, k, j, i, Kp, N, NY, c, wm) : E[edge.id];
+        const REAL w = (c == 0 ? Wx : c == 1 ? Wy : Wz)[edge.id];
+        REAL* pb = c == 0 ? Pbx : c == 1 ? Pby : Pbz;
+        REAL* jb = c == 0 ? Jbx : c == 1 ? Jby : Jbz;
+        REAL* dw = c == 0 ? dWx : c == 1 ? dWy : dWz;
+        REAL* t = c == 0 ? tx : c == 1 ? ty : tz;
+        const REAL eb = ade_transpose_edge(pb + edge.base, jb + edge.base, edge.stride,
+                                           NQ, coef, dt, w, e, dw[edge.id]);
+        if (wm) t[edge.id] = eb;
+        else t[edge.id] += eb;
+    }
 }
-#undef PQ
+
+// Transpose the subtraction of the summed pole currents after the metric transpose.
+extern "C" __global__ void jsuba(int B, int P, int N, int NY, int NQ,
+        const REAL* __restrict__ gbx, const REAL* __restrict__ gby, const REAL* __restrict__ gbz,
+        const REAL* __restrict__ wm, REAL* __restrict__ Jbx, REAL* __restrict__ Jby,
+        REAL* __restrict__ Jbz, int K0, int NK) {
+    GRID_IDX_R
+    #pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int Kp = c == 2 ? P - 1 : P;
+        if (k >= Kp) break;
+        const PoleEdge edge = pole_edge(b, k, j, i, Kp, N, NY, NQ);
+        const REAL* gb = c == 0 ? gbx : c == 1 ? gby : gbz;
+        const REAL value = wm ? stencil(gb, b, k, j, i, Kp, N, NY, c, wm) : gb[edge.id];
+        REAL* jb = c == 0 ? Jbx : c == 1 ? Jby : Jbz;
+        for (int q = 0; q < NQ; ++q) jb[edge.base + q*edge.stride] -= value;
+    }
+}
 
 // MST: out (=|+=) stencil_M(in) per component (pole coupling M; acc = 1 accumulates).
 extern "C" __global__ void mst(int B, int P, int N, int NY, const REAL* __restrict__ ix, const REAL* __restrict__ iy, const REAL* __restrict__ iz, const REAL* __restrict__ wm,
@@ -465,49 +436,6 @@ extern "C" __global__ void mst(int B, int P, int N, int NY, const REAL* __restri
       if (acc) oz[id] += sz; else oz[id] = sz; }
 }
 
-// ADEFM: the pole update of ADEF driven by M e computed in place (inverse = 1: exact inverse).
-extern "C" __global__ void adefm(int B, int P, int N, int NY, int NQ, REAL dt, const REAL* __restrict__ coef, int inverse, const REAL* __restrict__ wm,
-        const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez, const REAL* __restrict__ Wx, const REAL* __restrict__ Wy, const REAL* __restrict__ Wz,
-        REAL* __restrict__ Px, REAL* __restrict__ Jx, REAL* __restrict__ Py, REAL* __restrict__ Jy, REAL* __restrict__ Pz, REAL* __restrict__ Jz, REAL* __restrict__ JSx, REAL* __restrict__ JSy, REAL* __restrict__ JSz, int K0, int NK) {
-    GRID_IDX_R
-    int Q = P - 1;
-    #define PQ2(a,q,kk,Kp) a[((((long long)b*NQ + (q))*(Kp) + (kk))*NY + j)*N + i]
-    #pragma unroll
-    for (int c = 0; c < 3; ++c) {
-        if (c == 2 && k >= Q) break;
-        int Kp = (c == 2) ? Q : P;
-        long long id = (((long long)b*Kp + k)*NY + j)*N + i;
-        const REAL* E = (c == 0) ? Ex : (c == 1) ? Ey : Ez;
-        const REAL* W = (c == 0) ? Wx : (c == 1) ? Wy : Wz;
-        REAL* Pp = (c == 0) ? Px : (c == 1) ? Py : Pz;
-        REAL* Jp = (c == 0) ? Jx : (c == 1) ? Jy : Jz;
-        REAL w = W[id];
-        if (w == 0) continue;                                       // no pole on this edge: P, J stay zero
-        REAL e = stencil(E, b, k, j, i, Kp, N, NY, c, wm), js = 0;
-        for (int q = 0; q < NQ; ++q) {
-            REAL S = coef[2*q], w2 = coef[2*q+1];
-            REAL pq = PQ2(Pp,q,k,Kp), jq = PQ2(Jp,q,k,Kp);
-            if (!inverse) { REAL p1 = pq + dt * jq; PQ2(Pp,q,k,Kp) = p1; jq = jq + dt * (S * w * e - w2 * p1); PQ2(Jp,q,k,Kp) = jq; }
-            else { jq = jq - dt * (S * w * e - w2 * pq); PQ2(Jp,q,k,Kp) = jq; PQ2(Pp,q,k,Kp) = pq - dt * jq; }
-            js += jq;
-        }
-        ((c == 0) ? JSx : (c == 1) ? JSy : JSz)[id] = js;
-    }
-    #undef PQ2
-}
-
-// JSUBAM: transpose of GSUBM's subtraction: Jbar_q -= M gbar (every plane).
-extern "C" __global__ void jsubam(int B, int P, int N, int NY, int NQ, const REAL* __restrict__ gbx, const REAL* __restrict__ gby, const REAL* __restrict__ gbz, const REAL* __restrict__ wm,
-        REAL* __restrict__ Jbx, REAL* __restrict__ Jby, REAL* __restrict__ Jbz, int K0, int NK) {
-    GRID_IDX_R
-    int Q = P - 1;
-    #define PQ2(a,q,kk,Kp) a[((((long long)b*NQ + (q))*(Kp) + (kk))*NY + j)*N + i]
-    { REAL sx = stencil(gbx, b, k, j, i, P, N, NY, 0, wm), sy = stencil(gby, b, k, j, i, P, N, NY, 1, wm);
-      for (int q = 0; q < NQ; ++q) { PQ2(Jbx,q,k,P) -= sx; PQ2(Jby,q,k,P) -= sy; } }
-    if (k < Q) { REAL sz = stencil(gbz, b, k, j, i, Q, N, NY, 2, wm);
-      for (int q = 0; q < NQ; ++q) PQ2(Jbz,q,k,Q) -= sz; }
-    #undef PQ2
-}
 
 // ---------------- fused forward step (two kernels for the E half step) ----------------
 // FE1: g = curl H with CPML (auxiliaries touched on CPML planes only), minus [M] JS on the pole planes K0..K1,
@@ -635,11 +563,8 @@ _KERNELS = (
     "o3a",
     "adef",
     "adea",
-    "adeam",
     "jsuba",
     "mst",
-    "adefm",
-    "jsubam",
     "fe1",
     "fe2",
     "hgat",
@@ -647,13 +572,13 @@ _KERNELS = (
     "zout",
 )
 _MOD = {}
-_RESTRICTED = ("o3a", "adef", "adea", "adeam", "jsuba", "mst", "adefm", "jsubam")
+_RESTRICTED = ("o3a", "adef", "adea", "jsuba", "mst")
 # Register caps per kernel (float; the stencil kernels are latency-bound and gain from more resident warps), by
 # compute capability major: sweeps of 32..56 on the H200 (9) and the RTX PRO 6000 Blackwell (default); kernels not
 # listed are compiled without a cap.
 _REGCAP = {
-    9: {"fe2": 48, "f4": 40, "o3a": 40, "fe1": 32, "adefm": 32, "adeam": 32, "jsubam": 32, "mst": 32},
-    None: {"fe2": 48, "f4": 40, "fe1": 40, "jsubam": 40, "a3b": 40},
+    9: {"fe2": 48, "f4": 40, "o3a": 40, "fe1": 32, "adef": 32, "adea": 32, "jsuba": 32, "mst": 32},
+    None: {"fe2": 48, "f4": 40, "fe1": 40, "jsuba": 40, "a3b": 40},
 }
 
 

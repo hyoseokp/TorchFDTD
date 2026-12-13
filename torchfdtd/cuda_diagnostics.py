@@ -39,6 +39,11 @@ class CudaStateDiagnostics:
         add(g.E, 0, diagnostics.volume, diagnostics.inverse)
         add(g.H, 1, diagnostics.volume)
         for state, weight in zip(g.material_states, diagnostics.material_weights):
+            if state.post_source:
+                add(state.P, 4)
+                add(state.Q, 4)
+                add(state.current, 3)
+                continue
             for j, (w0, strength, _) in enumerate(state.oscillators):
                 p = state.P[j] if state.multiple else state.P
                 q = state.Q[j] if state.multiple else state.Q
@@ -96,7 +101,7 @@ extern "C" __global__ void diagnostic_partial(
         if (kind==3) continue;
         double scale=factors[d];
         double x=re*scale, y=im*scale;
-        double w=(double)weight[kind<2 ? i/3 : i];
+        double w=kind==4 ? 1.0 : (double)weight[kind<2 ? i/3 : i];
         if (kind==0) w /= (double)inverse[i];
         sum += (x*x+y*y)*w;
         if (kind<2) peak=fmax(peak,hypot(re,im));

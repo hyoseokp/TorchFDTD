@@ -178,12 +178,9 @@ class CudaYee:
         """P, J update driven by M e (fused) or e."""
         B, P, N = st["Ex"].shape[0], self.g.nz + 1, self.nx
         PJ = (st["PX"], st["JX"], st["PY"], st["JY"], st["PZ"], st["JZ"], st["JSX"], st["JSY"], st["JSZ"])
-        if self.wm is None:
-            self._launch_q("adef", B, P, N, dt, self.ade_coef, inverse, st["Ex"], st["Ey"], st["Ez"], *W, *PJ)
-        else:
-            self._launch_q(
-                "adefm", B, P, N, dt, self.ade_coef, inverse, self.wm, st["Ex"], st["Ey"], st["Ez"], *W, *PJ
-            )
+        self._launch_q(
+            "adef", B, P, N, dt, self.ade_coef, inverse, self.wm, st["Ex"], st["Ey"], st["Ez"], *W, *PJ
+        )
 
     # -- launch helpers
     def _ptr(self, t):

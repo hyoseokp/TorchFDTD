@@ -258,6 +258,37 @@ weights. This hook is independent of the project PMC and symmetric faces.
 
 ## Material and transpose
 
+The resident grid registers a single `MaterialADE` bank for the spatial
+weights. It owns P, the current and a cached sum of the currents for the
+next electric curl. The sum is checked for finiteness and does not add a
+second contribution to the diagnostic norm. Captured steps reset those
+same storage addresses. Use `fused_ade=True` with the real fused CUDA
+kernel to combine the pole update, the filtered drive and current sum.
+On a mirror grid Torch supplies the reflected drive to the fused update.
+
+The time discretization is part of the input contract. Project poles
+store `Q = dt dP/dt` and solve the trapezoidal correction before injecting
+the source. Spatial weights store the half-step current J in the Q slot
+and advance it with the **injected** E field. Both update P by its
+increment first and use the matching transpose. Converting W directly
+to a trapezoidal strength would change the very first step. The return
+current is subtracted before applying the electric metric. A zero weight
+may still have a nonzero derivative.
+
+[The reference fixture](../tests/fixtures/symmetric_ade/README.md) records
+the complete output and seven input gradients at symmetric CPML, and
+both precisions of a project ADE case before consolidation. Run
+`python -m benchmarks.operator_timing --output timing.json` on an idle
+CUDA device to measure setup-independent bulk and lens-size field loops.
+Use the same script with `--without-fused-weights` for revisions before
+this option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
+two oscillator weights, with the extent of a 10 µm diameter, 3.84 µm
+stack on a 60 nm grid with 2 µm lateral margins. It measures solver
+throughput and does not load a network or evaluate a design objective.
+
+[RTX 3060 spatial-pole measurements](validation/spatial-ade-rtx3060.md)
+compare the project and staggered schedules before and after the ADE change.
+
 An octant tensor has shape (B,nz+1,8,6,ny,nx). The six coefficients are
 xx, yy, zz, xy, xz, yz of a symmetric inverse tensor. Bits 0, 1 and 2
 select the backward x, y and z edge. At each vertex gather three edges

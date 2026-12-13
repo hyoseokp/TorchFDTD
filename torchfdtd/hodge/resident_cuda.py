@@ -10,7 +10,7 @@ from ._kernels import _STENCIL_SUM
 from .stencils import weights
 
 
-def _filter_source(shape, wrap, real):
+def _filter_header(shape, wrap, real):
     # The contiguous resident axis is z. The common stencil takes (dz,dy,dx).
     nx, ny, nz = shape
     edges = []
@@ -20,42 +20,54 @@ def _filter_source(shape, wrap, real):
         else:
             edges.append(f"if ((unsigned){v} >= {n}) return (REAL)0;")
     return (_STENCIL_SUM + f"""
+__device__ __forceinline__ REAL resident_filter(
+        const REAL* field, const REAL* scale, const REAL* w, int i, int c) {{
+    const int px = i / {ny * nz}, py = (i / {nz}) % {ny}, pz = i % {nz};
+    auto sample = [&](int dz, int dy, int dx) -> REAL {{
+        int x = px + dx, y = py + dy, z = pz + dz;
+        {" ".join(edges)}
+        const int j = 3*((x * {ny} + y) * {nz} + z) + c;
+        return scale ? scale[j] * field[j] : field[j];
+    }};
+    const REAL center = w[0] * sample(0,0,0);
+    const REAL value = center_only(w) ? center :
+                       c == 0 ? stencil_sum<0>(center,sample,w) :
+                       c == 1 ? stencil_sum<1>(center,sample,w) : stencil_sum<2>(center,sample,w);
+    return scale ? value * scale[3*i+c] : value;
+}}
+""").replace("REAL", real)
+
+
+def _filter_source(shape, wrap, real):
+    return _filter_header(shape, wrap, real) + f"""
 extern "C" __global__ void material_filter(
         const REAL* __restrict__ curl, const REAL* __restrict__ scale,
         const REAL* __restrict__ w, const REAL* __restrict__ pairs, REAL dt,
         REAL* __restrict__ field) {{
     const int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= {nx * ny * nz}) return;
-    const int px = i / {ny * nz}, py = (i / {nz}) % {ny}, pz = i % {nz};
+    if (i >= {math.prod(shape)}) return;
     #pragma unroll
     for (int c = 0; c < 3; ++c) {{
-        auto sample = [&](int dz, int dy, int dx) -> REAL {{
-            int x = px + dx, y = py + dy, z = pz + dz;
-            {" ".join(edges)}
-            const int j = 3*((x * {ny} + y) * {nz} + z) + c;
-            return scale ? scale[j] * curl[j] : curl[j];
-        }};
-        const REAL center = w[0] * sample(0,0,0);
-        REAL value = center_only(w) ? center :
-                     c == 0 ? stencil_sum<0>(center,sample,w) :
-                     c == 1 ? stencil_sum<1>(center,sample,w) : stencil_sum<2>(center,sample,w);
-        if (scale) value *= scale[3*i+c];
+        REAL value = resident_filter(curl, scale, w, i, c);
         if (pairs) value += pairs[3*i+c];
         field[3*i+c] += dt * value;
     }}
 }}
-""").replace("REAL", real)
+""".replace("REAL", real)
 
 
 class FilteredCUDA(FusedYeeCUDA):
     """Specialize the last statements only. The grid owns CPML, ADE and fields."""
 
-    def __init__(self, grid):
+    def __init__(self, grid, *, fused_ade=False):
+        op = grid.constitutive
+        op.fused_current = fused_ade and op.ade is not None and not op.mirrors
+        if op.fused_current:
+            self.wm = grid.E.new_tensor(weights(op.ade.m))
         self.curl_buffer = torch.empty_like(grid.E)
         if grid.constitutive.pmc is not None:
             self.face_curls = grid.constitutive.pmc.curls
         super().__init__(grid)
-        op = grid.constitutive
         if op.mirrors:
             # All mirror faces use the same stagger-aware Torch filter
             # after the fused CUDA curl, including mixed PMC and odd walls.
@@ -70,7 +82,20 @@ class FilteredCUDA(FusedYeeCUDA):
             )
             self.weights = tuple(grid.E.new_tensor(weights(c)) for c in (op.fit.k0, op.fit.n0))
 
+    def _source(self, forward):
+        source, tensors = super()._source(forward)
+        if not forward and self.grid.constitutive.fused_current:
+            real = "double" if self.grid.E.dtype == torch.float64 else "float"
+            source = _filter_header(self.grid.E.shape[:3], self.grid.wrap, real) + source
+        return source, tensors
+
     def _update_statements(self, forward, inverse, argument, real, *, subpixel=False):
+        op = self.grid.constitutive
+        if not forward and op.fused_current:
+            argument("current", op.ade.current)
+            argument("wm", self.wm)
+            return [f"dst[3*i+{c}] = c{c} - resident_filter(current, nullptr, wm, i, {c});"
+                    for c in range(3)]
         return [f"dst[3*i+{c}] = c{c};" for c in range(3)]
 
     def filter(self, forward, pairs):

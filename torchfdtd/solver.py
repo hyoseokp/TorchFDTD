@@ -927,6 +927,8 @@ class Simulation:
         def step():
             g.update_E()
             inject('E')
+            for advance in g.after_source_ade:
+                advance(g.E)
             g.update_H()
             inject('H')
             frequency_updates.update(counter)
@@ -1070,7 +1072,6 @@ class Simulation:
                 stats["epsilon_definition"] = "Project background only. The external metric supplies the electric update."
             if self.poles is not None:
                 stats["material_update"] = "lossless staggered Lorentz"
-                stats["dispersive_samples"] = 3 * math.prod(r.shape) * len(self.poles.coefficients)
         frequency_results = [m.result(reduce_flux=monitors_only) for m in frequency_monitors]
         if frequency_results:
             signature=run_signature(p,completed)

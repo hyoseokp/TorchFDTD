@@ -1,4 +1,4 @@
-"""Matrix-free inverse electric metric and lossless pole coupling."""
+"""Matrix-free inverse electric metric and spatial Lorentz coefficients."""
 
 from __future__ import annotations
 
@@ -191,18 +191,3 @@ class Lorentz:
             raise ValueError("M requires six finite coefficients")
         if not torch.stack([(torch.isfinite(w) & (w >= 0)).all() for w in self.weights]).all():
             raise ValueError("Need finite, nonnegative pole weights")
-
-
-def current(u, state, poles, *, wrap=None, mirrors=()):
-    js = tuple(sum(j[i] for p, j in state) for i in range(3))
-    return tuple(v - j for v, j in zip(u, filtered(js, poles.m, wrap=wrap, mirrors=mirrors)))
-
-
-def advance_poles(e, state, poles, dt, *, wrap=None, mirrors=()):
-    me = filtered(e, poles.m, wrap=wrap, mirrors=mirrors)
-    updated = []
-    for (p, j), (s, w2) in zip(state, poles.coefficients):
-        p = tuple(a + dt * b for a, b in zip(p, j))
-        j = tuple(b + dt * (s * w * v - w2 * a) for b, w, v, a in zip(j, poles.weights, me, p))
-        updated.append((p, j))
-    return tuple(updated)

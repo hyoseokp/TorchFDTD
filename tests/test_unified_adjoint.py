@@ -53,6 +53,16 @@ def _edges(grid):
     return tuple(1.4 + .4 * torch.rand(s, generator=gen, dtype=torch.double) for s in grid.edge_shapes())
 
 
+def test_auto_reconstruction_reaches_the_grid_interval_check():
+    from types import SimpleNamespace
+
+    state = SimpleNamespace()
+    CUDAOptions(reverse="auto", trace="auto", segments=2, strips=2).apply(state)
+    assert not state.graph
+    with pytest.raises(ValueError, match="integer plane"):
+        CUDAOptions(reverse="unknown").apply(state)
+
+
 @pytest.mark.parametrize("profile", ["default", "symmetric"])
 def test_yee_uses_identity_on_the_supplied_grid(profile):
     grid, wave, _, _ = case(torch.double)
@@ -193,7 +203,8 @@ def test_tensor_schedules_cuda(name, mode, monkeypatch):
     else:
         trace = TRACES[name]
         strips = 2 if mode == "strips" else 1
-        options = CUDAOptions(reverse=INTERVAL, trace=trace, segments=2, strips=strips)
+        options = CUDAOptions(reverse="auto" if mode == "strips" else INTERVAL,
+                              trace=trace, segments=2, strips=strips)
         records = _archives(monkeypatch)
 
     y, got = _vjp(model, values, options)
@@ -296,3 +307,25 @@ def test_graph_tape_is_reserved_until_consumed_or_abandoned():
     gc.collect()
     assert not graph.pending
     torch.testing.assert_close(torch.autograd.grad(solve(), edges), reference)
+
+
+@pytest.mark.cuda
+def test_cached_graph_lifetime_follows_a_pending_backward():
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    import weakref
+
+    g, wave, *_ = case(torch.double)
+    model = DifferentiableSimulation(g, operator="yee", engine="cuda", wave=wave.cuda())
+    opts = CUDAOptions(reverse=INTERVAL, graph=True)
+    edges = tuple(x.cuda().requires_grad_() for x in _edges(g))
+    expected = torch.autograd.grad(_loss(model(edges, cuda=opts)), edges)
+    loss = _loss(model(edges, cuda=opts))
+    backend = weakref.ref(model._planes._cuda[1])
+    graph = weakref.ref(next(iter(backend()._graphs.values())))
+    del model
+    assert backend() is not None and graph().pending
+    torch.testing.assert_close(torch.autograd.grad(loss, edges), expected)
+    # No gc.collect(). Releasing graphs inside another capture invalidates it.
+    del loss
+    assert backend() is None and graph() is None

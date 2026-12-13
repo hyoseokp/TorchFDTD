@@ -78,16 +78,18 @@ def sweep(n, dtype):
             for k, v in cy.k[name].attributes.items()
             if k in ("num_regs", "local_size_bytes", "shared_size_bytes")
         }
-        for name in ("tile_e", "tile_h", "tile_e_transpose", "tile_h_transpose")
+        for name in (*st.kernels, "tile_e_transpose", "tile_h_transpose")
     }
     graph = capture(advance)
     clear()
     graph.replay()
     torch.testing.assert_close(acc, baseline, rtol=0, atol=0)
     ms = timer(graph.replay, reset=clear)
-    return dict(dtype=str(dtype), setup_ms=setup, kernels=info, block=cuda.tile_shape(dtype),
+    return dict(dtype=str(dtype), setup_ms=setup, kernels=info,
+                forward_block=cy.block if st.workspace_bytes else cuda.tile_shape(dtype),
+                transpose_block=cuda.tile_shape(dtype), workspace_bytes=st.workspace_bytes,
                 ms=ms, ns_per_cell_step=ms*1e6/(n*n*g.nz*g.steps),
-                live_bytes=sum(v.nbytes for v in st.values()))
+                live_bytes=sum(v.nbytes for v in st.values()) + st.workspace_bytes)
 
 
 def stability(dtype, steps):

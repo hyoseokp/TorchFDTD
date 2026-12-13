@@ -1065,13 +1065,15 @@ class DifferentiableSimulation(torch.nn.Module):
             return self._driver.reference(*values, *args, **kwargs)
         if args or ade is not None or kwargs:
             raise TypeError("The dielectric reference takes epsilon and an optional graph_budget_bytes.")
-        check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
         from .oracle_memory import admit_oracle,check_oracle_dtype,oracle_graph_bytes,oracle_source_terms
         r=self.project.region
         # The graph runs at epsilon's dtype and the estimate counts the project precision.
         check_oracle_dtype(epsilon,r)
         admit_oracle(oracle_graph_bytes(r,'yee',material_elements=epsilon.numel(),source_terms=oracle_source_terms(self.project)),
                      epsilon.device,graph_budget_bytes)
+        # Preserve the oracle's memory diagnostic for an oversized request.
+        # Reject a changed, otherwise admissible experiment before allocating fields.
+        check_snapshot(self.project, self._plan_snapshot, type(self).__name__)
         system=_System(self.project,epsilon)
         state=tuple(torch.zeros_like(x) for x in system.state())
         signals=[]

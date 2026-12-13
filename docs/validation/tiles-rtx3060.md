@@ -1,63 +1,69 @@
-# Nonlocal CUDA tiles on RTX 3060
+# CUDA layout selection on RTX 3060
 
-The tile implementation removed the propagation curl workspace. With
-spatial pole weights, the staggered field loop used less memory but took
-longer on this GPU. The resident project loop with the same pole model
-became faster, both with and without the fused ADE option.
+**All ten seven-run medians met the 2% limit relative to C2.** The
+largest increase was 0.55% for resident Yee dispersion. With spatial
+weights the staggered plane loop took 5.73% less time on the uniform
+grid and 3.31% less time at lens size.
 
 [Raw measurements and per-array differences](tiles-rtx3060.json) cover
-`ca4dae5`. The [split-kernel baseline](spatial-ade-rtx3060.md) was
-`fc1972e`. The subsequent baseline commit `2c7b9ea` added documentation
-only. Both used a GeForce RTX 3060 with 12 GiB, driver 610.88, PyTorch
-2.10.0+cu126 and CuPy 13.6.0. Each revision ran in a fresh process
-without another compute workload.
+`c892470`. The [C2 baseline](spatial-ade-rtx3060.md) was `fc1972e`.
+The subsequent C2 commit `2c7b9ea` added documentation only. Both used
+one GeForce RTX 3060 with 12 GiB, driver 610.88, PyTorch 2.10.0+cu126
+and CuPy 13.6.0. Each revision ran in a fresh process without a competing
+compute workload.
 
 ## Step times
 
-Each number is the median of seven FP32 timings in ms per step. The
-preallocated plane experiment times CUDA graph replay, including the DFT.
-The local row uses the Yee identity in the same staggered layout. The
-filtered row adds the calibrated spatial operators, plus edge pairs for
-the lens. The weighted row also advances two lossless spatial poles with
-a nonidentity current filter. The lens has deterministic coefficients
-at the target size. No model inference or trained weights enter the test.
+The [earlier all-tile version](https://github.com/hyoseokp/TorchFDTD/blob/041c5c4/docs/validation/tiles-rtx3060.md)
+increased the weighted plane time by 43.9% on the uniform grid and 44.0%
+on the lens. The [new plan rule](../HODGE.md#storage-and-parallelism)
+uses one reusable curl workspace for FP32 planes with a nonlocal filter
+or active CPML. It keeps the shared tiles for local FP32 planes without
+CPML, FP64 planes, field transposes and real fused nonlocal resident
+projects. The choice is fixed before time stepping. The two forward
+layouts share incidence, CPML, constitutive arithmetic, source and DFT
+code.
 
-| Plane schedule | 96³ bulk, 144 steps, split | Bulk, tile | 234 × 234 × 110 lens, 384 steps, split | Lens, tile |
-| --- | ---: | ---: | ---: | ---: |
-| Local Yee dielectric | 0.38629 | 0.37706 | 3.29570 | 3.59792 |
-| Filtered dielectric | 0.56424 | 0.72721 | 6.44638 | 7.80958 |
-| Filtered spatial weights | 1.05869 | 1.52304 | 8.59963 | 12.38698 |
+Each number below is the median of seven FP32 timings in ms per step.
+The preallocated plane experiment times CUDA graph replay, including
+the DFT. The local row uses the Yee identity in the same staggered
+layout. The filtered row adds the calibrated spatial operators and
+includes edge pairs for the lens. The weighted row also advances two
+lossless spatial poles with a nonidentity current filter. The lens
+uses deterministic coefficients at the target size. No model inference
+or trained weights enter the test.
 
-The weighted plane loop took 43.9% longer on the bulk and 44.0% longer
-on the lens. Its peak PyTorch allocation above baseline fell from
-108,542,464 to 97,851,904 bytes on the bulk and from 1,050,174,976 to
-989,916,672 bytes on the lens. Tiles recalculate overlapping halo values
-and synchronize within each block. The measurements do not identify a
-dominant bottleneck. Hardware DRAM counters were unavailable.
+| Mesh and schedule | C2 | C4 | Change |
+| --- | ---: | ---: | ---: |
+| 96³ bulk plane, local Yee | 0.38629 | 0.38224 | −1.05% |
+| 96³ bulk plane, filtered | 0.56424 | 0.50027 | −11.34% |
+| 96³ bulk plane, spatial weights | 1.05869 | 0.99802 | −5.73% |
+| 234 × 234 × 110 lens plane, local Yee | 3.29570 | 3.06465 | −7.01% |
+| Lens plane, filtered | 6.44638 | 6.23366 | −3.30% |
+| Lens plane, spatial weights | 8.59963 | 8.31467 | −3.31% |
+| 96³ resident project, Yee dielectric | 0.25239 | 0.25221 | −0.07% |
+| Resident project, Yee dispersion and fused ADE | 0.81235 | 0.81680 | +0.55% |
+| Resident project, spatial weights and default ADE | 21.18426 | 11.61749 | −45.16% |
+| Resident project, spatial weights and fused ADE | 2.07786 | 1.92859 | −7.18% |
 
-The current filter now checks the whole loaded halo during its existing
-synchronization. It skips an all-zero component. Local diagonal operators
-also avoid loading the halo. Compared with the [earlier tile measurements](https://github.com/hyoseokp/TorchFDTD/blob/462a13d/docs/validation/tiles-rtx3060.json)
-these changes reduced the weighted step time by 12.3% on the bulk and
-9.5% on the lens. The benefit depends on the distribution of the currents.
+The bulk runs have 144 steps and the lens has 384. Changes use unrounded
+values. All ten C4 medians are at most 1.02 times their corresponding C2
+median. This is a comparison on one GPU and driver. Compare within a row.
+The resident project uses the reported monitor-only time loop, four-step
+graphs and a different observation layout. Its spatial weights with
+fused ADE still took 2.36 times as long as local Yee dispersion.
 
-The resident project runs use a different observation layout and the
-reported monitor-only loop time, with four-step graphs. Compare within a
-row. A local project ADE uses its own trapezoidal update.
+## Memory
 
-| Resident 96³ project | Split | Tile |
-| --- | ---: | ---: |
-| Yee dielectric | 0.25239 | 0.25213 |
-| Yee local dispersion, fused ADE | 0.81235 | 0.81861 |
-| Spatial weights, default | 21.18426 | 11.61634 |
-| Spatial weights, fused ADE | 2.07786 | 1.92676 |
-
-The default project loop with spatial weights took 45.2% less time.
-With fused ADE the time decreased by 7.3%, though the weighted loop still
-took 2.35 times as long as local Yee dispersion. With fused ADE, the peak
-allocation for the weighted case fell from 140,466,688 to
-129,849,856 bytes. These peak deltas include initial inputs and setup.
-They do not measure the CUDA allocator's reserved pool.
+The staged plane workspace is allocated once per live state. Its two
+staggerings alias the same allocation. Checkpoint snapshots omit this
+scratch space. Compared with C2, the weighted bulk peak was unchanged at
+108,542,464 bytes. The weighted lens peak rose from 1,050,174,976 to
+1,063,316,992 bytes with the second compact CPML bank. The fused weighted
+project stayed on tiles and its peak fell from 140,466,688 to 129,849,856
+bytes. These are peak allocations above the PyTorch baseline including
+inputs and setup. They exclude reserved pool space and external
+allocations. Hardware DRAM counters were unavailable.
 
 ## Numerical comparison
 
@@ -72,8 +78,8 @@ treatment, PEC, partial blocks and batches of two.
 
 | Precision | Arrays within tolerance | Worst relative L2 | Graph subset maximum |
 | --- | ---: | ---: | ---: |
-| FP64 | 56 / 56 | 1.05657e-15 | 4.52051e-16 |
-| FP32 | 48 / 48 | 6.06159e-7 | 2.25592e-7 |
+| FP64 | 56 / 56 | 1.17410e-15 | 4.57058e-16 |
+| FP32 | 48 / 48 | 5.74927e-7 | 2.26382e-7 |
 
 The FP64 bound is 1e-13 per array. FP32 keeps the existing 5e-6 response
 and 3e-6 gradient tolerances, with a 4e-10 absolute gradient floor.

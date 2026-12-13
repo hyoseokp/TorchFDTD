@@ -13,13 +13,23 @@ struct ForwardOrigin {
     }
 };
 
+// A local diagonal update only needs the curl at its own site. Use
+// the same incidence and CPML code with one shared index per lane.
+struct CurlRange {
+    int begin, end;
+    __device__ __forceinline__ CurlRange(bool local) {
+        begin = local ? inner(threadIdx.x, threadIdx.y, threadIdx.z) : tile_lane();
+        end = local ? begin + 1 : IC;
+    }
+};
+
 // The tangential field has P planes when reading E and P-1 when reading H.
 // The opposite staggering holds for the normal component. Neighbour blocks
 // recompute overlapping curls from the same old CPML state. Only a core
 // cell writes the new state, and uses the unwrapped coordinates for ownership.
 template<bool electric>
 __device__ __forceinline__ void forward_curl(
-        const ForwardOrigin& base, int P, int N, int NY,
+        const CurlRange& range, const ForwardOrigin& base, int P, int N, int NY,
         const REAL* X, const REAL* Y, const REAL* Z,
         const REAL* px0, const REAL* py0, REAL* px1, REAL* py1,
         const REAL* decay, const REAL* coupling, const int* rows,
@@ -27,7 +37,7 @@ __device__ __forceinline__ void forward_curl(
     const int Q = P - 1, tangent = electric ? Q : P, normal = electric ? P : Q;
     const int step = electric ? -1 : 1;
     const int plane = NY*N;
-    for (int t = tile_lane(); t < IC; t += THREADS) {
+    for (int t = range.begin; t < range.end; t += THREADS) {
         const int x = t % IX - 2, y = (t / IX) % IY - 2, z = t / (IX*IY) - 2;
         const int k = base.z + z;
         REAL u = 0, v = 0, w = 0;
@@ -76,17 +86,13 @@ __device__ __forceinline__ void subtract_tile_current(
     const int depth = C == 2 ? P - 1 : P;
     const bool filtered = wm && !center_only(wm);
     if (filtered) {
-        for (int t = tile_lane(); t < OC; t += THREADS) {
-            const int k = base.z + t / (OX*OY) - 4;
-            REAL value = 0;
-            if ((unsigned)k < (unsigned)depth) {
-                const int i = periodic(base.x + t % OX - 4, N);
-                const int j = periodic(base.y + (t / OX) % OY - 4, NY);
-                value = js[(((long long)base.b*depth + k)*NY + j)*N + i];
-            }
-            tile.v[t] = value;
-        }
-        __syncthreads();
+        auto current_at = [&](int x, int y, int z) -> REAL {
+            const int k = base.z + z;
+            if ((unsigned)k >= (unsigned)depth) return (REAL)0;
+            const int i = periodic(base.x + x, N), j = periodic(base.y + y, NY);
+            return js[(((long long)base.b*depth + k)*NY + j)*N + i];
+        };
+        if (!load_current_tile(tile, current_at)) return;
     }
     for (int t = tile_lane(); t < IC; t += THREADS) {
         const int x = t % IX - 2, y = (t / IX) % IY - 2, z = t / (IX*IY) - 2;
@@ -161,7 +167,8 @@ extern "C" __global__ void tile_e(
         REAL* __restrict__ qx, REAL* __restrict__ qy, REAL* __restrict__ qz) {
     __shared__ FilterTile tile;
     const ForwardOrigin base(P);
-    forward_curl<true>(base, P, N, NY, Hx, Hy, Hz, Pex, Pey, outPex, outPey, be, ae, rows, tile.g);
+    const CurlRange range(!JSx && !XY && !OD && center_only(wk));
+    forward_curl<true>(range, base, P, N, NY, Hx, Hy, Hz, Pex, Pey, outPex, outPey, be, ae, rows, tile.g);
     if (JSx && base.z - 2 <= K1 && base.z + TZ + 1 >= K0) {
         subtract_tile_current<0>(tile, base, P, N, NY, JSx, wm, K0, K1);
         subtract_tile_current<1>(tile, base, P, N, NY, JSy, wm, K0, K1);
@@ -187,7 +194,7 @@ extern "C" __global__ void tile_e(
     // This loop has the same lane-to-site assignment as forward_curl and
     // subtract_tile_current. Only replay needs a global copy of unscaled g.
     const int plane = NY*N;
-    for (int t = tile_lane(); t < IC; t += THREADS) {
+    for (int t = range.begin; t < range.end; t += THREADS) {
         const int lx = t % IX - 2, ly = (t / IX) % IY - 2, lz = t / (IX*IY) - 2;
         const int kk = base.z + lz;
         if ((unsigned)kk >= (unsigned)P) {
@@ -251,7 +258,8 @@ extern "C" __global__ void tile_h(
         const int* __restrict__ rows, const REAL* __restrict__ wn) {
     __shared__ REAL g[3][IC];
     const ForwardOrigin base(P);
-    forward_curl<false>(base, P, N, NY, Ex, Ey, Ez, Phx, Phy, outPhx, outPhy, bh, ah, rows, g);
+    const CurlRange range(!wn || center_only(wn));
+    forward_curl<false>(range, base, P, N, NY, Ex, Ey, Ez, Phx, Phy, outPhx, outPhy, bh, ah, rows, g);
     __syncthreads();
     const int i = base.x + threadIdx.x, j = base.y + threadIdx.y, k = base.z + threadIdx.z;
     if (i >= N || j >= NY || k >= P) return;

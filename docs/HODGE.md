@@ -387,6 +387,10 @@ A scalar scratch tile with four halo cells covers nested stencils.
 Once the current has been filtered, its storage holds the three inner
 scales. Retaining the scales separately from the curl preserves the
 order of multiplication and addition during reverse reconstruction.
+For each current component the load barrier also checks the complete
+tile, including the four-cell halo. An all-zero component needs no
+current filter. The adjoint still evaluates derivatives at zero
+weight. A local diagonal update reads only each thread's own curl.
 Propagation needs no volume-sized curl workspace. During the backward
 pass, chunk replay retains the electric driving field for material
 gradients. Pole transposes can also require a three-component temporary.

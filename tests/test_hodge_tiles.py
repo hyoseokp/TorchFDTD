@@ -12,17 +12,30 @@ from torchfdtd.hodge import HodgeGrid, Lorentz, Metric
 from torchfdtd.hodge._kernels import _SRC, _TILED_KERNELS
 from torchfdtd.hodge._tile import tile_shape
 from torchfdtd.hodge._transpose import _Adjoint
-from torchfdtd.hodge.cuda import CudaYee
+from torchfdtd.hodge.cuda import CudaYee, _TiledFields, _StagedFields, _field_layout
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
-def test_ragged_launch_layout_and_cpml_banks(dtype):
+@pytest.mark.parametrize("cpml", [False, True])
+@pytest.mark.parametrize("nonlocal_fit", [False, True])
+def test_forward_layout_is_a_plan_choice(dtype, cpml, nonlocal_fit):
+    zero = (0.,)*6
+    fit = (.1,) + (0.,)*5 if nonlocal_fit else zero
+    expected = _StagedFields if dtype == torch.float32 and (cpml or nonlocal_fit) else _TiledFields
+    assert _field_layout(dtype, fit, zero, cpml) is expected
+    assert _field_layout(dtype, zero, fit, cpml) is expected
+
+
+@pytest.mark.parametrize("dtype,layout", [
+    (torch.float32, _StagedFields), (torch.float32, _TiledFields), (torch.float64, _TiledFields),
+])
+def test_ragged_launch_layout_and_cpml_banks(dtype, layout):
     # Exercise actual Python launch preparation with CPU tensors, stopping
     # before driver entry. No CUDA allocation or compiler is required.
     cy = CudaYee.__new__(CudaYee)
     cy.g = SimpleNamespace(nz=10, steps=2, courant=.42, spec={"k_src": 3, "k_mon": 7})
     cy.nx, cy.ny, cy.nq, cy.ne, cy.nh = 9, 7, 0, 3, 2
-    cy.dev, cy.dtype = torch.device("cpu"), dtype
+    cy.dev, cy.dtype, cy._fields = torch.device("cpu"), dtype, layout
     cy.active, cy.open_cpml = None, True
     cy.wave = (1., -.5)
     cy.dft = torch.ones((2, 2, 2), dtype=dtype)
@@ -35,11 +48,11 @@ def test_ragged_launch_layout_and_cpml_banks(dtype):
     calls = []
 
     def capture(name, extent, *args):
-        assert name in _TILED_KERNELS
+        assert name in _TILED_KERNELS or name in _StagedFields.kernels
         decl = re.search(rf'__global__ void {name}\(([^()]*)\)', _SRC)[1]
         a = dict(zip((entry.split()[-1] for entry in decl.split(",")), args, strict=True))
         assert (a["B"], a["P"], a["N"], a["NY"]) == (2, 11, 9, 7)
-        assert extent == (9, 7, 2*tz*math.ceil(11/tz))
+        assert extent == (9, 7, 2*tz*math.ceil(11/tz) if name in _TILED_KERNELS else 22)
         calls.append((name, a))
 
     cy._launch_ext = capture
@@ -53,12 +66,22 @@ def test_ragged_launch_layout_and_cpml_banks(dtype):
     seed = torch.zeros((2, 2, 2, 2, 7, 9), dtype=dtype)
     for n in range(2):
         cy.step(st, n, scales, None, "x", seed)
-    assert [name for name, _ in calls] == ["tile_e", "tile_h"]*2
-    assert all(calls[0][1][k] is None for k in ("gx", "gy", "gz", "qx", "qy", "qz"))
-    for index, name in enumerate(("Pex", "Phx")):
-        assert calls[index][1][name] is st[name]
-        assert calls[index][1]["out"+name] is calls[index+2][1][name] is st[name+"_next"]
-        assert calls[index+2][1]["out"+name] is st[name]
+    assert tuple(name for name, _ in calls) == st.kernels*2
+    if layout is _StagedFields:
+        assert st.c[0].data_ptr() == st.g[0].data_ptr()
+        assert st.workspace_bytes == 2*(3*11-1)*9*7*4
+        # A chunk snapshot copies only live fields and compact CPML.
+        assert not {"c", "g"}.intersection(st)
+        assert calls[0][1]["gx"] is calls[1][1]["gx"] is st.g[0]
+        assert calls[2][1]["cz"] is calls[3][1]["cz"] is st.c[2]
+    else:
+        assert st.workspace_bytes == 0
+        assert all(calls[0][1][k] is None for k in ("gx", "gy", "gz", "qx", "qy", "qz"))
+    for name in ("Pex", "Phx"):
+        first, second = [a for _, a in calls if name in a]
+        assert first[name] is st[name]
+        assert first["out"+name] is second[name] is st[name+"_next"]
+        assert second["out"+name] is st[name]
     calls.clear()
     adj = _Adjoint(cy, 2, None)
     for n in (1, 0):
@@ -113,6 +136,9 @@ def test_opposite_currents_at_outer_halo(dtype):
     cy = CudaYee(sim.schedule(), grid.fit.k0, grid.fit.n0)
     m = (.001, -.02, .001, .003, .004, .006)
     cy.set_poles(((.12, .3),), m)
+    # Exercise the tile vote at both precisions, including the explicit
+    # FP32 tile used by the lossless stability screen.
+    cy._fields = _TiledFields
     state = cy.new_state(1)
     scales = tuple(torch.ones_like(state[k]) for k in ("Ex", "Ey", "Ez"))
     # The block ending at x=15 has no local current. Its last edge

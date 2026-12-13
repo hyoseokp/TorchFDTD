@@ -77,16 +77,18 @@ __device__ __forceinline__ double paired_product(double a, double b, double c, d
 template<bool PLANE = false, class Field, class Coeff>
 __device__ __forceinline__ void tile_pairs(const Field& field, const Coeff& coeff,
                                           REAL& ox, REAL& oy, REAL& oz) {
+    auto pair = [](int right, REAL a, REAL b, REAL c, REAL d) {
+        if (!PLANE) return a*b + c*d;
+        return right ? paired_product(c,d,a,b) : paired_product(a,b,c,d);
+    };
     ox = oy = oz = 0;
     #pragma unroll
     for (int u=0; u<2; ++u) {
         #pragma unroll
         for (int v=0; v<2; ++v) {
-            ox += coeff(u+2*v,u,0,0)*field(1,u,-v,0) + coeff(4+u+2*v,u,0,0)*field(2,u,0,-v);
-            oy += coeff(v+2*u,0,u,0)*field(0,-v,u,0) + coeff(8+u+2*v,0,u,0)*field(2,0,u,-v);
-            const REAL a = coeff(4+v+2*u,0,0,u), b = field(0,-v,0,u);
-            const REAL c = coeff(8+v+2*u,0,0,u), d = field(1,0,-v,u);
-            oz += PLANE ? paired_product(a,b,c,d) : a*b + c*d;
+            ox += pair(u,coeff(u+2*v,u,0,0),field(1,u,-v,0),coeff(4+u+2*v,u,0,0),field(2,u,0,-v));
+            oy += pair(u,coeff(v+2*u,0,u,0),field(0,-v,u,0),coeff(8+u+2*v,0,u,0),field(2,0,u,-v));
+            oz += pair(0,coeff(4+v+2*u,0,0,u),field(0,-v,0,u),coeff(8+v+2*u,0,0,u),field(1,0,-v,u));
         }
     }
 }
@@ -94,6 +96,7 @@ __device__ __forceinline__ void tile_pairs(const Field& field, const Coeff& coef
 
 
 _PLANE_PAIRS = r"""
+__device__ __forceinline__ int wrap(int a, int n) { return a < 0 ? a + n : (a >= n ? a - n : a); }
 template<class Field>
 __device__ __forceinline__ void plane_pairs(
         const REAL* od, const REAL* xy, int b, int k, int j, int i,
@@ -102,15 +105,15 @@ __device__ __forceinline__ void plane_pairs(
     if (od) {
         auto coeff = [&](int channel, int dx, int dy, int dz) -> REAL {
             if ((unsigned)(k+dz) >= (unsigned)P) return (REAL)0;
-            const long long row = (((long long)b*P+k+dz)*12+channel)*NY + periodic(j+dy,NY);
-            return od[row*N + periodic(i+dx,N)];
+            const long long row = (((long long)b*P+k+dz)*12+channel)*NY + wrap(j+dy,NY);
+            return od[row*N + wrap(i+dx,N)];
         };
         tile_pairs<true>(field,coeff,ox,oy,oz);
     }
     if (xy) {
         auto q = [&](int channel, int dx, int dy) -> REAL {
-            const long long row = (((long long)b*P+k)*4+channel)*NY + periodic(j+dy,NY);
-            return xy[row*N + periodic(i+dx,N)];
+            const long long row = (((long long)b*P+k)*4+channel)*NY + wrap(j+dy,NY);
+            return xy[row*N + wrap(i+dx,N)];
         };
         ox += (REAL).25 * (q(0,0,0)*field(1,0,0,0) + q(2,0,0)*field(1,0,-1,0)
                          + q(1,1,0)*field(1,1,0,0) + q(3,1,0)*field(1,1,-1,0));

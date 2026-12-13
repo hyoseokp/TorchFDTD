@@ -10,7 +10,8 @@ import time
 
 import torch
 
-from .streamed import StreamedAdjointOptions, StreamedSimulation, _reservation
+from ._compat_simulation import build_adapter
+from .streamed import StreamedAdjointOptions, _StreamedSimulation as StreamedSimulation, _reservation
 from .streamed_cost import predict_duration
 
 
@@ -98,13 +99,13 @@ class _DispersiveTuningWorkload(_TuningWorkload):
 
     def __init__(self, project, epsilon, strength, omega0, gamma, frequency_hz=None, window=None):
         super().__init__(project,epsilon,frequency_hz,window)
-        from .dispersive_adjoint import DispersiveSimulation
+        from .dispersive_adjoint import _DispersiveSimulation
         # Validate compact inputs without allocating a normalized full-domain
         # carrier. Admission must precede material packing and solver state.
         for value in (strength,omega0,gamma):
             if isinstance(value,torch.Tensor) and (value.device.type!='cpu' or value.dtype!=epsilon.dtype):
                 raise ValueError('Tuning material tensors must match epsilon CPU device and dtype.')
-        values,self.layout = DispersiveSimulation._inputs(self,epsilon,strength,omega0,gamma,streamed=True)
+        values,self.layout = _DispersiveSimulation._inputs(self,epsilon,strength,omega0,gamma,streamed=True)
         self.design = tuple(t.detach().requires_grad_() for t in values)
 
     def reservation(self, options):
@@ -113,7 +114,7 @@ class _DispersiveTuningWorkload(_TuningWorkload):
 
     def model(self, project, options):
         from .streamed_dispersive import StreamedDispersiveSimulation
-        return StreamedDispersiveSimulation(project,options)
+        return build_adapter(StreamedDispersiveSimulation, project, options)
 
     def comparison_gradients(self, gradients):
         # A derivative wrt SI strength can be around 1e-30. Convert to the

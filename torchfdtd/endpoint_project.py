@@ -4,6 +4,7 @@ import numpy as np
 import torch
 
 from .models import Project
+from ._compat_simulation import build_adapter
 from .geometry import contains
 from .waveforms import source_time_signal
 from .differentiable import DifferentiableResult
@@ -86,7 +87,7 @@ class EndpointProject:
         if self.cpml_options is not None:
             from .pmc_cpml import EndpointCPMLSimulation
             simulation=EndpointCPMLSimulation
-        self.simulation=simulation(nodes,faces,dt_seconds=r.time_step,sources=sources,
+        self.simulation=build_adapter(simulation,nodes,faces,dt_seconds=r.time_step,sources=sources,
             observations=observers,device=device,checkpoints=checkpoints,tensor_budget_bytes=tensor_budget_bytes,
             **(self.cpml_options or {}))
         self._project_fingerprint=self.project.model_dump_json()

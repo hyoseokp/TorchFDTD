@@ -12,6 +12,7 @@ import math
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import (AdjointOptions, DifferentiableSimulation,
                             DifferentiableResult, _System, _FDTD, _Checkpoints)
 
@@ -322,7 +323,7 @@ class _TensorValidation:
         self._validate_cpml_collar(epsilon)
 
 
-class TensorDielectricSimulation(_TensorValidation, DifferentiableSimulation):
+class _TensorDielectricSimulation(_TensorValidation, DifferentiableSimulation):
     """Checkpointed epsilon-to-point-signals for node-sampled full tensors.
 
     CPU/CUDA FP32 (default) or FP64 diagnostics, uniform rectangular 3D grids, all
@@ -416,3 +417,8 @@ class TensorDielectricSimulation(_TensorValidation, DifferentiableSimulation):
 
     def reference(self, epsilon):
         raise NotImplementedError('Use the bounded tensor tests as an independent oracle, not the diagonal reference.')
+
+
+@legacy_simulation('(project, options, material="tensor")')
+class TensorDielectricSimulation(_TensorDielectricSimulation):
+    pass

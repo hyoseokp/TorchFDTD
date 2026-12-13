@@ -6,7 +6,7 @@ import json
 import torch
 
 from .models import Project
-from .streamed import StreamedAdjointOptions, StreamedSimulation, estimate_streamed_memory
+from .streamed import StreamedAdjointOptions, _StreamedSimulation, estimate_streamed_memory
 from .memory_profile import host_memory
 
 
@@ -50,7 +50,7 @@ def plan_streamed_work(project,options=None,*,diagonal=False,candidates=None,
     if not isinstance(base,StreamedAdjointOptions):raise ValueError('options must be StreamedAdjointOptions.')
     snapshot=Project.model_validate(project.model_dump())
     # Constructor validates source/material/observer scope without field banks.
-    StreamedSimulation(snapshot,base)
+    _StreamedSimulation(snapshot,base)
     if any(face.kind in ('pmc','symmetric') for a in range(3) for face in snapshot.region.boundaries.pair(a)):
         raise ValueError('PMC/symmetric faces are not implemented by the streamed work planner; StreamedSimulation executes them directly.')
     if candidates is not None and temporal_depths is not None:

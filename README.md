@@ -101,6 +101,11 @@ print(Result.load("results/first.npz").summary["backend"])
 
 </details>
 
+The [unreleased Python API](docs/design/1.8-simulation-api.md) uses
+`Simulation` for project runs and `DifferentiableSimulation` for tensor
+inputs and gradients. The guide includes a CPU example, supported
+combinations and a migration table for existing simulations.
+
 <details>
 <summary>Develop from a source checkout</summary>
 

@@ -9,7 +9,7 @@ from .differentiable import AdjointOptions, DifferentiableSimulation
 from .memory_profile import host_memory
 from .cuda_memory import cuda_budget_limit
 from .reversible_cpml import ReversibleCPMLOptions
-from .streamed import StreamedAdjointOptions, StreamedSimulation
+from .streamed import StreamedAdjointOptions, _StreamedSimulation
 from .streamed_tuning import (_TuningWorkload, _DispersiveTuningWorkload,
                              _generated_candidates, _tune_streamed, _validate_tuning_arguments)
 
@@ -66,10 +66,10 @@ class AdjointExecutionPolicy:
             raise ValueError('fixed_background_epsilon applies only to recorded execution.')
         if self.resident is not None:return _ResidentFromHost(project,self,dispersive,quadrature_counts)
         if planes:return _StreamedPlanesFromHost(project,self,dispersive,quadrature_counts)
-        model=StreamedSimulation
+        model=_StreamedSimulation
         if dispersive:
-            from .streamed_dispersive import StreamedDispersiveSimulation
-            model=StreamedDispersiveSimulation
+            from .streamed_dispersive import _StreamedDispersiveSimulation
+            model=_StreamedDispersiveSimulation
         return model(project,_streamed_options(self))
 
 
@@ -172,8 +172,8 @@ class _ResidentFromHost(torch.nn.Module):
             return
         model=DifferentiableSimulation
         if dispersive:
-            from .dispersive_adjoint import DispersiveSimulation
-            model=DispersiveSimulation
+            from .dispersive_adjoint import _DispersiveSimulation
+            model=_DispersiveSimulation
         self.model=model(self.project,policy.resident)
 
     def _run(self,values,frequency_hz=None,window=None,block_size=32):

@@ -10,8 +10,9 @@ import numpy as np
 import torch
 from torch.autograd.function import once_differentiable
 
+from ._compat_simulation import legacy_simulation
 from .boundaries import CURL_TERMS
-from .pmc_simulation import EndpointSimulation, _reverse_schedule
+from .pmc_simulation import EndpointSimulation, _EndpointSimulation, _reverse_schedule
 from .pmc_cuda import CompactEndpointTopology
 
 
@@ -88,7 +89,7 @@ class _EndpointCPML:
         return result,tuple(previous)
 
 
-class EndpointCPMLSimulation(EndpointSimulation):
+class _EndpointCPMLSimulation(_EndpointSimulation):
     """FP32 uniform endpoint grid, closed walls and isotropic CPML.
 
     PML faces terminate at exact PEC endpoints. ``pml_cells`` is a common
@@ -241,6 +242,11 @@ class EndpointCPMLSimulation(EndpointSimulation):
         if self.dt>math.sqrt(float(epsilon.detach().min()))*self.topology.cfl_unit*(1+1e-7):
             raise ValueError('dt_seconds exceeds conservative Yee CFL.')
         return _CPMLTrace.apply(epsilon,waveforms,self)
+
+
+@legacy_simulation('.endpoints(nodes_um, faces, **kwargs)(epsilon, waveforms=waveforms)')
+class EndpointCPMLSimulation(_EndpointCPMLSimulation, EndpointSimulation):
+    pass
 
 
 class _CPMLTrace(torch.autograd.Function):

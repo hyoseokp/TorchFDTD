@@ -11,6 +11,7 @@ import numpy as np
 import torch
 from torch.autograd.function import once_differentiable
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import _split
 from .pmc_cuda import CompactEndpointTopology, EndpointCUDA
 from .pmc_reference import EndpointTopology, EndpointReference, ReferenceState
@@ -64,7 +65,7 @@ def _reverse_schedule(steps,slots):
     yield from interval(0,steps,None,slots)
 
 
-class EndpointSimulation:
+class _EndpointSimulation:
     """Resident closed-cavity solver with explicit packed Yee source/observation DOFs.
 
     ``sources`` contains (component, (ix, iy, iz)) electric DOFs.
@@ -216,6 +217,11 @@ class EndpointSimulation:
         if bool((epsilon.detach()<=0).any()):raise ValueError('Positive sampled epsilon is required at every E DOF.')
         if self.dt>math.sqrt(float(epsilon.detach().min()))*self.topology.cfl_unit*(1+1e-7):raise ValueError('dt_seconds exceeds conservative Yee CFL.')
         return _EndpointTrace.apply(epsilon,waveforms,self)
+
+
+@legacy_simulation('.endpoints(nodes_um, faces, **kwargs)(epsilon, waveforms=waveforms)')
+class EndpointSimulation(_EndpointSimulation):
+    pass
 
 
 class _EndpointTrace(torch.autograd.Function):

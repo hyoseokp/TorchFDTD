@@ -5,7 +5,7 @@ import math
 
 import torch
 
-from .adjoint_planes import DifferentiablePlaneSimulation
+from .adjoint_planes import _DifferentiablePlaneSimulation
 from .adjoint_memory import _resident_reservation, _material_shapes
 from .memory_profile import host_memory
 from .streamed import StreamedAdjointOptions, _reservation
@@ -21,10 +21,10 @@ def plane_mode(project):
 
 
 def plane_model(project,options,dispersive,quadrature_counts=None):
-    kind=DifferentiablePlaneSimulation
+    kind=_DifferentiablePlaneSimulation
     if dispersive:
-        from .dispersive_adjoint import DispersivePlaneSimulation
-        kind=DispersivePlaneSimulation
+        from .dispersive_adjoint import _DispersivePlaneSimulation
+        kind=_DispersivePlaneSimulation
     return kind(project,options,quadrature_counts=quadrature_counts)
 
 

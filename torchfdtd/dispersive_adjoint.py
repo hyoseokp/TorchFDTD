@@ -8,6 +8,7 @@ import math
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import AdjointOptions, DifferentiableSimulation, _System
 from .cuda_memory import cuda_budget_limit
 from .materials import ade_response, ade_state_transpose, trapezoidal_state
@@ -224,7 +225,7 @@ class _DispersiveSystem(_System):
                 previous_p_bar, previous_q_bar, *(r[2] for r in face_results), *(r[3] for r in face_results)), gradient
 
 
-class DispersiveSimulation(DifferentiableSimulation):
+class _DispersiveSimulation(DifferentiableSimulation):
     """First-order derivatives of epsilon-infinity and passive oscillator fields.
 
     ``model(epsilon_inf, strength, omega0, gamma)`` uses angular frequencies in
@@ -296,7 +297,7 @@ class DispersiveSimulation(DifferentiableSimulation):
 
     def _pack(self, epsilon, strength, omega0, gamma, *, reference=False, streamed=False, admission=None,
               graph_budget_bytes=None):
-        values, layout = DispersiveSimulation._inputs(self, epsilon, strength, omega0, gamma,
+        values, layout = _DispersiveSimulation._inputs(self, epsilon, strength, omega0, gamma,
                                                      reference=reference, streamed=streamed,
                                                      graph_budget_bytes=graph_budget_bytes)
         epsilon, strength, omega0, gamma = values
@@ -365,17 +366,22 @@ class DispersiveSimulation(DifferentiableSimulation):
         return torch.stack(signals)
 
 
-from .adjoint_planes import DifferentiablePlaneSimulation
+@legacy_simulation('(project, options, material="ade")(epsilon_inf, ade=(strength, omega0, gamma))')
+class DispersiveSimulation(_DispersiveSimulation):
+    pass
 
 
-class DispersivePlaneSimulation(DifferentiablePlaneSimulation):
+from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
+
+
+class _DispersivePlaneSimulation(_DifferentiablePlaneSimulation):
     """Fixed spectral planes, flux and normalization with ADE material VJPs."""
-    _resident_model_type = DispersiveSimulation
+    _resident_model_type = _DispersiveSimulation
 
     @property
     def _streamed_model_type(self):
-        from .streamed_dispersive import StreamedDispersiveSimulation
-        return StreamedDispersiveSimulation
+        from .streamed_dispersive import _StreamedDispersiveSimulation
+        return _StreamedDispersiveSimulation
 
     def __init__(self, project, options=None, *, quadrature_counts=None):
         from .streamed import StreamedAdjointOptions
@@ -386,3 +392,8 @@ class DispersivePlaneSimulation(DifferentiablePlaneSimulation):
     def forward(self, epsilon_inf, strength, omega0, gamma, frequency_hz, *, block_size=32):
         return self._planes(epsilon_inf, frequency_hz, block_size,
             lambda spectral: self.model._evaluate(epsilon_inf, strength, omega0, gamma, spectral))
+
+
+@legacy_simulation('(project, options, material="ade", observation="plane")(epsilon_inf, frequency_hz, ade=(strength, omega0, gamma))')
+class DispersivePlaneSimulation(_DispersivePlaneSimulation, DifferentiablePlaneSimulation):
+    pass

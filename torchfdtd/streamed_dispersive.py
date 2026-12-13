@@ -9,11 +9,12 @@ import math
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import DifferentiableResult
-from .dispersive_adjoint import DispersiveSimulation, _DispersiveSystem, _ParameterLayout
+from .dispersive_adjoint import _DispersiveSimulation, _DispersiveSystem, _ParameterLayout
 from .spacetime import SlabBlockOperator
 from .tensor_packet import pack_tensors
-from .streamed import StreamedSimulation, StreamedAdjointOptions, _Streamed, _StreamedExecution, _reservation
+from .streamed import StreamedSimulation, _StreamedSimulation, StreamedAdjointOptions, _Streamed, _StreamedExecution, _reservation
 
 
 class _SlabDispersiveSystem(_DispersiveSystem):
@@ -181,7 +182,7 @@ def estimate_streamed_dispersive_memory(project, parameter_shapes, options=None,
     return report
 
 
-class StreamedDispersiveSimulation(StreamedSimulation):
+class _StreamedDispersiveSimulation(_StreamedSimulation):
     """First-order epsilon-infinity, strength, omega0 and gamma derivatives.
 
     Same SI material inputs as DispersiveSimulation, supplied on CPU. Only
@@ -205,7 +206,7 @@ class StreamedDispersiveSimulation(StreamedSimulation):
         def admit(layout):
             reservation.update(_reservation(self.project, epsilon, options, spectral,
                 pole_count=layout.pole_count, parameter_shapes=layout.shapes))
-        parameters, layout = DispersiveSimulation._pack(self, epsilon, strength, omega0, gamma,
+        parameters, layout = _DispersiveSimulation._pack(self, epsilon, strength, omega0, gamma,
                                                         streamed=True, admission=admit)
         region = self.project.region
         from .boundaries import BoundaryDescription
@@ -242,3 +243,8 @@ class StreamedDispersiveSimulation(StreamedSimulation):
         spectral = SpectralObservation(epsilon_inf, self.project.region,
             [m.component for m in self.project.monitors if m.enabled], frequency_hz, window, block_size)
         return self._evaluate(epsilon_inf, strength, omega0, gamma, spectral)
+
+
+@legacy_simulation('(project, options, execution="streamed", material="ade")(epsilon_inf, ade=(strength, omega0, gamma))')
+class StreamedDispersiveSimulation(_StreamedDispersiveSimulation, StreamedSimulation):
+    pass

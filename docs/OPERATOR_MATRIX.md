@@ -1,9 +1,12 @@
 # FP64 operator and derivative support
 
+Use [`DifferentiableSimulation`](design/1.8-simulation-api.md) for every
+row below. The capability query
 `torchfdtd.capabilities.fp64_adjoint_solver(operator, dispersion, execution,
-gradient, device)` selects the solver class or raises a specific `ValueError`
-before allocation. This query is about first derivatives in double precision.
-Each solver still checks its geometry, source, monitors and storage. A
+gradient, device)` returns this entry or raises a specific `ValueError`
+before allocation. Supply the matching options at construction and the
+actual tensors at evaluation. The entry also validates the geometry,
+sources, monitors and storage. A
 forward-only calculation or an existing FP32 adjoint may support additional
 combinations.
 
@@ -27,7 +30,10 @@ plane as described in [HODGE.md](HODGE.md).
 [One parametrized test](../tests/test_operator_matrix.py) covers all
 3 × 3 × 3 × 3 combinations for each device. On CPU, 8 cells compute
 derivatives and 73 verify a specific refusal. The CUDA set has 16 numerical
-cells and 65 refusals. Each numerical case checks a forward reference, a
+cells and 65 refusals. Unsupported cells test both the query and the
+public input path. For a combination with several conflicts, the entry
+can reject the requested schedule before receiving a pole tensor.
+Each numerical case checks a forward reference, a
 nonzero central finite difference with relative error at most 1e-7 and,
 on CUDA, the CPU output and gradient. Graph cases warm up, capture and
 replay. The JUnit properties record the refusal or largest relative error.

@@ -25,6 +25,9 @@ SOFTWARE.
 
 from ..cuda_bootstrap import prepare_cuda_kernels
 from ..cuda_material import _WEIGHTED_ADE, _WEIGHTED_TRANSPOSE
+from ._tile import _TILE, _PLANE_PAIRS
+from ._forward_tile import _FORWARD_TILE
+from ._backward_tile import _BACKWARD_TILE
 import torch
 
 # The tensor and resident CUDA layouts differ in strides and boundary conditions.
@@ -55,18 +58,19 @@ template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(REAL s
 }
 """
 
-_SRC = _STENCIL_SUM + _WEIGHTED_ADE + _WEIGHTED_TRANSPOSE + r"""
+_SRC = _STENCIL_SUM + _TILE + _PLANE_PAIRS + _WEIGHTED_ADE + _WEIGHTED_TRANSPOSE + r"""
 #define IDX(b,k,j,i) ((((long long)(b)*Kp + (k))*NY + (j))*N + (i))
-__device__ __forceinline__ int wrap(int a, int n) { return a < 0 ? a + n : (a >= n ? a - n : a); }
-__device__ __forceinline__ REAL at(const REAL* u, int b, int k, int j, int i, int Kp, int N, int NY) {
-    if (k < 0 || k >= Kp) return (REAL)0;
-    return u[IDX(b, k, wrap(j, NY), wrap(i, N))];
-}
 // Stencil accessors at a linear index (the centre plus an offset).
 struct ArrA { const REAL* u;
     __device__ __forceinline__ REAL operator()(long long id) const { return u[id]; } };
-struct ProdA { const REAL* u; const REAL* s;         // u = s g formed on the fly (no stored u)
-    __device__ __forceinline__ REAL operator()(long long id) const { return s[id] * u[id]; } };
+struct ProdA {
+    const REAL* u;
+    const REAL* s;
+    bool separate;
+    __device__ __forceinline__ REAL operator()(long long id) const {
+        return separate ? rounded_product(s[id],u[id]) : s[id]*u[id];
+    }
+};
 // Point (dk, dj, di) of a stencil centred at c0 = (k, j, i): lateral offsets ox / oy wrapped once per call, zero
 // outside the planes [0, Kp) (d* compile-time constants after unrolling).
 template <class A> __device__ __forceinline__ REAL spt(const A& u, long long c0, int k, int Kp, int PS, const int* oy, const int* ox,
@@ -97,251 +101,16 @@ __device__ __forceinline__ REAL stencil(const REAL* u, int b, int k, int j, int 
 }
 #define GRID_IDX_R int i = blockIdx.x * blockDim.x + threadIdx.x; int j = blockIdx.y * blockDim.y + threadIdx.y; \
     int kb = blockIdx.z * blockDim.z + threadIdx.z; int k = K0 + kb % NK; int b = kb / NK; if (i >= N || j >= NY || b >= B || k >= P) return;
-#define GRID_IDX int i = blockIdx.x * blockDim.x + threadIdx.x; int j = blockIdx.y * blockDim.y + threadIdx.y; \
-    int kb = blockIdx.z * blockDim.z + threadIdx.z; int k = kb % P; int b = kb / P; if (i >= N || j >= NY || b >= B) return;
 
-// F3: c = curl E with CPML (updates Ph).  Hx, Hy faces on half planes, Hz on node planes.
-extern "C" __global__ void f3(int B, int P, int N, int NY, const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez,
-        REAL* __restrict__ Phx, REAL* __restrict__ Phy, const REAL* __restrict__ bh, const REAL* __restrict__ ah, REAL* __restrict__ cx, REAL* __restrict__ cy, REAL* __restrict__ cz, const int* __restrict__ rows) {
-    GRID_IDX
-    int Q = P - 1;
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      long long n1 = (((long long)b*P + k + 1)*NY + j)*N + i, n0 = (((long long)b*P + k)*NY + j)*N + i;
-      REAL dey = Ey[n1] - Ey[n0], dex = Ex[n1] - Ex[n0];
-      if (OPEN_CPML && k == Q - 1) dey = dex = 0;
-      REAL px = 0, py = 0;
-      if (ah[k] != 0 && rows[k] >= 0) {
-        long long slot = (((long long)b*rows[Q] + rows[k])*NY + j)*N + i;
-        px = bh[k] * Phx[slot] + ah[k] * dey; Phx[slot] = px; py = bh[k] * Phy[slot] + ah[k] * dex; Phy[slot] = py; }
-      cx[id] = (Ez[IDX(b,k,wrap(j+1, NY),i)] - Ez[id]) - (dey + px);
-      cy[id] = (dex + py) - (Ez[IDX(b,k,j,wrap(i+1,N))] - Ez[id]); }
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      cz[id] = (Ey[IDX(b,k,j,wrap(i+1,N))] - Ey[id]) - (Ex[IDX(b,k,wrap(j+1, NY),i)] - Ex[id]); }
-}
-
-// F4: H -= dt N0 c  (also used for the adjoint c_bar = -dt N0 H_bar with sign = -1, out = c_bar).
-extern "C" __global__ void f4(int B, int P, int N, int NY, REAL dt, REAL* __restrict__ Hx, REAL* __restrict__ Hy, REAL* __restrict__ Hz,
-        const REAL* __restrict__ cx, const REAL* __restrict__ cy, const REAL* __restrict__ cz, const REAL* __restrict__ wn, int write_only, REAL* __restrict__ ox, REAL* __restrict__ oy, REAL* __restrict__ oz) {
-    GRID_IDX
-    int Q = P - 1;
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      REAL sx = stencil(cx, b, k, j, i, Q, N, NY, 0, wn), sy = stencil(cy, b, k, j, i, Q, N, NY, 1, wn);
-      if (write_only) { ox[id] = -dt * sx; oy[id] = -dt * sy; } else { Hx[id] -= dt * sx; Hy[id] -= dt * sy; } }
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      REAL sz = stencil(cz, b, k, j, i, P, N, NY, 2, wn);
-      if (write_only) oz[id] = -dt * sz; else Hz[id] -= dt * sz; }
-}
-
-// ---------------- adjoint ----------------
-// A3a (faces): transpose of F3's CPML: q = Pbar_h + (-cbar_x | +cbar_y); Pbar_h <- bh q; d_ey = -cbar_x + ah q_x,
-// d_ex = cbar_y + ah q_y (stored in place of cbar_x, cbar_y as dEy_bar, dEx_bar).
-extern "C" __global__ void a3a(int B, int P, int N, int NY, REAL* Pbhx, REAL* Pbhy, const REAL* bh, const REAL* ah,
-        REAL* cbx, REAL* cby, REAL* dbey, REAL* dbex, const int* __restrict__ rows) {
-    int i = blockIdx.x*blockDim.x + threadIdx.x, j = blockIdx.y*blockDim.y + threadIdx.y;
-    int u = blockIdx.z*blockDim.z + threadIdx.z;
-    int count = rows[P-1];
-    if (i >= N || j >= NY || u >= B*count) return;
-    int b = u/count, k = rows[P-1+1+u%count];
-    long long slot = ((long long)u*NY+j)*N+i;
-    int Q = P - 1;
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      if (ah[k] == 0) return;                                    // A3b forms -cbar_x, cbar_y inline
-      REAL qx = Pbhx[slot] - cbx[id], qy = Pbhy[slot] + cby[id];
-      Pbhx[slot] = bh[k] * qx; Pbhy[slot] = bh[k] * qy;
-      dbey[id] = -cbx[id] + ah[k] * qx; dbex[id] = cby[id] + ah[k] * qy; }
-}
-
-// A3b (edges): Ebar += C_E^T cbar (with dE bars), plus the DFT adjoint on plane km.
-extern "C" __global__ void a3b(int B, int P, int N, int NY, REAL* __restrict__ Ebx, REAL* __restrict__ Eby, REAL* __restrict__ Ebz,
-        const REAL* __restrict__ cbx, const REAL* __restrict__ cby, const REAL* __restrict__ cbz, const REAL* __restrict__ dbey, const REAL* __restrict__ dbex, const REAL* __restrict__ ah,
-        int km, int F, const REAL* __restrict__ wdft, const REAL* __restrict__ G) {
-    GRID_IDX
-    int Q = P - 1;
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      REAL sx = cbz[id] - cbz[IDX(b,k,wrap(j-1, NY),i)];
-      REAL sy = cbz[IDX(b,k,j,wrap(i-1,N))] - cbz[id];
-      { int Kq = Q;
-        if (k - 1 >= 0 && k - 1 < Q - OPEN_CPML) { long long m = (((long long)b*Kq + k - 1)*NY + j)*N + i; bool c = ah[k - 1] != 0;
-                          sx += c ? dbex[m] : cby[m]; sy += c ? dbey[m] : -cbx[m]; }
-        if (k < Q - OPEN_CPML) { long long m = (((long long)b*Kq + k)*NY + j)*N + i;     bool c = ah[k] != 0;
-                          sx -= c ? dbex[m] : cby[m]; sy -= c ? dbey[m] : -cbx[m]; } }
-      if (k == km) {
-        for (int f = 0; f < F; ++f) {
-          REAL wc = wdft[2*f], ws = wdft[2*f+1];
-          long long a0 = ((((long long)b*F + f)*2 + 0)*2)*NY*N + (long long)j*N + i;
-          sx += wc * G[a0] + ws * G[a0 + 2L*NY*N];
-          sy += wc * G[a0 + (long long)NY*N] + ws * G[a0 + 3L*NY*N];
-        }
-      }
-      Ebx[id] += sx; Eby[id] += sy; }
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      Ebz[id] += (cbx[IDX(b,k,wrap(j-1, NY),i)] - cbx[id]) + (cby[id] - cby[IDX(b,k,j,wrap(i-1,N))]); }
-}
-
-// A2C (edges): F2^T with vbar = dt Ebar (Ebar zero on the PEC planes): gbar = S K0 (S vbar) + O vbar;
-// dS += vbar K0(S g) + g K0(S vbar) and dXY (null for octant tensors) on planes GK0..GK1 only; K0(S g) is read
-// from q when the reverse pass has it from FE2.
-extern "C" __global__ void a2c(int B, int P, int N, int NY, REAL dt, const REAL* __restrict__ Ebx, const REAL* __restrict__ Eby, const REAL* __restrict__ Ebz,
-        const REAL* __restrict__ Sx, const REAL* __restrict__ Sy, const REAL* __restrict__ Sz, const REAL* __restrict__ XY, const REAL* __restrict__ gx, const REAL* __restrict__ gy, const REAL* __restrict__ gz,
-        const REAL* __restrict__ wk, REAL* __restrict__ gbx, REAL* __restrict__ gby, REAL* __restrict__ gbz, REAL* __restrict__ dSx, REAL* __restrict__ dSy, REAL* __restrict__ dSz, REAL* __restrict__ dXY,
-        const REAL* __restrict__ qx, const REAL* __restrict__ qy, const REAL* __restrict__ qz, int GK0, int GK1) {
-    GRID_IDX
-    int Q = P - 1;
-    bool gd = k >= GK0 && k <= GK1;
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      #define VX(jj,ii) (dt * Ebx[IDX(b,k,wrap(jj, NY),wrap(ii,N))])
-      #define VY(jj,ii) (dt * Eby[IDX(b,k,wrap(jj, NY),wrap(ii,N))])
-      REAL vx = dt * Ebx[id], vy = dt * Eby[id];
-      REAL kx_t = dt * stencil_a(ProdA{Ebx, Sx}, b, k, j, i, P, N, NY, 0, wk), ky_t = dt * stencil_a(ProdA{Eby, Sy}, b, k, j, i, P, N, NY, 1, wk);
-      long long q0 = (((long long)b*P + k)*4)*NY*N;
-      REAL ox = 0, oy = 0;
-      if (XY != nullptr) {
-        #define XYQ(q,jj,ii) XY[q0 + (long long)(q)*NY*N + (long long)wrap(jj, NY)*N + wrap(ii,N)]
-        ox = (REAL)0.25 * (XYQ(0,j,i) * vy + XYQ(2,j,i) * VY(j-1,i) + XYQ(1,j,i+1) * VY(j,i+1) + XYQ(3,j,i+1) * VY(j-1,i+1));
-        oy = (REAL)0.25 * (XYQ(0,j,i) * vx + XYQ(1,j,i) * VX(j,i-1) + XYQ(2,j+1,i) * VX(j+1,i) + XYQ(3,j+1,i) * VX(j+1,i-1));
-        #undef XYQ
-      }
-      bool in = ((OPEN_CPML || k > 0) && k < P - 1);
-      gbx[id] = in ? Sx[id] * kx_t + ox : (REAL)0;
-      gby[id] = in ? Sy[id] * ky_t + oy : (REAL)0;
-      if (gd) {
-        REAL kx_u = qx != nullptr ? qx[id] : stencil_a(ProdA{gx, Sx}, b, k, j, i, P, N, NY, 0, wk);
-        REAL ky_u = qy != nullptr ? qy[id] : stencil_a(ProdA{gy, Sy}, b, k, j, i, P, N, NY, 1, wk);
-        dSx[id] += vx * kx_u + gx[id] * kx_t;
-        dSy[id] += vy * ky_u + gy[id] * ky_t;
-      }
-      if (gd && dXY != nullptr) {                                 // quadrant couplings owned by node (j, i)
-        int jm = wrap(j-1, NY), im = wrap(i-1,N);
-        dXY[q0 + 0L*NY*N + (long long)j*N + i] += (REAL)0.25 * (vx * gy[id] + vy * gx[id]);
-        dXY[q0 + 1L*NY*N + (long long)j*N + i] += (REAL)0.25 * (VX(j,im) * gy[id] + vy * gx[IDX(b,k,j,im)]);
-        dXY[q0 + 2L*NY*N + (long long)j*N + i] += (REAL)0.25 * (vx * gy[IDX(b,k,jm,i)] + VY(jm,i) * gx[id]);
-        dXY[q0 + 3L*NY*N + (long long)j*N + i] += (REAL)0.25 * (VX(j,im) * gy[IDX(b,k,jm,i)] + VY(jm,i) * gx[IDX(b,k,j,im)]);
-      }
-      #undef VX
-      #undef VY
-    }
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      REAL kz_t = dt * stencil_a(ProdA{Ebz, Sz}, b, k, j, i, Q, N, NY, 2, wk);
-      gbz[id] = Sz[id] * kz_t;
-      if (gd) {
-        REAL kz_u = qz != nullptr ? qz[id] : stencil_a(ProdA{gz, Sz}, b, k, j, i, Q, N, NY, 2, wk);
-        dSz[id] += dt * Ebz[id] * kz_u + gz[id] * kz_t; } }
-}
-
-// A1a (edges): transpose of F1's CPML: q = Pbar_e + (-gbar_x | +gbar_y); Pbar_e <- be q; dHy_bar, dHx_bar.
-extern "C" __global__ void a1a(int B, int P, int N, int NY, REAL* Pbex, REAL* Pbey, const REAL* be, const REAL* ae,
-        const REAL* gbx, const REAL* gby, REAL* dbhy, REAL* dbhx, const int* __restrict__ rows) {
-    int i = blockIdx.x*blockDim.x + threadIdx.x, j = blockIdx.y*blockDim.y + threadIdx.y;
-    int u = blockIdx.z*blockDim.z + threadIdx.z;
-    int count = rows[P];
-    if (i >= N || j >= NY || u >= B*count) return;
-    int b = u/count, k = rows[P+1+u%count];
-    long long slot = ((long long)u*NY+j)*N+i;
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      if (k > 0 && k < P - 1 && ae[k] != 0) {                     // CPML planes only; A1b inlines the rest
-        REAL qx = Pbex[slot] - gbx[id], qy = Pbey[slot] + gby[id];
-        Pbex[slot] = be[k] * qx; Pbey[slot] = be[k] * qy;
-        dbhy[id] = -gbx[id] + ae[k] * qx; dbhx[id] = gby[id] + ae[k] * qy; } }
-}
-
-// A1b (faces): Hbar += C_H^T gbar.
-extern "C" __global__ void a1b(int B, int P, int N, int NY, REAL* __restrict__ Hbx, REAL* __restrict__ Hby, REAL* __restrict__ Hbz,
-        const REAL* __restrict__ gbx, const REAL* __restrict__ gby, const REAL* __restrict__ gbz, const REAL* __restrict__ dbhy, const REAL* __restrict__ dbhx, const REAL* __restrict__ ae) {
-    GRID_IDX
-    int Q = P - 1;
-    #define DBX(m, n) ((m) <= 0 || (m) >= P - 1 ? (REAL)0 : (ae[m] != 0 ? dbhx[n] : gby[n]))
-    #define DBY(m, n) ((m) <= 0 || (m) >= P - 1 ? (REAL)0 : (ae[m] != 0 ? dbhy[n] : -gbx[n]))
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      long long n0 = (((long long)b*P + k)*NY + j)*N + i, n1 = (((long long)b*P + k + 1)*NY + j)*N + i;
-      Hbx[id] += (DBX(k, n0) - DBX(k + 1, n1)) + (gbz[IDX(b,k,wrap(j+1, NY),i)] - gbz[id]);
-      Hby[id] += (DBY(k, n0) - DBY(k + 1, n1)) + (gbz[id] - gbz[IDX(b,k,j,wrap(i+1,N))]); }
-    #undef DBX
-    #undef DBY
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      Hbz[id] += (gbx[id] - gbx[IDX(b,k,wrap(j+1, NY),i)]) + (gby[IDX(b,k,j,wrap(i+1,N))] - gby[id]); }
-}
-
-// ---------------- full 3D (octant) couplings ----------------
-// OD (B, P, 12, N, N): pair couplings of node (k, j, i), each the octant sum 1/8 sum over the third bit:
-// [0..3] xy  Ex(k, j, i-bx) - Ey(k, j-by, i),  index bx + 2 by
-// [4..7] xz  Ex(k, j, i-bx) - Ez(half k-bz, j, i), index bx + 2 bz
-// [8..11] yz Ey(k, j-by, i) - Ez(half k-bz, j, i), index by + 2 bz
-#define ODI(kk,c,jj,ii) OD[(((long long)b*P + (kk))*12 + (c))*(long long)NY*N + (long long)wrap(jj, NY)*N + wrap(ii,N)]
-#define PN(a,kk,jj,ii) a[(((long long)b*P + (kk))*NY + wrap(jj, NY))*N + wrap(ii,N)]
-#define QN(a,kk,jj,ii) a[(((long long)b*(P-1) + (kk))*NY + wrap(jj, NY))*N + wrap(ii,N)]
-__device__ __forceinline__ REAL qat(const REAL* a, int b, int kk, int jj, int ii, int P, int N, int NY) {
-    return (kk >= 0 && kk < P - 1) ? QN(a, kk, jj, ii) : (REAL)0;
-}
-// Offsets of the octant-coupling neighbours of node (k, j, i): node-plane centre cP, half-plane centre cQ, OD channel
-// 0 centre cO, plane stride PS, lateral offsets of i -/+ 1 (xm, xp) and j -/+ 1 (ym, yp), wrapped.
-struct O3Idx { long long cP, cQ, cO; int PS, xm, xp, ym, yp; };
+// Packed node and half-edge addresses for the reciprocal pair gradient.
+struct O3Idx { long long cP, cQ, cO; int PS, xm, ym; };
 __device__ __forceinline__ O3Idx o3idx(int b, int k, int j, int i, int P, int N, int NY) {
     O3Idx o; o.PS = NY * N;
     o.cP = (((long long)b*P + k)*NY + j)*N + i; o.cQ = (((long long)b*(P-1) + k)*NY + j)*N + i;
     o.cO = (((long long)b*P + k)*12)*(long long)o.PS + (long long)j*N + i;
-    o.xm = wrap(i - 1, N) - i; o.xp = wrap(i + 1, N) - i; o.ym = (wrap(j - 1, NY) - j) * N; o.yp = (wrap(j + 1, NY) - j) * N;
+    o.xm = wrap(i - 1, N) - i; o.ym = (wrap(j - 1, NY) - j) * N;
     return o;
 }
-// O g = off-diagonal octant couplings at the three edges owned by (k, j, i).
-__device__ __forceinline__ void apply_o3(const REAL* OD, const REAL* gx, const REAL* gy, const REAL* gz, int b, int k, int j, int i,
-                         int P, int N, int NY, REAL* ox, REAL* oy, REAL* oz) {
-    const O3Idx o = o3idx(b, k, j, i, P, N, NY);
-    #define OD_(dk, c, d) OD[o.cO + ((long long)(dk) * 12 + (c)) * o.PS + (d)]
-    #define GZ_(dk, d) ((unsigned)(k + (dk)) < (unsigned)(P - 1) ? gz[o.cQ + (dk) * o.PS + (d)] : (REAL)0)
-    REAL sx = 0, sy = 0, sz = 0;
-    #pragma unroll
-    for (int u = 0; u < 2; ++u) {
-        #pragma unroll
-        for (int v = 0; v < 2; ++v) {
-            const int du = u ? o.xp : 0, dv = v ? o.ym : 0, eu = u ? o.yp : 0, ev = v ? o.xm : 0;
-            // Ex(k, j, i) as the x edge of node (k, j, i+bx), bx = u; partner bit v (by or bz)
-            sx += OD_(0, u + 2*v, du) * gy[o.cP + dv + du] + OD_(0, 4 + u + 2*v, du) * GZ_(-v, du);
-            // Ey(k, j, i) as the y edge of node (k, j+by, i), by = u; partner bits bx = v (xy), bz = v (yz)
-            sy += OD_(0, v + 2*u, eu) * gx[o.cP + eu + ev] + OD_(0, 8 + u + 2*v, eu) * GZ_(-v, eu);
-            // Ez(half k, j, i) as the z edge of node (k+bz, j, i), bz = u; partner bits bx = v (xz), by = v (yz)
-            if (k < P - 1) {
-              sz += OD_(u, 4 + v + 2*u, 0) * gx[o.cP + u * o.PS + ev] + OD_(u, 8 + v + 2*u, 0) * gy[o.cP + u * o.PS + dv]; }
-        }
-    }
-    #undef OD_
-    #undef GZ_
-    *ox = sx; *oy = sy; *oz = sz;
-}
-
-// O3A: gbar += O vbar (after A2c), and dOD of node (k, j, i) += v_a g_b + v_b g_a over its 12 edge pairs;
-// vbar = sv times the input (the barred E, sv = dt).
-extern "C" __global__ void o3a(int B, int P, int N, int NY, const REAL* __restrict__ OD, const REAL* __restrict__ vx, const REAL* __restrict__ vy, const REAL* __restrict__ vz,
-        const REAL* __restrict__ gx, const REAL* __restrict__ gy, const REAL* __restrict__ gz, REAL* __restrict__ gbx, REAL* __restrict__ gby, REAL* __restrict__ gbz, REAL* __restrict__ dOD, REAL sv, int K0, int NK) {
-    GRID_IDX_R
-    REAL ox, oy, oz;
-    apply_o3(OD, vx, vy, vz, b, k, j, i, P, N, NY, &ox, &oy, &oz);
-    if ((OPEN_CPML || k > 0) && k < P - 1) { PN(gbx,k,j,i) += sv * ox; PN(gby,k,j,i) += sv * oy; }
-    if (k < P - 1) QN(gbz,k,j,i) += sv * oz;
-    REAL vxe[2], gxe[2], vye[2], gye[2], vze[2], gze[2];
-    const O3Idx o = o3idx(b, k, j, i, P, N, NY);
-    #pragma unroll
-    for (int t = 0; t < 2; ++t) {
-        const int dx = t ? o.xm : 0, dy = t ? o.ym : 0;
-        const bool zin = (unsigned)(k - t) < (unsigned)(P - 1);
-        vxe[t] = vx[o.cP + dx]; gxe[t] = gx[o.cP + dx];
-        vye[t] = vy[o.cP + dy]; gye[t] = gy[o.cP + dy];
-        vze[t] = zin ? vz[o.cQ - t * o.PS] : (REAL)0; gze[t] = zin ? gz[o.cQ - t * o.PS] : (REAL)0;
-    }
-    long long d0 = (((long long)b*P + k)*12)*(long long)NY*N + (long long)j*N + i, NN = (long long)NY*N;
-    #pragma unroll
-    for (int u = 0; u < 2; ++u) {
-        #pragma unroll
-        for (int v = 0; v < 2; ++v) {
-            dOD[d0 + (u + 2*v) * NN]     += sv * (vxe[u] * gye[v] + vye[v] * gxe[u]);
-            dOD[d0 + (4 + u + 2*v) * NN] += sv * (vxe[u] * gze[v] + vze[v] * gxe[u]);
-            dOD[d0 + (8 + u + 2*v) * NN] += sv * (vye[u] * gze[v] + vze[v] * gye[u]);
-        }
-    }
-}
-#undef ODI
-#undef PN
-#undef QN
-
 // Weighted poles use one field bank (B,Kp,NY,N) and pole banks (B,NQ,Kp,NY,N).
 struct PoleEdge { long long id, base, stride; };
 __device__ __forceinline__ PoleEdge pole_edge(int b, int k, int j, int i, int Kp, int N, int NY, int NQ) {
@@ -405,114 +174,25 @@ extern "C" __global__ void adea(int B, int P, int N, int NY, int NQ, REAL dt,
     }
 }
 
-// Transpose the subtraction of the summed pole currents after the metric transpose.
-extern "C" __global__ void jsuba(int B, int P, int N, int NY, int NQ,
-        const REAL* __restrict__ gbx, const REAL* __restrict__ gby, const REAL* __restrict__ gbz,
-        const REAL* __restrict__ wm, REAL* __restrict__ Jbx, REAL* __restrict__ Jby,
-        REAL* __restrict__ Jbz, int K0, int NK) {
+// Standalone products needed by the pole drive transpose and lossless
+// spectral screen. Normal propagation and both field transposes use tiles.
+extern "C" __global__ void mst(int B, int P, int N, int NY,
+        const REAL* ix, const REAL* iy, const REAL* iz, const REAL* w,
+        int acc, int magnetic, REAL* ox, REAL* oy, REAL* oz, int K0, int NK) {
     GRID_IDX_R
     #pragma unroll
-    for (int c = 0; c < 3; ++c) {
-        const int Kp = c == 2 ? P - 1 : P;
-        if (k >= Kp) break;
-        const PoleEdge edge = pole_edge(b, k, j, i, Kp, N, NY, NQ);
-        const REAL* gb = c == 0 ? gbx : c == 1 ? gby : gbz;
-        const REAL value = wm ? stencil(gb, b, k, j, i, Kp, N, NY, c, wm) : gb[edge.id];
-        REAL* jb = c == 0 ? Jbx : c == 1 ? Jby : Jbz;
-        for (int q = 0; q < NQ; ++q) jb[edge.base + q*edge.stride] -= value;
+    for (int c=0; c<3; ++c) {
+        const int Kp = P - (magnetic ? c != 2 : c == 2);
+        if (k >= Kp) continue;
+        const REAL* v = c == 0 ? ix : c == 1 ? iy : iz;
+        REAL* out = c == 0 ? ox : c == 1 ? oy : oz;
+        const long long id = IDX(b,k,j,i);
+        const REAL value = stencil(v,b,k,j,i,Kp,N,NY,c,w);
+        if (acc) out[id] += value;
+        else out[id] = value;
     }
 }
 
-// MST: out (=|+=) stencil_M(in) per component (pole coupling M; acc = 1 accumulates).
-extern "C" __global__ void mst(int B, int P, int N, int NY, const REAL* __restrict__ ix, const REAL* __restrict__ iy, const REAL* __restrict__ iz, const REAL* __restrict__ wm,
-        int acc, REAL* __restrict__ ox, REAL* __restrict__ oy, REAL* __restrict__ oz, int K0, int NK) {
-    GRID_IDX_R
-    int Q = P - 1;
-    { long long id = (((long long)b*P + k)*NY + j)*N + i;
-      REAL sx = stencil(ix, b, k, j, i, P, N, NY, 0, wm), sy = stencil(iy, b, k, j, i, P, N, NY, 1, wm);
-      if (acc) { ox[id] += sx; oy[id] += sy; } else { ox[id] = sx; oy[id] = sy; } }
-    if (k < Q) { long long id = (((long long)b*Q + k)*NY + j)*N + i;
-      REAL sz = stencil(iz, b, k, j, i, Q, N, NY, 2, wm);
-      if (acc) oz[id] += sz; else oz[id] = sz; }
-}
-
-
-// ---------------- fused forward step (two kernels for the E half step) ----------------
-// FE1: g = curl H with CPML (auxiliaries touched on CPML planes only), minus [M] JS on the pole planes K0..K1,
-// JS = sum_q J_q (null: no poles; wm = null: no M).
-extern "C" __global__ void fe1(int B, int P, int N, int NY, const REAL* __restrict__ Hx, const REAL* __restrict__ Hy, const REAL* __restrict__ Hz,
-        REAL* __restrict__ Pex, REAL* __restrict__ Pey, const REAL* __restrict__ be, const REAL* __restrict__ ae, REAL* __restrict__ gx, REAL* __restrict__ gy, REAL* __restrict__ gz,
-        const REAL* __restrict__ JSx, const REAL* __restrict__ JSy, const REAL* __restrict__ JSz, const REAL* __restrict__ wm, int K0, int K1, const int* __restrict__ rows) {
-    GRID_IDX
-    int Q = P - 1;
-    bool pq = JSx != nullptr && k >= K0 && k <= K1;
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      REAL vx = 0, vy = 0;
-      if ((OPEN_CPML || k > 0) && k < P - 1) {
-        long long h = (((long long)b*Q + k)*NY + j)*N + i;
-        REAL dhy = k ? Hy[h] - Hy[h-NY*N] : (REAL)0;
-        REAL dhx = k ? Hx[h] - Hx[h-NY*N] : (REAL)0;
-        REAL px = 0, py = 0;
-        if (ae[k] != 0 && rows[k] >= 0) {
-        long long slot = (((long long)b*rows[P] + rows[k])*NY + j)*N + i;
-        px = be[k] * Pex[slot] + ae[k] * dhy; Pex[slot] = px; py = be[k] * Pey[slot] + ae[k] * dhx; Pey[slot] = py; }
-        REAL hz = Hz[id];
-        vx = (hz - Hz[IDX(b,k,wrap(j-1, NY),i)]) - (dhy + px);
-        vy = (dhx + py) - (hz - Hz[IDX(b,k,j,wrap(i-1,N))]);
-        if (pq) {
-          if (wm != nullptr) { vx -= stencil(JSx, b, k, j, i, P, N, NY, 0, wm); vy -= stencil(JSy, b, k, j, i, P, N, NY, 1, wm); }
-          else { vx -= JSx[id]; vy -= JSy[id]; } }
-      }
-      gx[id] = vx; gy[id] = vy; }
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      REAL v = (Hy[id] - Hy[IDX(b,k,j,wrap(i-1,N))]) - (Hx[id] - Hx[IDX(b,k,wrap(j-1, NY),i)]);
-      if (pq) v -= (wm != nullptr) ? stencil(JSz, b, k, j, i, Q, N, NY, 2, wm) : JSz[id];
-      gz[id] = v; }
-}
-
-// FE2: E += dt (S K0 (S g) + O g), with O the quadrant couplings XY (extruded layers) or the octant couplings OD on
-// planes K0..K1 (3D); either may be null. Source on plane ks; DFT on plane km. With q != null also q = K0 (S g).
-extern "C" __global__ void fe2(int B, int P, int N, int NY, REAL dt, REAL* __restrict__ Ex, REAL* __restrict__ Ey, REAL* __restrict__ Ez,
-        const REAL* __restrict__ Sx, const REAL* __restrict__ Sy, const REAL* __restrict__ Sz, const REAL* __restrict__ XY, const REAL* __restrict__ OD,
-        const REAL* __restrict__ gx, const REAL* __restrict__ gy, const REAL* __restrict__ gz, const REAL* __restrict__ wk, int ks, int pol, REAL src,
-        int km, int F, const REAL* __restrict__ wdft, REAL* __restrict__ acc, int K0, int K1, REAL* __restrict__ qx, REAL* __restrict__ qy, REAL* __restrict__ qz) {
-    GRID_IDX
-    int Q = P - 1;
-    bool o3 = OD != nullptr && k >= K0 && k <= K1;
-    REAL o3x = 0, o3y = 0, o3z = 0;
-    if (o3) apply_o3(OD, gx, gy, gz, b, k, j, i, P, N, NY, &o3x, &o3y, &o3z);
-    { int Kp = P; long long id = IDX(b,k,j,i);
-      if ((OPEN_CPML || k > 0) && k < P - 1) {
-        REAL ox = o3x, oy = o3y;
-        if (XY != nullptr) {
-          long long q0 = (((long long)b*P + k)*4)*NY*N;
-          #define XYQ(q,jj,ii) XY[q0 + (long long)(q)*NY*N + (long long)wrap(jj, NY)*N + wrap(ii,N)]
-          ox += (REAL)0.25 * (XYQ(0,j,i) * gy[id] + XYQ(2,j,i) * gy[IDX(b,k,wrap(j-1, NY),i)]
-                   + XYQ(1,j,i+1) * gy[IDX(b,k,j,wrap(i+1,N))] + XYQ(3,j,i+1) * gy[IDX(b,k,wrap(j-1, NY),wrap(i+1,N))]);
-          oy += (REAL)0.25 * (XYQ(0,j,i) * gx[id] + XYQ(1,j,i) * gx[IDX(b,k,j,wrap(i-1,N))]
-                   + XYQ(2,j+1,i) * gx[IDX(b,k,wrap(j+1, NY),i)] + XYQ(3,j+1,i) * gx[IDX(b,k,wrap(j+1, NY),wrap(i-1,N))]);
-          #undef XYQ
-        }
-        REAL kx = stencil_a(ProdA{gx, Sx}, b, k, j, i, P, N, NY, 0, wk), ky = stencil_a(ProdA{gy, Sy}, b, k, j, i, P, N, NY, 1, wk);
-        if (qx != nullptr) { qx[id] = kx; qy[id] = ky; }
-        REAL ex = Ex[id] + dt * (Sx[id] * kx + ox);
-        REAL ey = Ey[id] + dt * (Sy[id] * ky + oy);
-        if (k == ks) { if (pol == 0) ex += src; else ey += src; }
-        Ex[id] = ex; Ey[id] = ey;
-        if (k == km) {
-          for (int f = 0; f < F; ++f) {
-            REAL wc = wdft[2*f], ws = wdft[2*f+1];
-            long long a0 = ((((long long)b*F + f)*2 + 0)*2)*NY*N + (long long)j*N + i;     // acc (B, F, re/im, comp, N, N)
-            acc[a0] += wc * ex; acc[a0 + (long long)NY*N] += wc * ey;
-            acc[a0 + 2L*NY*N] += ws * ex; acc[a0 + 3L*NY*N] += ws * ey;
-          }
-        }
-      } else { Ex[id] = 0; Ey[id] = 0; } }
-    if (k < Q) { int Kp = Q; long long id = IDX(b,k,j,i);
-      REAL st = stencil_a(ProdA{gz, Sz}, b, k, j, i, Q, N, NY, 2, wk);
-      if (qz != nullptr) qz[id] = st;
-      if (o3) Ez[id] += dt * (Sz[id] * st + o3z); else Ez[id] += dt * Sz[id] * st; }
-}
 // ---------------- interface record of the reverse reconstruction ----------------
 // Record planes h = 0..2 HALO-1: node / half plane a-HALO+h (h < HALO) or b+1+h-HALO. HGAT copies three fields
 // (half: bit c of hmask) to dst (3, B, 2 HALO, N, N); HSCT copies back.
@@ -552,43 +232,20 @@ extern "C" __global__ void zout(int B, int P, int N, int NY, int lo, int hi, int
 }
 """
 
-_KERNELS = (
-    "f3",
-    "f4",
-    "a3a",
-    "a3b",
-    "a2c",
-    "a1a",
-    "a1b",
-    "o3a",
-    "adef",
-    "adea",
-    "jsuba",
-    "mst",
-    "fe1",
-    "fe2",
-    "hgat",
-    "hsct",
-    "zout",
-)
+_SRC += _FORWARD_TILE + _BACKWARD_TILE
+_TILED_KERNELS = ("tile_e", "tile_h", "tile_e_transpose", "tile_h_transpose")
+_RESTRICTED = ("adef", "adea", "mst")
+_KERNELS = _TILED_KERNELS + _RESTRICTED + ("hgat", "hsct", "zout")
 _MOD = {}
-_RESTRICTED = ("o3a", "adef", "adea", "jsuba", "mst")
-# Register caps per kernel (float; the stencil kernels are latency-bound and gain from more resident warps), by
-# compute capability major: sweeps of 32..56 on the H200 (9) and the RTX PRO 6000 Blackwell (default); kernels not
-# listed are compiled without a cap.
-_REGCAP = {
-    9: {"fe2": 48, "f4": 40, "o3a": 40, "fe1": 32, "adef": 32, "adea": 32, "jsuba": 32, "mst": 32},
-    None: {"fe2": 48, "f4": 40, "fe1": 40, "jsuba": 40, "a3b": 40},
-}
 
 
-def _module(dtype, cap=None, *, open_cpml=False):
+def _module(dtype, *, open_cpml=False, cap=None):
     cp = prepare_cuda_kernels()
-    key = (torch.cuda.current_device(), str(dtype), cap, open_cpml)
+    key = (torch.cuda.current_device(), str(dtype), open_cpml, cap)
     if key not in _MOD:
         real = "double" if dtype == torch.float64 else "float"
-        opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}") + (
-            () if cap is None or dtype == torch.float64 else (f"--maxrregcount={cap}",)
-        )
+        opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}")
+        if cap is not None:
+            opts += (f"--maxrregcount={cap}",)
         _MOD[key] = cp.RawModule(code=_SRC.replace("REAL", real), options=opts)
     return _MOD[key]

@@ -94,14 +94,14 @@ __device__ __forceinline__ REAL ade_transpose_edge(
 """
 
 
-def _weighted_source(shape, wrap, real, poles, pec, *, filtered):
+def _weighted_source(shape, wrap, real, poles, pec, *, filtered, mirrors=()):
     """Drive all poles of one cell and sum their half-step currents in order."""
     header = ''
     drive = 'field[t]'
     if filtered:
         from .hodge.resident_cuda import _filter_header
-        header = _filter_header(shape, wrap, real)
-        drive = 'resident_filter(field, nullptr, wm, i, c)'
+        header = _filter_header(shape, wrap, real, mirrors)
+        drive = 'resident_filter(field, wm, i, c)'
     cells = math.prod(shape)
     # A filtered drive can be nonzero on a constrained tangential edge.
     constrained = ' || '.join(
@@ -193,15 +193,15 @@ class FusedMaterial:
                     or not value.is_contiguous() or value.is_neg()):
                 raise ValueError('Weighted ADE tensors must match the contiguous field layout, device and precision.')
         self.count = field.numel() // 3
-        self._mirror_drive = bool(state.mirrors and any(state.m))
-        filtered = any(state.m) and not self._mirror_drive
+        filtered = any(state.m)
         self.wm = None
         if filtered:
             from .hodge.stencils import weights
             self.wm = field.new_tensor(weights(tuple(state.m)))
         self.coef = field.new_tensor(state.coefficients)
         real = 'double' if field.dtype == torch.float64 else 'float'
-        source = _weighted_source(field.shape[:3], grid.wrap, real, poles, state.pec, filtered=filtered)
+        source = _weighted_source(field.shape[:3], grid.wrap, real, poles, state.pec,
+                                  filtered=filtered, mirrors=state.mirrors)
         self.kernel, self.module = _compile(source, self.device,
                                            self.cp.cuda.Device(self.device).compute_capability,
                                            'advance_ade')
@@ -213,10 +213,9 @@ class FusedMaterial:
 
     def advance(self, field):
         """Apply the weighted ADE after the electric source on the caller's stream."""
-        drive = self.state.drive(field) if self._mirror_drive else field
         with self.cp.cuda.Device(self.device), self.cp.cuda.ExternalStream(
                 torch.cuda.current_stream(self.device).cuda_stream, device_id=self.device):
-            self.kernel(((self.count + 255)//256,), (256,), (np.uintp(drive.data_ptr()), *self.args))
+            self.kernel(((self.count + 255)//256,), (256,), (np.uintp(field.data_ptr()), *self.args))
 
     def save(self, field):
         samples = field.view(-1) if self.state.components else field.view(-1, 3)

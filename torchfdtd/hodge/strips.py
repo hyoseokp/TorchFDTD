@@ -1,17 +1,15 @@
 # Adapted from SPLG-FDTD dist_yee.py (6a75cfc), MIT. See _kernels.py.
 """Strip decomposition of the coarse solver over several GPUs (single domain, no tiling).
 
-The periodic domain is cut along y into strips of NYl rows; every strip lives on one GPU with GH = 2 ghost rows on
-each side (the y radius of the K0 / N0 / M stencils), local planes (B, planes, NY = NYl + 2 GH, N). The kernels of
-the Hodge engine run unchanged on the local planes (their y wrap only touches ghost rows, whose values are garbage until
-refreshed). RevRun's forward and backward passes are generators that pause after every kernel whose output is read
-at y-neighbours; at each pause the ghost rows of those arrays are refreshed from the neighbouring strips (a ring,
-periodic in y). Every interior row therefore sees exactly the operands of the single-domain run, and the outputs
-and gradients on interior rows are those of the single domain (up to the summation order of the stencil fast path
-near y = 0 of the global grid).
+The periodic domain is cut along y. Each strip stores four ghost rows per side
+for the two radius-two filters K0 and M in a fused electric step. A strip can
+own as few as two rows. Narrow strips forward a neighbour's data on the next
+exchange round to cover the full stencil.
 
-Exchanges per step: forward g, E, JS, c, H; backward (reconstruction and adjoint) cb, t, Ebar, c, H, JS, g, E, gbar,
-Hbar. Static inputs (S, OD, W) are formed by the caller with their ghost rows (ghosted()).
+Forward steps exchange E, summed pole currents and H. Reverse reconstruction
+can also exchange the retained electric curl. The adjoint exchanges the pole
+drive cotangent and the E and H cotangents. Static inputs (S, OD, W) are
+formed by the caller with their ghost rows (ghosted()).
 
 Communicators: LocalComm drives all strips from one process (one GPU or one per strip; peer copies) and is used to
 validate the decomposition; NcclComm runs one strip per process (torchrun), exchanging the ghost rows with NCCL
@@ -30,12 +28,13 @@ from ..adjoint_run import consume
 from ._transpose import RevRun
 from .options import plane_interval
 
-GH = 2
+GH = 4
+_MIN_ROWS = 2
 
 
 def strip_rows(N, nstrips, s):
     """Global rows [r0, r1) of strip s (N divisible by nstrips)."""
-    if not 1 <= nstrips <= N // GH or N % nstrips or not 0 <= s < nstrips:
+    if not 1 <= nstrips <= N // _MIN_ROWS or N % nstrips or not 0 <= s < nstrips:
         raise ValueError("Split y evenly, leaving at least two owned rows per strip")
     n = N // nstrips
     return s * n, (s + 1) * n
@@ -51,6 +50,21 @@ def ghosted(t, r0, r1, gh=GH):
 def interior(t, gh=GH):
     """The interior rows of a local (..., NY, N) tensor."""
     return t[..., gh : t.shape[-2] - gh, :]
+
+
+def _halo_rounds(rows):
+    """Send and receive bands measured from each end of the local tensor.
+
+    Fill nearest ghosts first. At depth lo the first and last lo ghost
+    rows already hold valid data and can be sent on to the next strip.
+    """
+    if rows < _MIN_ROWS:
+        raise ValueError("Need at least two owned rows per strip")
+    for lo in range(0, GH, rows):
+        hi = min(lo + rows, GH)
+        first, last = slice(GH + lo, GH + hi), slice(-GH - hi, -GH - lo)
+        low, high = slice(GH - hi, GH - lo), slice(lo - GH, hi - GH if hi < GH else None)
+        yield first, last, low, high
 
 
 def _drive(comm, gens):
@@ -86,12 +100,12 @@ class LocalComm:
     def exchange(arrays):
         """arrays[s]: the tuple of local arrays (..., NY, N) of strip s; ghost rows from the ring neighbours."""
         ns = len(arrays)
-        for c in range(len(arrays[0])):
-            for s in range(ns):
-                dst, up, dn = arrays[s][c], arrays[(s - 1) % ns][c], arrays[(s + 1) % ns][c]
-                NYl, NYu = dst.shape[-2] - 2 * GH, up.shape[-2] - 2 * GH  # strips may differ in rows
-                dst[..., :GH, :].copy_(up[..., NYu : NYu + GH, :])
-                dst[..., GH + NYl :, :].copy_(dn[..., GH : 2 * GH, :])
+        rows = min(strip[0].shape[-2] for strip in arrays) - 2 * GH
+        for first, last, low, high in _halo_rounds(rows):
+            for s, strip in enumerate(arrays):
+                for dst, up, dn in zip(strip, arrays[s - 1], arrays[(s + 1) % ns]):
+                    dst[..., low, :].copy_(up[..., last, :])
+                    dst[..., high, :].copy_(dn[..., first, :])
 
 
 class NcclComm:
@@ -115,25 +129,29 @@ class NcclComm:
         if self.world == 1:
             LocalComm.exchange([arrs])
             return
-        NYl = arrs[0].shape[-2] - 2 * GH
-        to_up = torch.cat([a[..., GH : 2 * GH, :].reshape(-1) for a in arrs])  # my first interior rows
-        to_dn = torch.cat([a[..., NYl : NYl + GH, :].reshape(-1) for a in arrs])  # my last interior rows
-        from_up, from_dn = torch.empty_like(to_dn), torch.empty_like(to_up)
+        # Each rank sees only its own rows. Use a common packet width so
+        # mixed strip sizes agree without a separate size collective.
+        rows = min(_MIN_ROWS, arrs[0].shape[-2] - 2 * GH)
         P2P = self.dist.P2POp
-        ops = [
-            P2P(self.dist.isend, to_up, self.up),
-            P2P(self.dist.irecv, from_dn, self.dn),
-            P2P(self.dist.isend, to_dn, self.dn),
-            P2P(self.dist.irecv, from_up, self.up),
-        ]
-        for r in self.dist.batch_isend_irecv(ops):
-            r.wait()
-        o = 0
-        for a in arrs:
-            m = a[..., :GH, :].numel()
-            a[..., :GH, :].copy_(from_up[o : o + m].view(a[..., :GH, :].shape))
-            a[..., GH + NYl :, :].copy_(from_dn[o : o + m].view(a[..., GH + NYl :, :].shape))
-            o += m
+        for first, last, low, high in _halo_rounds(rows):
+            to_up = torch.cat([a[..., first, :].reshape(-1) for a in arrs])
+            to_dn = torch.cat([a[..., last, :].reshape(-1) for a in arrs])
+            from_up, from_dn = torch.empty_like(to_dn), torch.empty_like(to_up)
+            ops = [
+                P2P(self.dist.isend, to_up, self.up),
+                P2P(self.dist.irecv, from_dn, self.dn),
+                P2P(self.dist.isend, to_dn, self.dn),
+                P2P(self.dist.irecv, from_up, self.up),
+            ]
+            for request in self.dist.batch_isend_irecv(ops):
+                request.wait()
+            offset = 0
+            for a in arrs:
+                upper, lower = a[..., low, :], a[..., high, :]
+                end = offset + upper.numel()
+                upper.copy_(from_up[offset:end].view_as(upper))
+                lower.copy_(from_dn[offset:end].view_as(lower))
+                offset = end
 
 
 class _RunStrips(torch.autograd.Function):
@@ -256,7 +274,7 @@ def run_strips(comm, cys, inputs, pol="x", reverse="auto", trace="auto", active=
         if not low <= interval[0] < interval[1] <= high:
             raise ValueError("Invalid reconstruction interval")
         if (
-            cy.ny < 3 * GH
+            cy.ny < 2 * GH + _MIN_ROWS
             or x.shape[0] != inputs[0][0].shape[0]
             or cy.nq != cys[0].nq
             or cy.dtype != cys[0].dtype

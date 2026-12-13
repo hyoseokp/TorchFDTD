@@ -18,14 +18,17 @@ def _arguments(source, name):
 
 @pytest.mark.parametrize("real", ["float", "double"])
 @pytest.mark.parametrize("filtered", [False, True])
-def test_weighted_resident_codegen(real, filtered):
-    source = _weighted_source((7, 6, 24), {0: 1, 1: 1}, real, 2, (2,), filtered=filtered)
+@pytest.mark.parametrize("mirrors", [(), ((2, -1, -1),)])
+def test_weighted_resident_codegen(real, filtered, mirrors):
+    source = _weighted_source((7, 6, 24), {0: 1, 1: 1}, real, 2, (2,),
+                              filtered=filtered, mirrors=mirrors)
     assert _arguments(source, "advance_ade") == [
         "field", "weights", "coef", "wm", "dt", "p", "j", "current",
     ]
     assert _WEIGHTED_ADE.replace("REAL", real) in source
     assert _WEIGHTED_ADE in _SRC
     assert ("resident_filter(" in source) == filtered
+    assert ("if (z < 0)" in source) == bool(filtered and mirrors)
     assert "REAL" not in source
 
 
@@ -45,12 +48,16 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
     calls = []
 
     def capture(name, extent, *args):
-        if name not in ("adef", "adea", "jsuba", "mst"):
+        if name not in ("adef", "adea", "tile_e_transpose", "mst"):
             return
         slots = dict(zip(_arguments(_SRC, name), args, strict=True))
-        assert extent == (cy.nx, cy.ny, slots["B"] * slots["NK"])
-        assert (slots["K0"], slots["NK"]) == (2, 6)
-        assert slots["wm"] is cy.wm
+        if name == "tile_e_transpose":
+            assert extent == (cy.nx, cy.ny, slots["B"] * 12)
+            assert (slots["K0"], slots["K1"]) == (2, 7)
+        else:
+            assert extent == (cy.nx, cy.ny, slots["B"] * slots["NK"])
+            assert (slots["K0"], slots["NK"]) == (2, 6)
+        assert slots["w" if name == "mst" else "wm"] is cy.wm
         if name != "mst":
             assert slots["NQ"] == cy.nq
         calls.append((name, slots))
@@ -67,12 +74,12 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
 
     adjoint = _Adjoint(cy, 2, None, W=weights)
     exchanges = [label for label, _ in adjoint.part1_gen(0, None, e)]
-    assert exchanges == (["cb", "t", "Ebar"] if filtered else ["cb", "Ebar"])
+    assert exchanges == (["t", "Ebar"] if filtered else ["Ebar"])
     assert [name for name, _ in calls] == (["adea", "mst"] if filtered else ["adea"])
     args = calls[0][1]
     assert args["tx"] is (adjoint.t[0] if filtered else adjoint.adj["Ex"])
     assert args["dWz"] is adjoint.dW[2]
     calls.clear()
-    assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["gbar", "Hbar"]
+    assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["Hbar"]
     (name, args), = calls
-    assert name == "jsuba" and args["Jby"] is adjoint.adj["JY"]
+    assert name == "tile_e_transpose" and args["Jby"] is adjoint.adj["JY"]

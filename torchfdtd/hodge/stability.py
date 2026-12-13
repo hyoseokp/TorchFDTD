@@ -16,7 +16,7 @@ def _project(x):
 
 def _cuda_products(backend, scales, pairs, poles):
     """Reuse the production stencil kernels in the *lossless* spectral problem."""
-    from .cuda import _check
+    from .cuda import _TiledFields, _check
 
     cy = copy(backend)
     cy.active = None
@@ -26,23 +26,17 @@ def _cuda_products(backend, scales, pairs, poles):
     _check(cy, scales, None, pairs, poles.weights, "x")
     s = tuple(x.contiguous() for x in scales)
     o = pairs.contiguous() if pairs is not None else None
-    cy.ae, cy.ah = torch.zeros_like(cy.ae), torch.zeros_like(cy.ah)
-    batch, planes, _, width = s[0].shape
-
     def metric(h):
-        result = tuple(torch.empty_like(v) for v in h)
-        cy._launch("f4", batch, planes, width, -1.0, None, None, None, *h, cy.wn, 1, *result)
-        return result
+        return cy.mapply(*h, magnetic=True)
 
     def apply(h, j):
-        # CPML aux pointers are unused when a=0. The electric half step
-        # starts at zero with unit step, zero source and no observation.
+        # Both products use the production incidence with no CPML or DFT.
         e = tuple(torch.zeros_like(x) for x in s)
-        g = tuple(torch.empty_like(x) for x in s)
-        c = tuple(torch.empty_like(x) for x in h)
-        st = dict(zip(("Hx", "Hy", "Hz", "JSX", "JSY", "JSZ", "Ex", "Ey", "Ez"), (*h, *j, *e)))
-        cy.e_half(st, 0, s, None, o, poles.weights, g, 1.0, 0.0, -1, None, "x", Pe=(None, None))
-        cy._launch("f3", batch, planes, width, *e, None, None, cy.bh, cy.ah, *c)
+        st = _TiledFields(zip(("Hx", "Hy", "Hz", "JSX", "JSY", "JSZ", "Ex", "Ey", "Ez"), (*h, *j, *e)))
+        cy.e_half(st, 0, s, None, o, poles.weights, None, 1.0, 0.0, -1, None, "x", cpml=False)
+        c = tuple(torch.zeros_like(x) for x in h)
+        st.update(zip(("Hx", "Hy", "Hz"), c))
+        cy.h_half(st, 0, -1.0, cpml=False, curl_only=True)
         me = cy.mapply(*e) if cy.wm is not None else e
         return c, me
 

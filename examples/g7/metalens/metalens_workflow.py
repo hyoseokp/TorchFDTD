@@ -23,8 +23,8 @@ their stops, within the same cap.
 
 Runs. The objective is |Ez|^2 at the declared focal point (x = 0, y = focal line) at 1.55 um, relative to the
 bare-cell incident intensity, through DifferentiableSimulation with an online DFT. Validation runs use
-DifferentiablePlaneSimulation forwards (no gradient) with the recorded incident, focal and axis lines, whose
-interpolation and time convention are those of the native plane monitors; the staircase library design is also run
+DifferentiableSimulation with observation="plane" and gradients disabled for the incident, focal and axis lines. Their
+interpolation and time convention match the native plane monitors. The staircase library design is also run
 through the native Simulation to tie this path to the recorded comparison.
 
 Stages. 'common' (the native tie, the native shutoff cross-check and the gradient check) and 'start' (one start's
@@ -73,8 +73,8 @@ import torchfdtd_metalens as tm  # noqa: E402
 
 import torch  # noqa: E402
 import torchfdtd  # noqa: E402
-from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiablePlaneSimulation,  # noqa: E402
-                       DifferentiableSimulation, Monitor, Project, Region, RunControl, Simulation)
+from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiableSimulation,  # noqa: E402
+                       Monitor, Project, Region, RunControl, Simulation)
 from torchfdtd.angular_spectrum import propagate_points  # noqa: E402
 from torchfdtd.differentiable import _System  # noqa: E402
 from torchfdtd.differentiable_geometry import DifferentiableSolid, smooth_geometry_epsilon  # noqa: E402
@@ -382,7 +382,7 @@ class LineModel:
     def __init__(self, spec, *, backend, precision='float32'):
         self.spec = spec
         self.project = build(spec, backend=backend, precision=precision, monitors='all')
-        self.model = DifferentiablePlaneSimulation(self.project, AdjointOptions(checkpoints=0))
+        self.model = DifferentiableSimulation(self.project, AdjointOptions(checkpoints=0), observation="plane")
         self.region = self.model.project.region
         self.device, self.dtype = device_of(backend), dtype_of(precision)
 
@@ -625,14 +625,14 @@ def run_common(spec, *, backend='cuda', output_dir=None, fd_steps=(.004, .002, .
     grid = Grid(spec, backend=backend, log=log)
     staircase = torch.as_tensor(voxelize(tm.build_2d(spec, with_lens=True, backend=backend))[0], device=device, dtype=torch.float32)
     stop = find_stop(spec, staircase, backend=backend)
-    log(f"library staircase: stop {stop['steps']} steps; native Simulation and DifferentiablePlaneSimulation")
+    log(f"library staircase: stop {stop['steps']} steps; native Simulation and DifferentiableSimulation plane observations")
     plane = grid.evaluate(staircase, stop=stop)
     native_lens = Simulation(native_project(spec, plane['steps'], with_lens=True, backend=backend)).run()
     native_bare = Simulation(native_project(spec, plane['bare_steps'], with_lens=False, backend=backend)).run()
     native_row = centre_row(line_observables(native_lens, native_bare, with_steps(spec, plane['steps'])), spec)
     plane_row = centre_row(plane['obs'], spec)
     consistency = dict(note='staircase library design (voxelize) on the design grid at 1.55 um, lens and bare cell each run to its 1e-3 stop: '
-                            'native Simulation against the DifferentiablePlaneSimulation forward used for every validation',
+                            'native Simulation against the DifferentiableSimulation plane output used for every validation',
                        lens_steps=plane['steps'], bare_steps=plane['bare_steps'], native=design_summary(native_row), plane_forward=design_summary(plane_row),
                        efficiency_difference=abs(native_row['efficiency'] - plane_row['efficiency']),
                        axis_peak_difference_um=abs(native_row['axis_peak_y_um'] - plane_row['axis_peak_y_um']),

@@ -12,10 +12,10 @@ import time
 import torch
 
 from torchfdtd import (AdjointBatchOptions, AdjointCase, AdjointExecutionPolicy,
-    AdjointOptions, DifferentiableSimulation, DispersiveSimulation, RecomputedAdjointBatch)
+    AdjointOptions, DifferentiableSimulation, RecomputedAdjointBatch)
 from torchfdtd.memory_profile import host_memory
 from torchfdtd.solver import index_at
-from benchmarks.budgeted_resident import scene, material
+from benchmarks.budgeted_resident import scene, material, rates
 
 
 def objective(signals):
@@ -40,8 +40,8 @@ def reference(projects,dispersive):
     outputs=[]
     for p in projects:
         p=p.model_copy(deep=True);p.region.memory_mode='resident'
-        model=(DispersiveSimulation if dispersive else DifferentiableSimulation)(p)
-        outputs.append(model.reference(*material(epsilon,theta)) if dispersive else model.reference(epsilon))
+        model=DifferentiableSimulation(p,material='ade' if dispersive else None)
+        outputs.append(model.reference(epsilon,ade=rates(theta) if dispersive else None))
     signals=torch.stack(outputs)
     gradients=torch.autograd.grad(objective(signals),design)
     return signals.detach(),tuple(g.detach() for g in gradients)

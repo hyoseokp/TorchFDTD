@@ -17,8 +17,7 @@ import time
 
 import torch
 
-from torchfdtd import (AdjointOptions, DifferentiableSimulation, Monitor, Project, Region,
-                       ReversibleCPMLSimulation, Source)
+from torchfdtd import (AdjointOptions, DifferentiableSimulation, Monitor, Project, Region, Source)
 from torchfdtd.domain_decomposition import SlabDecomposition, init_process_group_from_env
 from torchfdtd.solver import field_axes
 
@@ -77,7 +76,7 @@ def main():
         torch.cuda.reset_peak_memory_stats(device)
     started = time.perf_counter()
     if args.mode == 'reversible':
-        model = ReversibleCPMLSimulation(project, decomposition=decomposition)
+        model = DifferentiableSimulation(project, gradient="reverse", decomposition=decomposition)
         result = model(parameter, fixed_epsilon=epsilon)
     else:
         model = DifferentiableSimulation(project, AdjointOptions(checkpoints=args.checkpoints), decomposition=decomposition)

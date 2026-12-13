@@ -13,8 +13,7 @@ import time
 import numpy as np
 import torch
 
-from torchfdtd import AdjointOptions, Monitor, Project, Region, Source
-from torchfdtd.anisotropy import TensorDielectricSimulation
+from torchfdtd import AdjointOptions, DifferentiableSimulation, Monitor, Project, Region, Source
 from benchmarks.provenance import git_revision
 
 SPEC = dict(background_index=1.2, eigen_indices=[1.5,2.0], rotation_deg=25.,
@@ -80,7 +79,7 @@ def epsilon(project,dz,theta=None):
 
 def run(dz,gradient=False):
     project=make_project(dz)
-    model=TensorDielectricSimulation(project,AdjointOptions(checkpoints=8),
+    model=DifferentiableSimulation(project,AdjointOptions(checkpoints=8),material='tensor',
         cpml_background_epsilon=SPEC['background_index']**2)
     frequency=299792458./(SPEC['wavelength_um']*1e-6)
     records=[]; spectra=[]
@@ -134,7 +133,8 @@ def main():
     parser.add_argument('--gradient',action='store_true')
     args=parser.parse_args()
     root=Path(__file__).resolve().parents[1]
-    names=('benchmarks/tensor_cpml_slab_acceptance.py','torchfdtd/anisotropy.py','torchfdtd/differentiable.py','torchfdtd/boundaries.py')
+    names=('benchmarks/tensor_cpml_slab_acceptance.py','torchfdtd/anisotropy.py','torchfdtd/differentiable.py',
+           'torchfdtd/_simulation.py','torchfdtd/boundaries.py')
     source_before={name:hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names}
     if not torch.cuda.is_available():raise RuntimeError('This acceptance run requires the assigned local CUDA device.')
     # DifferentiableResult.spectrum uses exp(-i omega t), unlike the positive

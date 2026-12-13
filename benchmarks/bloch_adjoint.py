@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import torch
 from torchfdtd import (Project,Region,Source,Structure,FieldMonitor,BoundaryFace,Boundaries,
-                        AdjointOptions,DifferentiablePlaneSimulation)
+                        AdjointOptions,DifferentiableSimulation)
 from torchfdtd.solver import voxelize,C0
 
 
@@ -28,7 +28,7 @@ def main():
     p.materials[1].index=1.5
     eps,_=voxelize(p)
     mask=torch.as_tensor((eps-1)/1.25,dtype=torch.float64,device=args.device)
-    model=DifferentiablePlaneSimulation(p,AdjointOptions(checkpoints=8,backward_kernel='torch'))
+    model=DifferentiableSimulation(p,AdjointOptions(checkpoints=8,backward_kernel='torch'),observation='plane')
     frequency=[C0/(wavelength*1e-6)]
     started=time.perf_counter()
     with torch.no_grad():reference=model(torch.ones_like(mask),frequency)

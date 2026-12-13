@@ -16,8 +16,7 @@ import numpy as np
 import torch
 
 from torchfdtd import (AdjointOptions, BoundaryFace, DifferentiableSimulation,
-    FieldMonitor, Monitor, Project, Region, Simulation, Source,
-    SourceWaveformSimulation, SourceWaveformPlaneSimulation)
+    FieldMonitor, Monitor, Project, Region, Simulation, Source)
 from torchfdtd.adjoint_planes import COMPONENTS
 from torchfdtd.differentiable import _System
 from torchfdtd.field_monitors import interpolation_map, plane_plan
@@ -113,12 +112,13 @@ def run():
             expected_grads=torch.autograd.grad(objective(expected),(epsilon,waves))
             e=epsilon.detach().cuda().requires_grad_();w=waves.detach().cuda().requires_grad_()
             options=AdjointOptions(checkpoints=2,backward_kernel='fused',gpu_budget_bytes=512*1024**2)
+            model=DifferentiableSimulation(q,options,observation='plane' if observation=='plane' else 'point')
             if observation=='plane':
-                result=SourceWaveformPlaneSimulation(q,options)(e,w,frequencies.cuda(),block_size=5)['plane']
+                result=model(e,frequencies.cuda(),waveforms=w,block_size=5)['plane']
                 actual=result.fields/q.region.time_step
             else:
-                model=SourceWaveformSimulation(q,options)
-                result=model(e,w) if observation=='point' else model.spectrum(e,w,frequencies.cuda(),block_size=5)
+                result=(model(e,waveforms=w) if observation=='point' else
+                        model.spectrum(e,frequencies.cuda(),waveforms=w,block_size=5))
                 actual=result.signals if observation=='point' else result.fields/q.region.time_step
             actual_grads=torch.autograd.grad(objective(actual),(e,w))
             values={'fields':error(actual,expected),'epsilon_vjp':error(actual_grads[0],expected_grads[0]),
@@ -133,8 +133,8 @@ def run():
     # Independent native forward compatibility for native waveform defaults.
     p=scene();p.region.background_index=float(np.sqrt(1.6));p.region.cuda_kernel='torch'
     eps=torch.full(p.region.shape,1.6)
-    model=SourceWaveformSimulation(p)
-    observed=model(eps,model.default_waveforms()).signals
+    model=DifferentiableSimulation(p)
+    observed=model(eps,waveforms=model.default_waveforms()).signals
     native=torch.as_tensor(Simulation(p).run(cuda_graph=False).signals,dtype=observed.dtype)
     legacy=DifferentiableSimulation(p)(eps).signals
     compatibility=dict(native=error(observed,native),legacy=error(observed,legacy))

@@ -5,8 +5,7 @@ This bounded example uses impressed-field sources, without CPML or dispersion.
 """
 import argparse
 import torch
-from torchfdtd import (AdjointOptions, Monitor, Project, Region, Source,
-                       TensorDielectricSimulation)
+from torchfdtd import AdjointOptions, DifferentiableSimulation, Monitor, Project, Region, Source
 
 
 def main():
@@ -26,7 +25,7 @@ def main():
     tensor = rotation @ torch.diag(angle.new_tensor([1.5, 2.5, 3.])) @ rotation.T
     tensor = (tensor+tensor.T)/2
     epsilon = tensor.expand(region.shape+(3, 3))
-    simulation = TensorDielectricSimulation(project, AdjointOptions(checkpoints=4))
+    simulation = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), material="tensor")
     result = simulation(epsilon)
     objective = result.signals.abs().square().sum()
     objective.backward()

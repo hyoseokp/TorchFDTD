@@ -12,7 +12,7 @@ import numpy as np
 import torch
 
 from torchfdtd import (AdjointExecutionPolicy, AdjointOptions,
-                       DifferentiablePlaneSimulation, StreamedAdjointOptions)
+                       DifferentiableSimulation, StreamedAdjointOptions)
 from torchfdtd.design_parameterization import DensityParameterization
 
 from examples.g7.cost.timing import StageTimes
@@ -62,7 +62,7 @@ class TimedTransmissionObjective(w.TransmissionObjective):
         reference_project = w.build_project(geometry, settings.design_mesh_um, 'TE',
                                              'normal', settings, settings.physical_time_fs,
                                              monitors=('reflection',))
-        reference = DifferentiablePlaneSimulation(reference_project, AdjointOptions(checkpoints=0))
+        reference = DifferentiableSimulation(reference_project, AdjointOptions(checkpoints=0), observation="plane")
         reference_device = torch.device(settings.backend)
         with torch.no_grad():
             bare = w.layer_epsilon(torch.zeros(w.pixel_count(geometry), device=reference_device),

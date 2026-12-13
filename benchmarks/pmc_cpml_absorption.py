@@ -16,7 +16,7 @@ import torch
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY))
-from torchfdtd.pmc_cpml import EndpointCPMLSimulation
+from torchfdtd import DifferentiableSimulation
 from torchfdtd.pmc_simulation import C_UM_S
 from benchmarks.provenance import git_revision
 
@@ -39,18 +39,15 @@ def run(interface, layers):
     nx=round((interface+8)/DX)+layers
     nodes=[-8+np.arange(nx+1)*DX, np.arange(3)*DX, np.arange(3)*DX]
     source=80; probe=90
-    sim=EndpointCPMLSimulation(nodes, CONTRACT['faces'],dt_seconds=DT/C_UM_S,
+    sim=DifferentiableSimulation.endpoints(nodes, CONTRACT['faces'],dt_seconds=DT/C_UM_S,
         sources=[(2,(source,y,z)) for y in range(3) for z in range(2)],
         observations=[('E',2,(probe,1,0)),('H',1,(probe-1,1,0)),('H',1,(probe,1,0))],
         pml_cells=layers, background_epsilon=1.,reflection=math.exp(-20*.3*layers/(layers+1)),
         checkpoints=0,tensor_budget_bytes=64*1024**2)
-    epsilon=torch.ones(sim.topology.counts['E']);state=sim._zero();values=[]
+    epsilon=torch.ones(sim.topology.counts['E'],dtype=torch.float32)
+    waveforms=epsilon.new_tensor(DRIVE)[:, None].expand(-1, len(sim.source_ids)).contiguous()
     with torch.no_grad():
-        for kick in DRIVE:
-            state=sim._step(state,epsilon,torch.full((6,),float(kick)))
-            values.append([float((state.electric if family=='E' else state.magnetic)[index])
-                           for family,index in sim.observation_ids])
-    trace=np.asarray(values)
+        trace=sim(epsilon,waveforms=waveforms).double().numpy()
     assert np.isfinite(trace).all()
     return trace,sim.memory_plan(STEPS)
 
@@ -81,7 +78,9 @@ def main():
     target=ROOT/'result.json'
     contract=json.dumps(CONTRACT,sort_keys=True,indent=2)+'\n'
     (ROOT/'contract.json').write_text(contract,encoding='utf-8',newline='\n')
-    sources=['torchfdtd/pmc_cpml.py','torchfdtd/pmc_simulation.py','torchfdtd/pmc_reference.py',Path(__file__).resolve().relative_to(REPOSITORY).as_posix()]
+    sources=['torchfdtd/differentiable.py','torchfdtd/_simulation.py',
+             'torchfdtd/pmc_cpml.py','torchfdtd/pmc_simulation.py','torchfdtd/pmc_reference.py',
+             Path(__file__).resolve().relative_to(REPOSITORY).as_posix()]
     hashes={name:hashlib.sha256((REPOSITORY/name).read_bytes()).hexdigest() for name in sources}
     begin=time.perf_counter()
     reference,plan=run(20,12)
@@ -106,7 +105,7 @@ def main():
     record=dict(contract=CONTRACT,contract_sha256=hashlib.sha256(contract.encode()).hexdigest(),
         revision=git_revision(REPOSITORY),
         source_sha256=hashes,post_run_hashes_match=all(hashlib.sha256((REPOSITORY/k).read_bytes()).hexdigest()==v for k,v in hashes.items()),
-        api='direct EndpointCPMLSimulation; native translated coefficients, not native Project dispatch',
+        api='DifferentiableSimulation.endpoints with explicit CPML faces and translated coefficients',
         backend='CPU FP32 sparse endpoint reference',torch_version=torch.__version__,
         independent_1d_relative_error=oracle_error,incident_flux_integral=incident_flux,
         independent_incident_flux_integral=independent_flux,reference_tensor_plan_bytes=plan['tensor_upper_bound_bytes'],

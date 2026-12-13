@@ -6,9 +6,8 @@ from pathlib import Path
 import time
 import numpy as np
 import torch
-from torchfdtd import Project,Region,Source,FieldMonitor,Boundaries,BoundaryFace,AdjointOptions
-from torchfdtd.mode_injection import (prepare_modal_launch,ModeInjectedPlaneSimulation,
-    modal_s_parameters,modal_plane_amplitudes,_profile)
+from torchfdtd import Project,Region,Source,FieldMonitor,Boundaries,BoundaryFace,AdjointOptions,DifferentiableSimulation
+from torchfdtd.mode_injection import prepare_modal_launch,modal_s_parameters,modal_plane_amplitudes,_profile
 from torchfdtd.mode_ports import C0
 
 
@@ -36,7 +35,7 @@ def run_physical_validation(device='cuda'):
     for kind,direction,normal in [('homogeneous','+','x'),('slab','+','x'),('homogeneous','-','x'),('homogeneous','+','y'),('homogeneous','+','z')]:
         p,epsilon=make_case(kind,direction,normal=normal)
         launch=prepare_modal_launch(p,epsilon)
-        model=ModeInjectedPlaneSimulation(p,launch,AdjointOptions(checkpoints=8))
+        model=DifferentiableSimulation(p,AdjointOptions(checkpoints=8),observation='plane',launch=launch)
         cross_section=np.stack([_profile(launch.epsilon[...,c],normal) for c in range(3)],axis=-1)
         base=torch.tensor(np.broadcast_to(cross_section,p.region.shape+(3,)).copy(),device=device)
         frequency=[C0/1.55e-6]
@@ -88,7 +87,8 @@ def run_physical_validation(device='cuda'):
     report['elapsed_seconds']=time.perf_counter()-started
     root=Path(__file__).resolve().parents[1]
     report['source_sha256']={name:hashlib.sha256((root/name).read_bytes()).hexdigest()
-        for name in ('torchfdtd/mode_injection.py','torchfdtd/mode_ports.py','benchmarks/mode_injection.py')}
+        for name in ('torchfdtd/mode_injection.py','torchfdtd/mode_ports.py','benchmarks/mode_injection.py',
+                     'torchfdtd/differentiable.py','torchfdtd/_simulation.py','torchfdtd/adjoint_run.py')}
     return report
 
 

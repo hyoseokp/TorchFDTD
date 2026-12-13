@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 
 from torchfdtd import (AdjointOptions, DifferentiableSimulation, DifferentiableSolid,
-    Monitor, Project, Region, Source, StreamedAdjointOptions, StreamedSimulation,
+    Monitor, Project, Region, Source, StreamedAdjointOptions,
     smooth_geometry_epsilon)
 
 
@@ -25,9 +25,10 @@ def main():
     geometry_device='cpu' if args.execution=='dram' else args.device
     shape=torch.nn.Parameter(torch.tensor([.22,.36,15.],device=geometry_device,dtype=torch.float32))
     if args.execution=='dram':
-        model=StreamedSimulation(project,StreamedAdjointOptions(device=args.device,
+        options=StreamedAdjointOptions(device=args.device,
             slab_width=8,temporal_depth=4,checkpoints=2,gpu_budget_bytes=512*1024**2,
-            host_budget_bytes=1024**3,tile_transfers='async' if args.device=='cuda' else 'sync'))
+            host_budget_bytes=1024**3,tile_transfers='async' if args.device=='cuda' else 'sync')
+        model=DifferentiableSimulation(project,options,execution='streamed')
     else:
         model=DifferentiableSimulation(project,AdjointOptions(checkpoints=3))
     optimizer=torch.optim.Adam([shape],lr=.002)

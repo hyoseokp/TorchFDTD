@@ -12,7 +12,7 @@ import numpy as np, torch
 torch.backends.cuda.matmul.allow_tf32=False
 torch.backends.cudnn.allow_tf32=False
 torch.set_float32_matmul_precision('highest')
-from torchfdtd import (Project, Region, Source, FieldMonitor, SpectrumSettings, Boundaries, BoundaryFace, ReversibleCPMLPlaneSimulation, ReversibleCPMLOptions)
+from torchfdtd import (Project, Region, Source, FieldMonitor, SpectrumSettings, Boundaries, BoundaryFace, DifferentiableSimulation, ReversibleCPMLOptions)
 from torchfdtd import field_monitors as _fm, solver as _solver
 def _mm(project):
     size = 0
@@ -106,10 +106,17 @@ region = project.region; shape = tuple(region.shape); nodes = [np.asarray(v) for
 zc = 0.5 * (nodes[2][:-1] + nodes[2][1:]) + Z0; xc = 0.5 * (nodes[0][:-1] + nodes[0][1:])
 assert shape[0] == shape[1] == int(round(L / MESH)) and np.allclose(np.diff(xc), MESH, atol=1e-6)
 sub = torch.tensor(zc < 0.0, device=dev); pil = torch.tensor((zc >= 0.0) & (zc < H), device=dev)
-ADJ = ReversibleCPMLOptions(trace_storage=os.environ.get("FF_TRACE", "cpu"), trace_transfers="async" if os.environ.get("FF_TRACE", "cpu") == "cpu" else "sync", trace_chunk_steps=32,
-                            resident_budget_bytes=int(GPU_BUDGET_GIB * 1024 ** 3), host_budget_bytes=int(HOST_BUDGET_GIB * 1024 ** 3))
-ADJ_KEEP = ReversibleCPMLOptions(trace_storage="cpu", trace_transfers="async", trace_chunk_steps=32,   # FA_KEEP_TRACE=1: kept units (fa_keep_trace.py)
-                                 resident_budget_bytes=int(GPU_BUDGET_GIB * 1024 ** 3), host_budget_bytes=int(HOST_BUDGET_GIB * 1024 ** 3))
+# Current recorded solves can skip the tape for fixed inputs and batch the
+# drift diagnostics without replacing the solver's forward or backward pass.
+def _trace_options(storage):
+    return ReversibleCPMLOptions(
+        trace_storage=storage, trace_transfers="async" if storage == "cpu" else "sync", trace_chunk_steps=32,
+        forward_only="auto" if os.environ.get("FF_FAST_NOGRAD", "1") == "1" else "never",
+        diagnostic_chunk_elements=(1 << 24) if os.environ.get("FF_FAST_DIAG", "1") == "1" else 65536,
+        resident_budget_bytes=int(GPU_BUDGET_GIB * 1024 ** 3), host_budget_bytes=int(HOST_BUDGET_GIB * 1024 ** 3))
+
+ADJ = _trace_options(os.environ.get("FF_TRACE", "cpu"))
+ADJ_KEEP = _trace_options("cpu")
 FREQ_T = torch.tensor(sorted(299792458.0 / (l * 1e-9) for l in LAM_NM), dtype=torch.float32)
 models = {}; MODELS_BY_GEOM = {}                                          # 2026-09-30: a model holds no tile position (only the local plan), so tiles
 def shared_model(p, counts, components, options=None):                    #  whose local project is identical (same monitor offset/size) share one model
@@ -117,7 +124,9 @@ def shared_model(p, counts, components, options=None):                    #  who
     options = ADJ if options is None else options
     h = _hl.sha256(f"{json.dumps(p.model_dump(mode='json'), sort_keys=True)}|{counts}|{components}|{options!r}".encode()).hexdigest()
     if h not in MODELS_BY_GEOM:
-        t0 = time.time(); m = ReversibleCPMLPlaneSimulation(p, options, quadrature_counts={"xy": counts})
+        t0 = time.time()
+        m = DifferentiableSimulation(p, options, gradient="reverse", observation="plane",
+                                     quadrature_counts={"xy": counts})
         m.plan(FREQ_T, device="cuda", material_components=components, block_size=32); MODELS_BY_GEOM[h] = m
         print(f"  built reversible plane model ({components} eps component(s), {p.sources[0].component} source, {counts[0]}x{counts[1]} pts), interior_z {m.interior_z}, "
               f"in {time.time()-t0:.0f} s", flush=True)
@@ -298,84 +307,9 @@ def chain_to_theta(key, g_rho):                                            # str
     rho_tile_of(theta, *tile_window(*key)).backward(gradient=own_grad(g_rho))
 
 import copy
-# ---------------- solver diagnostic: one reduction per large chunk instead of per 64 Ki-lane block ----------------
-# reversible_cpml._interior_scale (peak / L2 of the interior E,H every 64 steps, used only for the reconstruction-drift
-# check) splits a 920x920x~100x3 field into ~7,700 blocks and runs ~8 small ops on each: ~1.2e6 ops per tile forward,
-# which the A100 profile showed as the largest CPU cost. Same peak exactly; L2 differs only by float64 summation order.
-import torchfdtd.reversible_cpml as _rc
-_ORIG_INTERIOR_SCALE = _rc._interior_scale
-def _interior_scale_chunked(system, a, b, lanes_per_chunk=1 << 24):
-    square = torch.zeros((), dtype=torch.float64, device=system.device); peak = torch.zeros((), dtype=torch.float32, device=system.device)
-    for field in system.state()[:2]:
-        x = field[:, :, a:b + 1]; per = max(1, lanes_per_chunk // (x[0].numel() * (2 if x.is_complex() else 1)))
-        for r in range(0, x.shape[0], per):
-            blk = x[r:r + per]; peak = torch.maximum(peak, blk.abs().amax())
-            lanes = torch.view_as_real(blk) if blk.is_complex() else blk
-            square.add_(lanes.to(torch.float64).square().sum())
-    maximum, norm = float(peak), math.sqrt(float(square))
-    if not math.isfinite(maximum) or not math.isfinite(norm): raise RuntimeError('Reversible interior fields became nonfinite.')
-    return maximum, norm
-if os.environ.get("FF_FAST_DIAG", "1") == "1": _rc._interior_scale = _interior_scale_chunked
-# The installed solver's _require_finite reads one GPU bool per 64 Ki elements: ~62,000 host syncs on the 4e9-element
-# boundary trace of every forward. Same checks, results accumulated on the GPU and read once per tensor.
-def _require_finite_once(value, message, chunk, lanes=1 << 28):
-    flat = value.reshape(-1); per = max(1, lanes // 2) if value.is_complex() else lanes; ok = torch.ones((), dtype=torch.bool, device=flat.device)
-    for s in range(0, flat.numel(), per): ok &= torch.isfinite(flat[s:s + per]).all()
-    if not bool(ok): raise RuntimeError(message)
-_ORIG_RUN = _rc.ReversibleCPMLSimulation._run; _ORIG_REQUIRE_FINITE = _rc._require_finite
-def _forward_only(epsilon, project, options, interval, report, spectral):
-    """No-grad forward with the recorded path's exact update order (update_E, inject E, update_H, inject H, observe,
-    32-step spectrum accumulate) minus what only the adjoint needs: boundary trace copies, 64-step reconstruction scale,
-    terminal interior copies. Returns None when the fused CUDA kernel is unavailable (caller falls back)."""
-    if not epsilon.is_cuda: return None
-    system = _rc._System(project, epsilon.detach(), prepare_kernels=False, observation_monitors=None if spectral is None else spectral.observers)
-    from torchfdtd.cuda_kernels import FusedYeeCUDA
-    from torchfdtd.cuda_complex import FusedComplexYeeCUDA
-    system.kernel = (FusedComplexYeeCUDA if system.field_dtype == torch.complex64 else FusedYeeCUDA)(system.grid, direct_views=True)
-    steps = project.region.steps; block_size = steps if spectral is None else spectral.block_size
-    samples = system.grid.E.new_empty((block_size, len(system.monitors))); signals = samples if spectral is None else spectral.zeros()
-    started = time.perf_counter()
-    for step in range(steps):
-        e, h, *_ = system.state()
-        system.kernel.update_E(); system.inject(e, 'E', step)
-        system.kernel.update_H(); system.inject(h, 'H', step)
-        system.current_step = step + 1
-        row = step % block_size; samples[row] = system.observe(system.state())
-        if spectral is not None and (row + 1 == block_size or step + 1 == steps): spectral.accumulate(signals, samples[:row + 1], step - row)
-    _require_finite_once(signals, 'Forward-only CPML observations became nonfinite.', 0)
-    e, h, *_ = system.state(); _require_finite_once(e, 'Forward-only E became nonfinite.', 0); _require_finite_once(h, 'Forward-only H became nonfinite.', 0)
-    torch.cuda.synchronize(epsilon.device); report.update(forward_seconds=time.perf_counter() - started, forward_only=True)
-    return signals
-def _run_fast(self, epsilon, spectral, *, fixed_epsilon):
-    """_run with the material checks read once per map, and the forward-only path when no gradient can be requested."""
-    project, interval = self._snapshot()
-    for name, value in (('epsilon', epsilon), ('fixed_epsilon', fixed_epsilon)):
-        if (not isinstance(value, torch.Tensor) or value.dtype != torch.float32 or value.device.type not in ('cpu', 'cuda') or value.layout != torch.strided
-                or not value.is_contiguous() or value.is_conj() or value.is_neg() or tuple(value.shape) not in (project.region.shape, (*project.region.shape, 3))):
-            raise ValueError(f'{name} must be a contiguous resolved scalar FP32 or diagonal FP32 CPU/CUDA tensor matching the region shape.')
-    if fixed_epsilon.requires_grad: raise ValueError('fixed_epsilon must not require gradients. Only the explicit reconstruction interior is differentiable.')
-    if fixed_epsilon.device != epsilon.device or fixed_epsilon.shape != epsilon.shape: raise ValueError('epsilon and fixed_epsilon must share device and shape.')
-    from torchfdtd.reversible_cpml_memory import _cpml_reversible_reservation
-    reservation = _cpml_reversible_reservation(project, self.options, epsilon.device, interval, material_components=3 if epsilon.ndim == 4 else 1, spectral=spectral)
-    for value in (epsilon, fixed_epsilon):
-        ok = torch.ones((), dtype=torch.bool, device=value.device); flat = value.reshape(-1)
-        for s in range(0, flat.numel(), 1 << 26): blk = flat[s:s + (1 << 26)]; ok &= torch.isfinite(blk).all() & (blk >= 1).all()
-        if not bool(ok): raise ValueError('The recorded CPML CFL contract requires finite epsilon >= 1 in both maps.')
-    if epsilon.is_cuda:
-        from torchfdtd.cuda_bootstrap import prepare_cuda_kernels
-        prepare_cuda_kernels()
-    a, b = interval; effective = fixed_epsilon.clone(); effective[:, :, a:b + 1] = epsilon[:, :, a:b + 1]
-    report = dict(experimental=True, adjoint='recorded-interface CPML reconstruction', reconstruction_interval_z=[a, b],
-                  reconstruction_tolerance=self.options.reconstruction_tolerance, backend='fused CUDA' if epsilon.is_cuda else 'torch CPU', **reservation)
-    signals = None
-    if FAST_NOGRAD and not (torch.is_grad_enabled() and epsilon.requires_grad):
-        with torch.no_grad(): signals = _forward_only(effective, project, self.options, interval, report, spectral)
-    if signals is None: signals = _rc._RecordedCPML.apply(effective, project, self.options, interval, report, spectral)
-    if spectral is not None: return spectral.result(signals, report)
-    return _rc.DifferentiableResult(signals, project.region.time_step, tuple(m.component for m in project.monitors if m.enabled), report)
-FAST_NOGRAD = os.environ.get("FF_FAST_NOGRAD", "1") == "1"
-if os.environ.get("FF_FAST_SYNC", "1") == "1":
-    _rc._require_finite = _require_finite_once; _rc.ReversibleCPMLSimulation._run = _run_fast
+# ---------------- solver diagnostic: one reduction per large chunk ----------------
+# FF_FAST_SYNC is native now. The solver checks each tensor with one host
+# read, using the same diagnostic_chunk_elements as its memory reservation.
 if os.environ.get("FF_FAST_SPEC", "1") == "1":                              # spectral DFT blocks: cached index tensors, bit-identical (fast_spec_patch.py)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import fast_spec_patch; fast_spec_patch.enable(True)
 if os.environ.get("FF_B200_KERNELS", "0") == "1":                          # 2026-09-30: b200_kernels.py (reconstruction on the pillar layers, fused reverse E +

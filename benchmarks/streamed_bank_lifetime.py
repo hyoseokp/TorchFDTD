@@ -19,7 +19,7 @@ from pathlib import Path
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tests'))
-from torchfdtd import StreamedSimulation, StreamedAdjointOptions  # noqa: E402
+from torchfdtd import DifferentiableSimulation, StreamedAdjointOptions  # noqa: E402
 from torchfdtd import state_store, streamed  # noqa: E402
 from test_bloch_adjoint import scene  # noqa: E402
 
@@ -49,7 +49,7 @@ def measure(steps, depth, checkpoints, local, scratch):
                                          checkpoints=checkpoints, local_checkpoints=local)
         gc.disable()
         try:
-            result = StreamedSimulation(p, options)(eps)
+            result = DifferentiableSimulation(p, options, execution='streamed')(eps)
             gradient, = torch.autograd.grad(result.signals.abs().square().sum(), eps)
         finally:
             gc.enable()
@@ -69,7 +69,6 @@ def measure(steps, depth, checkpoints, local, scratch):
 
 
 def measure_dispersive(steps, depth, checkpoints, scratch):
-    from torchfdtd import StreamedDispersiveSimulation
     from test_streamed_dispersive import scene as dispersive_scene, inputs
     TrackingStore.instances.clear()
     p = dispersive_scene(bloch=True, steps=steps)
@@ -80,7 +79,8 @@ def measure_dispersive(steps, depth, checkpoints, scratch):
                                          checkpoints=checkpoints, local_checkpoints=1)
         gc.disable()
         try:
-            result = StreamedDispersiveSimulation(p, options)(*values)
+            model = DifferentiableSimulation(p, options, execution='streamed', material='ade')
+            result = model(values[0], ade=values[1:])
             gradients = torch.autograd.grad(result.signals.abs().square().sum(), values)
         finally:
             gc.enable()
@@ -111,7 +111,8 @@ def main():
              for steps, depth in [(10, 1), (13, 3)] for c in (0, 1, 2, 4)]
     by_c = {c: max(r['backward_peak_live_banks'] for r in rows if r['checkpoints'] == c) for c in (0, 1, 2, 4)}
     sources = {name: hashlib.sha256(Path(streamed.__file__).with_name(name).read_bytes()).hexdigest()
-               for name in ('streamed.py', 'state_store.py', 'spacetime.py')}
+               for name in ('differentiable.py', '_simulation.py', 'streamed.py', 'state_store.py', 'spacetime.py',
+                            'streamed_dispersive.py', 'dispersive_adjoint.py')}
     record = dict(
         scope='Distinct live file banks per phase on small CPU nondispersive Bloch and ADE scenes with cyclic GC '
               'disabled. Not a timing, capacity or physical I/O measurement. The recorded capacity is the '

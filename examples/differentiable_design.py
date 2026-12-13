@@ -11,7 +11,7 @@ from pathlib import Path
 import torch
 
 from torchfdtd import (AdjointOptions,DifferentiableSimulation,Monitor,Project,
-                        Region,Source,smooth_sphere_epsilon,StreamedSimulation,StreamedAdjointOptions,
+                        Region,Source,smooth_sphere_epsilon,StreamedAdjointOptions,
                         estimate_streamed_memory,select_streamed_storage)
 
 
@@ -50,7 +50,7 @@ def main():
         # Check capacity before constructing the full-domain geometry tensor.
         # Geometry and optimizer allocations are additional caller-owned memory.
         memory_plan=estimate_streamed_memory(project,options,**observation)
-        model=StreamedSimulation(project,options)
+        model=DifferentiableSimulation(project,options,execution="streamed")
     optimizer=torch.optim.Adam([radius],lr=.003)
     history=[]
     for iteration in range(args.iterations):

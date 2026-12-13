@@ -180,7 +180,7 @@ def measure(project, policy, dispersive):
     with _MemorySample() as rss:
         started = time.perf_counter()
         model = policy.simulation(p, dispersive=dispersive)
-        result, values, gradients = evaluate(model, design, p.region, dispersive=dispersive, planes=True)
+        result, values, gradients = evaluate(model, design, p.region, dispersive=dispersive, planes=True, policy=True)
         torch.cuda.synchronize()
         seconds = time.perf_counter()-started
     record = dict(seconds=seconds, solver=result.report,

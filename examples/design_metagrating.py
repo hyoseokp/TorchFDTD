@@ -21,7 +21,7 @@ import time
 import numpy as np
 import torch
 
-from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiablePlaneSimulation, FieldMonitor, Material,
+from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiableSimulation, FieldMonitor, Material,
                        Project, Region, Source, periodic_density_layer)
 from torchfdtd.design_parameterization import DensityParameterization
 from torchfdtd.design_problem import Continuation, DesignProblem
@@ -56,8 +56,8 @@ class GratingForward:
     """Plane-wave forward with a cached background reference at one mesh."""
     def __init__(self, mesh_um, steps, quadrature):
         self.project = build_project(mesh_um, steps)
-        self.model = DifferentiablePlaneSimulation(self.project, AdjointOptions(checkpoints=4),
-                                                   quadrature_counts={'transmitted': quadrature})
+        self.model = DifferentiableSimulation(self.project, AdjointOptions(checkpoints=4),
+                                              observation='plane', quadrature_counts={'transmitted': quadrature})
         with torch.no_grad():
             background = torch.ones(self.project.region.shape+(3,))
             self.reference = self.model(background, FREQUENCIES_HZ)['transmitted']

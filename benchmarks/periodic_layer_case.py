@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from torchfdtd import (Project,Region,Source,FieldMonitor,BoundaryFace,Boundaries,
-    AdjointOptions,DifferentiablePlaneSimulation,periodic_density_layer,
+    AdjointOptions,DifferentiableSimulation,periodic_density_layer,
     calibrate_plane_polarization,mix_plane_fields,quadrant_intensity_allocation)
 from torchfdtd.solver import C0
 
@@ -37,7 +37,8 @@ def main():
     with torch.no_grad():
         for component in ('Ex','Ey'):
             p=project.model_copy(deep=True);p.sources[0].component=component
-            model=DifferentiablePlaneSimulation(p,AdjointOptions(checkpoints=2),quadrature_counts={'incident':(24,24),'detector':(24,24)})
+            model=DifferentiableSimulation(p,AdjointOptions(checkpoints=2),observation="plane",
+                                            quadrature_counts={'incident':(24,24),'detector':(24,24)})
             refs.append(model(torch.full_like(epsilon,n*n),[C0/(wavelength*1e-6)]))
             print(component+' reference complete',flush=True)
             samples.append(model(epsilon,[C0/(wavelength*1e-6)]))

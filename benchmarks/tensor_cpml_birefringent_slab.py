@@ -20,8 +20,8 @@ import time
 import numpy as np
 import torch
 
-from torchfdtd import AdjointOptions, Monitor, Project, Region, Source
-from torchfdtd.anisotropy import TensorDielectricSimulation, _cpml_faces, cpml_face_admissible
+from torchfdtd import AdjointOptions, DifferentiableSimulation, Monitor, Project, Region, Source
+from torchfdtd.anisotropy import _cpml_faces, cpml_face_admissible
 
 SPEC = dict(exterior_indices=[1.2, 1.4], exterior_normal_permittivity=2.25, slab_indices=[1.5, 2.0],
             slab_normal_permittivity=4.5, rotation_deg=25., slab_thickness_um=.6, wavelength_um=1.55,
@@ -94,7 +94,7 @@ def epsilon(project, dz, slab, n1=None):
 
 def run(dz, gradient=False):
     project = make_project(dz)
-    model = TensorDielectricSimulation(project, AdjointOptions(checkpoints=8), cpml_material='tensor')
+    model = DifferentiableSimulation(project, AdjointOptions(checkpoints=8), material='tensor', cpml_material='tensor')
     frequency = 299792458./(SPEC['wavelength_um']*1e-6)
     theta = math.radians(SPEC['rotation_deg'])
     axes = torch.tensor([[math.cos(theta), math.sin(theta)], [-math.sin(theta), math.cos(theta)]],
@@ -156,7 +156,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     names = ('benchmarks/tensor_cpml_birefringent_slab.py', 'torchfdtd/anisotropy.py', 'torchfdtd/differentiable.py',
-             'torchfdtd/boundaries.py')
+             'torchfdtd/_simulation.py', 'torchfdtd/boundaries.py')
     source_before = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names}
     if not torch.cuda.is_available():
         raise RuntimeError('This acceptance run requires the assigned local CUDA device.')

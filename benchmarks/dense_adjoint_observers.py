@@ -11,7 +11,7 @@ import time
 
 import torch
 
-from torchfdtd import (AdjointOptions, BoundaryFace, DispersivePlaneSimulation,
+from torchfdtd import (AdjointOptions, BoundaryFace, DifferentiableSimulation,
     FieldMonitor, Project, Region, Source)
 from benchmarks.streamed_policy import evaluate, compare
 
@@ -47,7 +47,8 @@ def main(argv=None):
     for kernel in ('fused','torch'):
         gc.collect();torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
         started=time.perf_counter()
-        model=DispersivePlaneSimulation(project,AdjointOptions(checkpoints=2,backward_kernel=kernel))
+        model=DifferentiableSimulation(project,AdjointOptions(checkpoints=2,backward_kernel=kernel),
+                                      observation='plane',material='ade')
         design=(torch.full(region.shape,1.7,dtype=dtype,device='cuda',requires_grad=True),
             *(torch.tensor(v,dtype=dtype,device='cuda',requires_grad=True) for v in ([.7,.4],[0.,1.8],.2)))
         result,values,gradients=evaluate(model,design,region,dispersive=True,planes=True)

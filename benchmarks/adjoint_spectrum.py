@@ -9,7 +9,7 @@ import time
 import torch
 
 from torchfdtd import (Project,Region,Source,Monitor,AdjointOptions,DifferentiableSimulation,
-                        StreamedAdjointOptions,StreamedSimulation)
+                        StreamedAdjointOptions)
 
 
 def main():
@@ -29,9 +29,10 @@ def main():
     epsilon=torch.full(project.region.shape,1.7,device=device,dtype=torch.float64,requires_grad=True)
     if args.mode=='resident':model=DifferentiableSimulation(project,AdjointOptions(checkpoints=4))
     else:
-        model=StreamedSimulation(project,StreamedAdjointOptions(slab_width=6,temporal_depth=8,local_checkpoints=1,
-                                  state_storage=args.mode,state_directory='results/spectral-state' if args.mode=='disk' else None,
-                                  disk_budget_bytes=256*1024**2 if args.mode=='disk' else None))
+        options=StreamedAdjointOptions(slab_width=6,temporal_depth=8,local_checkpoints=1,
+            state_storage=args.mode,state_directory='results/spectral-state' if args.mode=='disk' else None,
+            disk_budget_bytes=256*1024**2 if args.mode=='disk' else None)
+        model=DifferentiableSimulation(project,options,execution='streamed')
     frequencies=[.017/project.region.time_step,.041/project.region.time_step,.082/project.region.time_step]
     records={'history':[],'online':[]}
     reference=None

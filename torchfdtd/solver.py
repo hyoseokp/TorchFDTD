@@ -879,7 +879,11 @@ class Simulation:
             stats['fused_ade'] = True
         if self._filtered:
             from .hodge.resident import Constitutive
-            g.constitutive = Constitutive(g, self.fit, self.metric, self.poles)
+            g.constitutive = Constitutive(g, self.fit, self.metric, self.poles, fused=cuda_kernel == 'fused')
+            if use_cuda:
+                # The fused tile selects its CPML bank from the same counter
+                # used by the sources and monitors, even inside CUDA graphs.
+                g.step_counter = torch.zeros(1, device=g.E.device, dtype=torch.long)
         configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
@@ -910,7 +914,7 @@ class Simulation:
         frequency_updates=FrequencyUpdates(frequency_monitors)
         plan.verify_planes(frequency_monitors)
         if use_cuda:
-            counter = torch.zeros(1, device='cuda', dtype=torch.long)
+            counter = g.step_counter if self._filtered else torch.zeros(1, device='cuda', dtype=torch.long)
             traces = torch.zeros((r.steps, len(monitors)), device='cuda', dtype=g.E.dtype)
         else:
             counter = np.zeros(1, dtype=np.int64)
@@ -1068,6 +1072,8 @@ class Simulation:
                      units='geometry: um; time: s; E/H: reduced fields; Bloch phase: rad', engine='TorchFDTD Yee/CPML on fdtd grid')
         if self._filtered:
             stats["engine"] = f"TorchFDTD resident {self.operator}/CPML"
+            stats["operator_kernel"] = g.constitutive.kernel
+            stats["operator_cpml_extra_bytes"] = g.constitutive.cpml_extra_bytes
             if self.metric is not None:
                 stats["epsilon_definition"] = "Project background only. The external metric supplies the electric update."
             if self.poles is not None:

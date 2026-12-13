@@ -1,4 +1,4 @@
-"""Reproducible block sweep, CUDA replay, copy calibration and long-time test.
+"""Reproducible tile timing, CUDA replay, copy calibration and long-time test.
 
 Run from the repository root with python benchmarks/hodge.py --output hodge.json.
 This measures the field loop on preallocated tensors. End-to-end inverse design
@@ -57,12 +57,12 @@ def sweep(n, dtype):
     t = torch.rand((1, 49, 8, 6, n, n), device="cuda", dtype=dtype, generator=gen) * 0.01
     t[:, :, :, :3] += 0.55
     sx, sy, sz, _, od = cuda.plane_inputs(t)
-    st, buf = cy.new_state(1), cy.buffers(1)
+    st = cy.new_state(1)
     acc = sx.new_zeros((1, 3, 2, 2, n, n))
 
     def advance():
         for k in range(g.steps):
-            cy.step(st, k, (sx, sy, sz), None, "x", acc, buf, OD=od)
+            cy.step(st, k, (sx, sy, sz), None, "x", acc, OD=od)
 
     def clear():
         for v in st.values():
@@ -78,46 +78,18 @@ def sweep(n, dtype):
             for k, v in cy.k[name].attributes.items()
             if k in ("num_regs", "local_size_bytes", "shared_size_bytes")
         }
-        for name in ("fe1", "fe2", "f3", "f4")
+        for name in (*st.kernels, "tile_e_transpose", "tile_h_transpose")
     }
-    rows = []
-    for block in ((16, 8, 1), (32, 1, 8), (32, 2, 4), (32, 4, 2), (64, 2, 2)):
-        cy.block = block
-        graph = capture(advance)
-        clear()
-        graph.replay()
-        torch.testing.assert_close(acc, baseline)
-        t_ms = timer(graph.replay, reset=clear)
-        rows.append(dict(block=block, ms=t_ms, ns_per_cell_step=t_ms * 1e6 / (n * n * g.nz * g.steps)))
-    caps = []
-    if dtype == torch.float32:
-        # Vary FE2 alone, keeping the grid, all other kernels and block fixed.
-        # Prepare each variant before interleaving runs to reduce clock bias.
-        from torchfdtd.hodge._kernels import _module
-
-        cy.block = cuda.BLOCK
-        graphs, samples = [], []
-        for cap in (40, 48, 56, 64, None):
-            cy.k["fe2"] = _module(dtype, cap, open_cpml=cy.open_cpml).get_function("fe2")
-            graph = capture(advance)
-            clear()
-            graph.replay()
-            torch.testing.assert_close(acc, baseline)
-            graphs.append(graph)
-            samples.append([])
-            attr = cy.k["fe2"].attributes
-            caps.append(
-                dict(cap=cap, registers=int(attr["num_regs"]), local_bytes=int(attr["local_size_bytes"]))
-            )
-        for j in range(7):
-            for k in range(len(graphs)):
-                i = (k + j) % len(graphs)
-                samples[i].append(timer(graphs[i].replay, repeat=1, reset=clear))
-        for values, row in zip(samples, caps):
-            row.update(ms=median(values), ns_per_cell_step=median(values) * 1e6 / (n * n * g.nz * g.steps))
-    # Live, checkpointable fields and temporary curls, excluding materials/DFT.
-    size = sum(v.nbytes for v in st.values()) + sum(v.nbytes for v in buf["g"])
-    return dict(dtype=str(dtype), setup_ms=setup, kernels=info, blocks=rows, fe2_sweep=caps, live_bytes=size)
+    graph = capture(advance)
+    clear()
+    graph.replay()
+    torch.testing.assert_close(acc, baseline, rtol=0, atol=0)
+    ms = timer(graph.replay, reset=clear)
+    return dict(dtype=str(dtype), setup_ms=setup, kernels=info,
+                forward_block=cy.block if st.workspace_bytes else cuda.tile_shape(dtype),
+                transpose_block=cuda.tile_shape(dtype), workspace_bytes=st.workspace_bytes,
+                ms=ms, ns_per_cell_step=ms*1e6/(n*n*g.nz*g.steps),
+                live_bytes=sum(v.nbytes for v in st.values()) + st.workspace_bytes)
 
 
 def stability(dtype, steps):
@@ -130,13 +102,13 @@ def stability(dtype, steps):
     t = torch.rand((1, 25, 8, 6, 16, 16), device="cuda", dtype=dtype, generator=gen) * 0.02
     t[:, :, :, :3] += 0.6
     sx, sy, sz, _, od = cuda.plane_inputs(t)
-    st, buf = cy.new_state(1), cy.buffers(1)
+    st = cy.new_state(1)
     fields = [st[k] for k in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")]
     acc = sx.new_zeros((1, 1, 2, 2, 16, 16))
 
     def step100():
         for k in range(100):
-            cy.step(st, k, (sx, sy, sz), None, "x", acc, buf, OD=od)
+            cy.step(st, k, (sx, sy, sz), None, "x", acc, OD=od)
 
     graph = capture(step100)
     for v in fields:

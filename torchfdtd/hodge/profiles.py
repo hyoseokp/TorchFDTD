@@ -13,19 +13,20 @@ import torch.nn.functional as F
 from ..cuda_bootstrap import prepare_cuda_kernels
 from . import cuda as cu
 from ._transpose import plane_vjp
+from .strips import GH
 
-GH = 2
 
 _GHOST = r"""
-// ghost cells of axis 0 (x) or 1 (y): thread (t, g, b p); (re, im)(ghost beyond the far face) = R(theta) (re, im)(first cells)
-extern "C" __global__ void ghost(int axis, int B, int P, int n, const REAL* rot, REAL* a0, REAL* a1, REAL* a2, int p0, int p1, int p2) {
+// One thread per ghost of axis 0 (x) or 1 (y). Read only owned cells on that axis.
+extern "C" __global__ void ghost(int axis, int B, int P, int n, const int* source, const REAL* rot,
+        REAL* a0, REAL* a1, REAL* a2, int p0, int p1, int p2) {
     int t = blockIdx.x * blockDim.x + threadIdx.x, g = threadIdx.y, bp = blockIdx.z * blockDim.z + threadIdx.z;
-    int m = n + 4;
+    int gh = blockDim.y / 2, m = n + 2 * gh;
     if (t >= m || bp >= B * P) return;
-    if (axis == 0 && (t < 2 || t >= n + 2)) return;
+    if (axis == 0 && (t < gh || t >= n + gh)) return;
     int b = bp / P, p = bp % P;
-    int dst = g < 2 ? g : n + g, src = g < 2 ? n + g : g;          // 0, 1 <- n, n + 1;   n + 2, n + 3 <- 2, 3
-    REAL c = rot[2 * b], s = g < 2 ? -rot[2 * b + 1] : rot[2 * b + 1];
+    int dst = g < gh ? g : n + g, src = source[g], r = 2 * (b * blockDim.y + g);
+    REAL c = rot[r], s = rot[r + 1];
     REAL* arr[3] = {a0, a1, a2};
     int pl[3] = {p0, p1, p2};
     for (int q = 0; q < 3; ++q) {
@@ -39,6 +40,16 @@ extern "C" __global__ void ghost(int axis, int B, int P, int n, const REAL* rot,
 }
 """
 _MOD = {}
+
+
+def _ghost_plan(n, theta, dtype):
+    """Map each ghost to its owned cell and rotate by the signed number of periods."""
+    indices = (*range(-GH, 0), *range(n, n + GH))
+    turns, cells = zip(*(divmod(i, n) for i in indices))
+    source = torch.tensor([GH + i for i in cells], dtype=torch.int32, device=theta.device)
+    phase = theta.T[..., None] * theta.new_tensor(turns)
+    rotation = torch.stack((phase.cos(), phase.sin()), -1).to(dtype).contiguous()
+    return source, rotation
 
 
 def _ghost_kernel(dtype):
@@ -73,14 +84,11 @@ class ProfiledCUDA(cu.CudaYee):
             raise ValueError("Bloch phase must be finite (B,2) in radians")
         self.nx = self.ny = self.n + (2 * GH if theta is not None else 0)
         if theta is not None:
-            self._rot = [
-                torch.stack([torch.cos(t), torch.sin(t)], 1).to(self.dtype).contiguous()
-                for t in self.theta.unbind(1)
-            ]
+            self._ghost_source, self._rot = _ghost_plan(self.n, self.theta, self.dtype)
             self._ghost = _ghost_kernel(self.dtype)
 
     def refresh(self, arrays):
-        """Ghost cells of up to three arrays (2 B, planes, n + 4, n + 4): along x, then along y with the x ghosts (corners)."""
+        """Rotate the x ghosts first, then rotate y including the x ghosts at corners."""
         if self.theta is None:
             return
         if self._stream is None or self._stream_ptr != torch.cuda.current_stream().cuda_stream:
@@ -93,21 +101,18 @@ class ProfiledCUDA(cu.CudaYee):
         for axis in (0, 1):
             self._ghost(
                 ((m + 31) // 32, 1, (B * P + 1) // 2),
-                (32, 4, 2),
+                (32, 2 * GH, 2),
                 (
                     np.int32(axis),
                     np.int32(B),
                     np.int32(P),
                     np.int32(self.n),
+                    np.uintp(self._ghost_source.data_ptr()),
                     np.uintp(self._rot[axis].data_ptr()),
                     *ptr,
                 ),
                 stream=self._stream,
             )
-
-    def drive(self, gen):
-        for _, arrays in gen:
-            self.refresh(arrays)
 
     def _pair(self, a):
         """Periodic material array with ghost cells, for the real and the imaginary run."""
@@ -177,30 +182,30 @@ class ProfiledCUDA(cu.CudaYee):
                 torch.stack([self.damp["Ex"], self.damp["Ey"]])
             )
 
-    def gstep(self, st, n, S, OD, prof, acc, buf, keep=None):
-        B, P, N, dt, spec = st["Ex"].shape[0], self.g.nz + 1, self.nx, float(self.g.courant), self.g.spec
-        self.drive(
-            self.e_half_gen(st, n, S, None, OD, None, keep or buf["g"], dt, 0.0, spec["k_mon"] if acc is not None else -1, acc, "x")
-        )
+    def gstep(self, st, n, S, OD, prof, acc, keep=None):
+        dt, spec = float(self.g.courant), self.g.spec
+        km = spec["k_mon"] if acc is not None else -1
+        for name, arrays in self.e_half_gen(st, n, S, None, OD, None, keep, dt, 0.0, km, acc, "x"):
+            if name == "g":  # Retained only for the checkpointed material transpose.
+                self.refresh(arrays)
         ks, w = spec["k_src"], float(self.wave[n])
         st["Ex"][:, ks].add_(prof[:, 0], alpha=w)
         st["Ey"][:, ks].add_(prof[:, 1], alpha=w)
         self.damp_fields(st, "E")
         self.refresh((st["Ex"], st["Ey"], st["Ez"]))  # after the source and the absorber
-        c = buf["c"]
-        self._launch("f3", B, P, N, st["Ex"], st["Ey"], st["Ez"], st["Phx"], st["Phy"], self.bh, self.ah, *c)
-        self.refresh(c)
-        self._launch("f4", B, P, N, dt, st["Hx"], st["Hy"], st["Hz"], *c, self.wn, 0, *c)
+        self.h_half(st, n, dt)
         self.damp_fields(st, "H")
         self.refresh((st["Hx"], st["Hy"], st["Hz"]))
 
     def profile_transpose(self, adj, n, scales, seed, curl):
+        # Each fused transpose reads the damped cotangent of the other
+        # family. Only refresh after damping, just before that read.
         self.damp_fields(adj.adj, "H")
         self.refresh([adj.adj[k] for k in ("Hx", "Hy", "Hz")])
-        self.drive(adj.part1_gen(n, seed))
+        adj.part1(n, seed)
         self.damp_fields(adj.adj, "E")
         self.refresh([adj.adj[k] for k in ("Ex", "Ey", "Ez")])
-        self.drive(adj.part2_gen(n, scales, None, curl))
+        adj.part2(n, scales, None, curl)
 
     def restrict_gradients(self, adj):
         if self.theta is not None:

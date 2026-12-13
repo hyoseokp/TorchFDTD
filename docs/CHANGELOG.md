@@ -8,6 +8,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- [CUDA layout selection](HODGE.md#storage-and-parallelism) keeps real fused resident nonlocal projects and plane field transposes on shared tiles. FP32 planes with filters or active CPML reuse a single curl workspace. Plane strips use four ghost rows per side.
 - [Spatial Lorentz weights](HODGE.md#material-and-transpose) now use the project ADE state and its material transpose. `Simulation.run(fused_ade=True)` supports real fused CUDA Hodge grids, including multiple spatial poles. The Yee update and existing default settings are unchanged.
 - Yee, corrected and Hodge tensor solves share [checkpoint, reconstruction, graph and strip schedules](HODGE.md#storage-and-parallelism). A plane result supports one backward. Existing point-signal and recorded solver calls keep their retained-gradient contract.
 - The [FP64 derivative matrix](OPERATOR_MATRIX.md) checks operator, dispersion, execution and gradient combinations. Nonlocal filters now reject project ADEs in CPML and reject spatially localized project poles with a nonlocal electric filter after a passive instability was found. See the [reference calculation](validation/filtered-ade.md). Ordinary Yee runs are unchanged.

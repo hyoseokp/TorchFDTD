@@ -327,12 +327,20 @@ def test_resident_cuda_parity_and_graph(kind, precision):
         p.region.backend = backend
         p.region.cuda_kernel = "torch" if backend == "cpu" or kind == "bloch" else "fused"
         kw = material(p.region, backend, kind == "octants") if kind in ("poles", "bloch", "octants") else {}
-        return Simulation(p, operator="hodge", **kw).run(**opts)
+        sim = Simulation(p, operator="hodge", **kw)
+        result = sim.run(**opts)
+        assert result.summary["operator_cpml_extra_bytes"] == sim.plan.resources["operator_cpml_extra_bytes"]
+        return result
     cpu = run("cpu")
     graph = run("cuda", cuda_graph_steps=3)
     eager = run("cuda", cuda_graph=False)
     assert graph.summary["cuda_graph_replays"] > 0
     assert graph.summary["cuda_kernel"] == ("torch" if kind == "bloch" else "fused")
+    assert graph.summary["operator_kernel"] == ("torch" if kind == "bloch" else "fused_tile")
+    assert cpu.summary["operator_kernel"] == "torch"
+    assert cpu.summary["operator_cpml_extra_bytes"] == 0
+    if kind == "bloch":
+        assert graph.summary["operator_cpml_extra_bytes"] == 0
     tol = 2e-5 if precision == "float32" else 3e-12
     for name in ("electric", "magnetic", "signals", "frames"):
         a, b = getattr(cpu, name), getattr(graph, name)

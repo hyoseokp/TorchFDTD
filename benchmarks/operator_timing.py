@@ -68,7 +68,7 @@ def tensor_run(g, case, dtype, mode, repeats):
     cy = cuda.CudaYee(sim.schedule(), k, n)
     if weights is not None:
         cy.set_poles(POLES, M)
-    state, buffers = cy.new_state(1), cy.buffers(1)
+    state = cy.new_state(1)
     acc = wave.new_zeros((1, len(LAM), 2, 2, cy.ny, cy.nx))
 
     def reset():
@@ -78,7 +78,7 @@ def tensor_run(g, case, dtype, mode, repeats):
 
     def step():
         for i in range(g.steps):
-            cy.step(state, i, scales, None, "x", acc, buffers, OD=pairs, W=weights)
+            cy.step(state, i, scales, None, "x", acc, OD=pairs, W=weights)
 
     stream = torch.cuda.Stream()
     stream.wait_stream(torch.cuda.current_stream())

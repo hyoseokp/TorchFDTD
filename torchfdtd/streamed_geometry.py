@@ -278,7 +278,7 @@ class _StreamedGeometryPlaneSimulation(_DifferentiablePlaneSimulation):
     Uses the existing plane interpolation and real flux VJP. Fixed plane layout
     storage is charged in addition to material and solver workspace admission.
     """
-    _streamed_model_type = _StreamedGeometrySimulation
+    _streamed_model_type = StreamedGeometrySimulation
 
     def __init__(self, project, options=None, *, quadrature_counts=None):
         from .streamed import StreamedAdjointOptions

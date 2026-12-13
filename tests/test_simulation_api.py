@@ -246,3 +246,24 @@ def test_execution_choice_cannot_be_changed_after_binding():
                        ("operator", "hodge"), ("fit", object())):
         with pytest.raises(AttributeError):
             setattr(model, key, value)
+
+
+@pytest.mark.parametrize("plane,streamed,expected", [
+    (False, False, "DispersiveSimulation"),
+    (False, True, "StreamedDispersiveSimulation"),
+    (True, False, "DispersivePlaneSimulation"),
+])
+def test_ade_refusal_names_public_solver(plane, streamed, expected):
+    p = _sheet("cpu") if plane else points()
+    p.region.pml_dispersion = "frozen"
+    with pytest.raises(ValueError, match=f"not by {expected}, whose oscillators are parameter tensors"):
+        DifferentiableSimulation(p, material="ade", observation="plane" if plane else "point",
+                                 execution="streamed" if streamed else "resident")
+
+
+def test_pmc_plane_refusal_names_public_solver():
+    from test_pmc_general import gradient_scene
+
+    p = gradient_scene("float32")
+    with pytest.raises(ValueError, match=r"not implemented by DifferentiablePlaneSimulation\."):
+        DifferentiableSimulation(p, observation="plane")

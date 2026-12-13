@@ -4,9 +4,9 @@ from functools import partial
 import hashlib
 import json
 
-from ._compat_simulation import legacy_simulation
+from ._compat_simulation import build_adapter, legacy_simulation
 from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
-from .reversible_cpml import ReversibleCPMLOptions, _ReversibleCPMLSimulation
+from .reversible_cpml import ReversibleCPMLOptions, ReversibleCPMLSimulation
 
 
 class _ReversibleCPMLPlaneSimulation(_DifferentiablePlaneSimulation):
@@ -18,13 +18,13 @@ class _ReversibleCPMLPlaneSimulation(_DifferentiablePlaneSimulation):
     material maps may depend on differentiable geometry or density parameters.
     """
 
-    _resident_model_type = _ReversibleCPMLSimulation
+    _resident_model_type = ReversibleCPMLSimulation
 
     def __init__(self, project, options=None, *, quadrature_counts=None, material=None, decomposition=None):
         if options is not None and not isinstance(options, ReversibleCPMLOptions):
             raise ValueError('Recorded CPML planes require ReversibleCPMLOptions.')
         if material is not None:
-            self._resident_model_type = partial(_ReversibleCPMLSimulation, material=material)
+            self._resident_model_type = partial(build_adapter, ReversibleCPMLSimulation, material=material)
             self._resident_model_type._explicit_dispersive_parameters = True
         super().__init__(project, options, quadrature_counts=quadrature_counts, decomposition=decomposition)
         self._material_snapshot = None if self.model.material is None else self.model.material.model_dump(mode='json')

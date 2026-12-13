@@ -11,7 +11,7 @@ import time
 import torch
 
 from ._compat_simulation import build_adapter
-from .streamed import StreamedAdjointOptions, _StreamedSimulation as StreamedSimulation, _reservation
+from .streamed import StreamedAdjointOptions, StreamedSimulation, _reservation
 from .streamed_cost import predict_duration
 
 
@@ -74,7 +74,7 @@ class _TuningWorkload:
         return _reservation(self.project,self.epsilon,options,self.spectral)
 
     def model(self, project, options):
-        return StreamedSimulation(project,options)
+        return build_adapter(StreamedSimulation, project, options)
 
     def evaluate(self, model, length):
         if self.spectral is None:

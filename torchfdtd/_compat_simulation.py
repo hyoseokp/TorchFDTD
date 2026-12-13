@@ -5,6 +5,14 @@ from inspect import signature
 import warnings
 
 
+def simulation_name(simulation):
+    """Name the public solver in diagnostics, including calls through private drivers."""
+    cls = type(simulation)
+    if cls.__name__.startswith("_"):
+        return getattr(cls, "_public_simulation_name", "DifferentiableSimulation")
+    return cls.__name__
+
+
 def legacy_simulation(replacement):
     """Warn at the public call site, including subclasses of a legacy solver.
 
@@ -14,6 +22,7 @@ def legacy_simulation(replacement):
     """
     def decorate(cls):
         implementation = cls.__bases__[0]
+        implementation._public_simulation_name = cls.__name__
         cls.__doc__ = implementation.__doc__
         cls._legacy_constructor = cls
 

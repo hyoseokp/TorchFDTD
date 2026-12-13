@@ -183,7 +183,7 @@ class StreamedDensitySimulation(_StreamedDensitySimulation, StreamedGeometrySimu
 
 
 class _StreamedDensityPlaneSimulation(_StreamedGeometryPlaneSimulation):
-    _streamed_model_type = _StreamedDensitySimulation
+    _streamed_model_type = StreamedDensitySimulation
 
 
 @legacy_simulation('(project, options, execution="streamed", material="density", observation="plane")')

@@ -17,7 +17,7 @@ import numpy as np
 import torch
 
 from .differentiable import AdjointOptions
-from .mode_injection import ApertureModalLaunch, ModeInjectedPlaneSimulation, _profile
+from .mode_injection import ApertureModalLaunch, _ModeInjectedPlaneSimulation as ModeInjectedPlaneSimulation, _profile
 from .mode_network import ModeNetworkResult, _decompose, _fixed_section
 from .mode_ports import C0, solve_waveguide_modes
 from .models import FieldMonitor, Project

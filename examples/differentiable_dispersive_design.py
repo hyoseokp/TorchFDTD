@@ -6,7 +6,7 @@ import argparse
 import json
 
 import torch
-from torchfdtd import (AdjointOptions, DispersiveSimulation, StreamedAdjointOptions, StreamedDispersiveSimulation, Monitor, Project,
+from torchfdtd import (AdjointOptions, DifferentiableSimulation, StreamedAdjointOptions, Monitor, Project,
                         Region, Source, smooth_sphere_epsilon, tune_streamed_dispersive, tune_adjoint_execution)
 
 
@@ -42,10 +42,10 @@ def main():
             local_checkpoints=1,tile_transfers='async' if args.device=='cuda' else 'sync',
             state_storage='disk' if args.state_directory else 'host',state_directory=args.state_directory,
             disk_budget_bytes=256*1024**2 if args.state_directory else None)
-        model = StreamedDispersiveSimulation(project,options)
     else:
-        model = DispersiveSimulation(project,AdjointOptions(checkpoints=3,storage='host',host_budget_bytes=64*1024**2,
-                                                           backward_kernel=args.kernel))
+        options = AdjointOptions(checkpoints=3, storage='host', host_budget_bytes=64*1024**2,
+                                 backward_kernel=args.kernel)
+    model = DifferentiableSimulation(project, options, material="ade")
     for iteration in range(args.iterations):
         optimizer.zero_grad()
         density = smooth_sphere_epsilon(project.region,radius,inside=1.,outside=0.,width=.08,yee=True)
@@ -55,10 +55,16 @@ def main():
         if args.tune and iteration == 0:
             tuner = tune_adjoint_execution if args.auto_execution else tune_streamed_dispersive
             selected = tuner(project,epsilon,strength,1.5e15,damping,
-                options=model.streaming_options,probe_steps=10,repeats=1,frequency_hz=[2e14])
-            model = selected.simulation(project) if args.auto_execution else StreamedDispersiveSimulation(project,selected.options)
+                options=options,probe_steps=10,repeats=1,frequency_hz=[2e14])
+            model = (selected.simulation(project) if args.auto_execution else
+                     DifferentiableSimulation(project, selected.options, material="ade"))
             print(json.dumps(dict(tuning=selected.report)),flush=True)
-        result = model.spectrum(epsilon,strength,1.5e15,damping,[2e14],block_size=32 if args.auto_execution else 8)
+        poles = (strength, 1.5e15, damping)
+        if args.auto_execution:
+            # The policy adapter accepts CPU design tensors in positional order.
+            result = model.spectrum(epsilon, *poles, [2e14], block_size=32)
+        else:
+            result = model.spectrum(epsilon, [2e14], ade=poles, block_size=8)
         loss = (result.fields.abs()/ (project.region.steps*project.region.time_step)).square().mean()
         loss.backward()
         print(json.dumps(dict(iteration=iteration,point_spectrum_loss=float(loss.detach()),

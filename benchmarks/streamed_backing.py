@@ -10,8 +10,8 @@ import time
 
 import torch
 
-from torchfdtd import Region,Project,Source,Monitor,StreamedSimulation,StreamedAdjointOptions
-from torchfdtd.streamed import _reservation
+from torchfdtd import (Region, Project, Source, Monitor, DifferentiableSimulation,
+                       StreamedAdjointOptions, estimate_streamed_memory)
 from torchfdtd.state_store import DiskArray
 
 
@@ -55,13 +55,12 @@ def main():
                            steps=args.steps,precision=args.precision,memory_mode='streamed'),
               sources=[Source(pulse='continuous')],monitors=[Monitor(center=(.1,0,0))])
     dtype=getattr(torch,args.precision)
-    metadata=torch.empty(p.region.shape,dtype=dtype,device='meta')
     base=StreamedAdjointOptions(slab_width=args.width,temporal_depth=args.depth,checkpoints=2,gpu_budget_bytes=args.gpu_budget_mib*1024**2)
     disk=replace(base,state_storage='disk',state_directory=args.directory,disk_budget_bytes=args.disk_budget_mib*1024**2)
-    disk_reservation=_reservation(p,metadata,disk)
+    disk_reservation=estimate_streamed_memory(p,disk)
     policies={'host':base,'disk':replace(disk,host_budget_bytes=disk_reservation['host_reservation_bytes'])}
     if args.compare_zero_reads:policies['disk_read_zeros']=policies['disk']
-    _reservation(p,metadata,base)
+    estimate_streamed_memory(p,base)
     epsilon=torch.full(p.region.shape,1.7,dtype=dtype,requires_grad=True)
     records={key:[] for key in policies}
     reference=None
@@ -70,7 +69,7 @@ def main():
         gc.collect();torch.cuda.synchronize();torch.cuda.reset_peak_memory_stats()
         started=time.perf_counter()
         with accumulation_baseline(name=='disk_read_zeros'):
-            result=StreamedSimulation(p,policies[name])(epsilon)
+            result=DifferentiableSimulation(p,policies[name],execution='streamed')(epsilon)
             gradient,=torch.autograd.grad(result.signals.square().sum(),epsilon)
         elapsed=time.perf_counter()-started
         if reference is None:reference=(result.signals.detach().clone(),gradient.clone())
@@ -82,8 +81,8 @@ def main():
     for name in policies:iteration(name,False)
     for repeat in range(args.repeats):
         for name in (tuple(policies) if repeat%2==0 else tuple(reversed(policies))):iteration(name,True)
-    disk_reservation=_reservation(p,epsilon,policies['disk'])
-    try:_reservation(p,epsilon,replace(base,host_budget_bytes=disk_reservation['host_reservation_bytes']))
+    disk_reservation=estimate_streamed_memory(p,policies['disk'])
+    try:estimate_streamed_memory(p,replace(base,host_budget_bytes=disk_reservation['host_reservation_bytes']))
     except ValueError:host_fits=False
     else:host_fits=True
     output=dict(hardware=torch.cuda.get_device_name(),torch_version=torch.__version__,grid=p.region.shape,

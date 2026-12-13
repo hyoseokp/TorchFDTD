@@ -12,7 +12,7 @@ import time
 import numpy as np
 import torch
 from torchfdtd import (Project, Region, Source, FieldMonitor, Boundaries, BoundaryFace,
-    AdjointOptions, DifferentiablePlaneSimulation, DifferentiableSolid, smooth_geometry_epsilon)
+    AdjointOptions, DifferentiableSimulation, DifferentiableSolid, smooth_geometry_epsilon)
 from torchfdtd.solver import C0
 
 
@@ -43,7 +43,7 @@ def make_project(mesh, duration_fs=90., pml_um=.4):
 def run_case(mesh,width,device='cuda',duration_fs=90.,pml_um=.4,improve=False):
     started=time.perf_counter()
     project=make_project(mesh,duration_fs,pml_um)
-    model=DifferentiablePlaneSimulation(project,AdjointOptions(checkpoints=8))
+    model=DifferentiableSimulation(project,AdjointOptions(checkpoints=8),observation='plane')
     frequency=torch.tensor([C0/(1.55e-6)],device=device,dtype=torch.float32)
     def epsilon(parameters):
         return smooth_geometry_epsilon(project.region,[DifferentiableSolid.box(

@@ -6,7 +6,7 @@ import time
 import numpy as np
 import torch
 from torchfdtd import (Project,Region,Source,Structure,FieldMonitor,Boundaries,BoundaryFace,
-                        SpectrumSettings,AdjointOptions,DifferentiablePlaneSimulation)
+                        SpectrumSettings,AdjointOptions,DifferentiableSimulation)
 from torchfdtd.solver import voxelize,C0
 
 
@@ -29,7 +29,7 @@ def main():
     frequencies=frequency_samples(settings)
     eps,_=voxelize(p)
     mask=torch.as_tensor((eps-1)/(1.5**2-1),device=args.device,dtype=torch.float64)
-    model=DifferentiablePlaneSimulation(p,AdjointOptions(checkpoints=8))
+    model=DifferentiableSimulation(p,AdjointOptions(checkpoints=8),observation="plane")
     started=time.perf_counter()
     with torch.no_grad():reference=model(torch.ones_like(mask),frequencies)
     def solve(index):

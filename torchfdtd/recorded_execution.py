@@ -6,6 +6,7 @@ import math
 
 import torch
 
+from ._compat_simulation import build_adapter
 from .reversible_cpml import ReversibleCPMLOptions
 from .reversible_cpml_planes import ReversibleCPMLPlaneSimulation
 
@@ -47,8 +48,8 @@ def _make_plane(project, policy, quadrature_counts):
     # Existing metadata-only bound rejects layout construction before dense
     # quadrature/interpolation arrays, independently of later solver admission.
     _plane_construction_preflight(prepared, SimpleNamespace(host_budget_bytes=limit), quadrature_counts)
-    return ReversibleCPMLPlaneSimulation(prepared, policy.recorded,
-                                         quadrature_counts=quadrature_counts)
+    return build_adapter(ReversibleCPMLPlaneSimulation, prepared, policy.recorded,
+                         quadrature_counts=quadrature_counts)
 
 
 def _recorded_reservation(project, shapes, policy, frequency_hz=None, window=None,

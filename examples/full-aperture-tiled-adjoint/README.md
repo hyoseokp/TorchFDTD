@@ -54,12 +54,15 @@ file says which.
   about 64 GiB and therefore an H200-class GPU at these settings.
 - Host RAM: with `FA_KEEP_TRACE=1` (the setting of the runs) each rank keeps forward boundary traces in pinned host memory, capped
   by `FF_HOST_GIB`. On smaller nodes set `FA_KEEP_TRACE=0` (same gradient to float32 round-off, about 28 % slower).
-- Python 3.12, PyTorch 2.8.0 (CUDA 12.8), NumPy 2.1, SciPy, CuPy 13 (`cupy-cuda12x`), and TorchFDTD at commit `9d97df2`, the
-  version of the reported runs:
+- The reported runs used Python 3.12, PyTorch 2.8.0 (CUDA 12.8), NumPy 2.1, SciPy, CuPy 13
+  and [TorchFDTD 9d97df2](https://github.com/hyoseokp/TorchFDTD/tree/9d97df22384d2b788ee8ae9338f0d2c8456246ad).
+
+The drivers in this checkout use the 1.8 simulation API. Install the matching solver from the
+repository root by running the following commands inside this example directory.
 
 ```bash
-pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
-pip install "torchfdtd[cuda-kernels] @ git+https://github.com/hyoseokp/TorchFDTD@9d97df22384d2b788ee8ae9338f0d2c8456246ad"
+python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cu128
+python -m pip install "../..[cuda-kernels]"
 ```
 
 ## Evaluating the published layouts
@@ -87,16 +90,37 @@ uniform noise of amplitude 0.15 (seed 20260926). Running the same command again 
 about 250 MB and 30 s) and checks it against the SHA-256 of the lookup used in the reported run. Any `FF_*`, `EZ_*`, `EZC_*` or
 `FA_*` variable set in the shell overrides the env files.
 
+The recorded solver uses the same diagnostic batch size for its memory estimate and its field and material
+checks. `FF_FAST_DIAG=1` selects 2^24 real values per batch. Set it to 0 for 65,536. The single host read
+per tensor formerly enabled by `FF_FAST_SYNC` is now part of the solver.
+
 Repeated runs are not bitwise identical (float32 atomics and the NCCL reduction order differ at the 1e-7 relative level per
 step), and E2's reported run changed from 6 to 8 GPUs at step 10, so a new run follows `reference/<case>_history.csv` closely
 rather than to the last digit.
 
-Checks without the full problem:
+Use the small tile check to compare the original and restricted reconstruction intervals,
+then verify the objectives or run two optimization steps on one GPU.
 
 ```bash
-python tools/check_objectives.py   # CPU: the three objectives, target hashes, value and gradient on random pupil maps
-bash smoke.sh e2                   # one GPU: the case's code path on a 6 um test lens, 2 steps
+python tools/check_solver.py                # CPU fields and material gradients on one small tile
+python tools/check_solver.py --device cuda  # Current settings with device and pinned host traces
+python tools/check_solver.py --device cuda --all-kernels
+python tools/check_objectives.py            # CPU objectives and gradients on random pupil maps
+bash smoke.sh e2                            # Two steps on a 6 um test lens with one GPU
 ```
+
+With `FF_B200_KERNELS=1`, `FF_B200_FUSED_EH=1` requests the native fused E/H update.
+The solver chooses marching when the tile fits and gather otherwise. Set
+`FF_B200_FUSED_EH=naive` to force gather. `FF_B200_FUSED_ADJ=1` requests the native
+one-pass field adjoint. Both settings default to 0. Selecting them before planning
+reserves the extra field buffers and lets the monitors follow each buffer swap.
+
+The `--all-kernels` check compares split, marching and gather updates with both
+adjoint methods. It reports the methods used and verifies that a Bloch phase
+selects the split fallback. On CPU the check exercises the fallback for every
+CUDA-only request. The field comparison requires exact equality. The FP32
+material gradient must agree with the full reconstruction to relative L2 error
+below 1e-4.
 
 ## Source data of the figures and tables
 

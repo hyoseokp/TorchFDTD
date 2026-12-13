@@ -6,6 +6,7 @@ import threading
 import time
 from dataclasses import dataclass,field
 from functools import cached_property
+from os import PathLike
 from pathlib import Path
 
 import fdtd
@@ -345,7 +346,7 @@ def estimate(p: Project, *, endpoint_dispatch=True):
     active_materials = [m for m in p.materials if any(s.enabled and s.material == m.name for s in p.structures)]
     warnings = list(p.import_provenance.differences) if p.import_provenance else []
     if r.memory_mode == 'streamed':
-        warnings.append('Streamed scenes run through the workbench streamed path or the Python StreamedSimulation API. This estimate describes resident storage, not streamed budget admission.')
+        warnings.append('Simulation(project, execution="streamed") checks the streamed memory budget separately. This estimate describes resident storage, not streamed budget admission.')
     for material in active_materials:
         if material.fit_dt_s is not None and not math.isclose(material.fit_dt_s,dt,rel_tol=1e-10,abs_tol=0):
             warnings.append(f'{material.name}: ADE-target material was fitted at a different timestep. Refit or inspect the numerical n/k error at the current timestep.')
@@ -703,23 +704,105 @@ def _check_operator_inputs(operator, metric, poles):
         raise TypeError('poles must be a Lorentz.')
 
 
+def _project_material(project, operator, fit, metric, poles, execution):
+    """Choose one electric response before binding a grid or preparing any material maps."""
+    from .tensor_project import uses_tensor
+    _check_operator_inputs(operator, metric, poles)
+    if operator == "hodge" or (operator == "corrected" and not fit.identity):
+        if execution != "resident":
+            raise ValueError("Nonlocal operators require resident execution.")
+        from .hodge.resident import validate_project
+        validate_project(project, fit, metric, poles)
+        return "nonlocal"
+    if uses_tensor(project):
+        if execution != "resident":
+            raise ValueError("Project node tensors require resident execution.")
+        return "tensor"
+    if execution == "streamed":
+        if project.region.interface_method == "subpixel":
+            raise ValueError("Streamed projects require staircase sampling. Subpixel interfaces require resident grids.")
+        active = {s.material for s in project.structures if s.enabled}
+        if any(m.name in active and m.oscillators for m in project.materials):
+            raise ValueError("Streamed forward projects require nondispersive materials. Use resident execution for project ADE.")
+    return project.region.interface_method
+
+
 class Simulation:
     """Run native Yee/CPML operators on the fdtd CPU/CUDA grid backend.
 
     Coordinates, spans, wavelength and mesh use micrometres. E/H are the
-    solver's reduced fields, not calibrated V/m or A/m.
+    solver's reduced fields, not calibrated V/m or A/m. The default keeps
+    the full fields resident. With execution="streamed", the banks live
+    in host memory unless the region requests "streamed_disk", which
+    requires a scratch directory. Explicit execution="tiled" runs the
+    approximate overlapping tiles configured in region.tiling.
     """
-    def __init__(self, project: Project, *, operator="yee", fit=None, metric=None, poles=None):
+    def __init__(self, project: Project, *, operator="yee", fit=None, metric=None, poles=None,
+                 execution="resident", scratch=None):
+        if execution not in ("resident", "streamed", "tiled"):
+            raise ValueError('execution must be "resident", "streamed" or "tiled".')
         self.project = Project.model_validate(project.model_dump())
-        self.project.region.require_resident()
+        self.execution = execution
+        region = self.project.region
+        if execution == "resident" or region.memory_mode == "budgeted":
+            region.require_resident()
+        disk = execution == "streamed" and region.execution_mode == "streamed_disk"
+        if disk:
+            if not isinstance(scratch, (str, PathLike)) or not str(scratch).strip():
+                raise ValueError('Set scratch to a working directory for streamed_disk execution.')
+            scratch = Path(scratch).expanduser().resolve()
+            if scratch.exists() and not scratch.is_dir():
+                raise ValueError("scratch must be a directory.")
+        elif scratch is not None:
+            raise ValueError('scratch applies only to execution="streamed" with region.execution_mode="streamed_disk".')
+        self.scratch = scratch
         self.operator = operator
         self.fit = _operator_fit(operator, fit)
-        _check_operator_inputs(operator, metric, poles)
+        self._material = _project_material(self.project, operator, self.fit, metric, poles, execution)
         self.metric, self.poles = metric, poles
-        self._filtered = operator == "hodge" or (operator == "corrected" and not self.fit.identity)
-        if self._filtered:
-            from .hodge.resident import validate_project
-            validate_project(self.project, self.fit, metric, poles)
+        self._filtered = self._material == "nonlocal"
+        # Keep construction metadata-only. In particular, do not build the
+        # mesh or retain a second material map to notice pre-plan edits.
+        self._selection = execution, scratch, operator, self.fit
+        self._coefficients = id(metric), id(poles)
+        self._initial_hash = self.project.content_hash()
+        self._plan_snapshot = None
+
+    def _check_project(self):
+        from .plan import PlanInvalidated, check_snapshot
+        if self._selection != (self.execution, self.scratch, self.operator, self.fit):
+            raise PlanInvalidated("Simulation execution, scratch, operator or fit changed. Rebuild the simulation.")
+        if self.execution == "streamed":
+            disk = self.project.region.execution_mode == "streamed_disk"
+            if disk != (self.scratch is not None):
+                raise PlanInvalidated("Streamed storage changed. Rebuild the simulation with the intended scratch setting.")
+        project = self.project
+        if self._plan_snapshot is not None:
+            try:
+                check_snapshot(project, self._plan_snapshot, type(self).__name__)
+            except (ValueError, OverflowError) as exc:
+                # An invalid edited mesh can fail before its nodes can be
+                # compared. Never continue with the old setup in that case.
+                raise PlanInvalidated("Simulation project or mesh changed after planning. Rebuild the simulation.") from exc
+        elif self._initial_hash != project.content_hash():
+            # Before the first plan a valid edit can change the active
+            # material or geometry-dependent mesh. Bind both from that edit.
+            project = Project.model_validate(project.model_dump())
+            if self.execution == "resident" or project.region.memory_mode == "budgeted":
+                project.region.require_resident()
+        coefficients = id(self.metric), id(self.poles)
+        if project is not self.project or self._coefficients != coefficients:
+            self._material = _project_material(project, self.operator, self.fit, self.metric, self.poles,
+                                               self.execution)
+            self._filtered = self._material == "nonlocal"
+            self._coefficients = coefficients
+            self.project = project
+            self._initial_hash = project.content_hash()
+
+    def _bind_project(self):
+        if self._plan_snapshot is None:
+            from .plan import project_snapshot
+            self._plan_snapshot = project_snapshot(self.project)
 
     @cached_property
     def _project_plan(self):
@@ -729,6 +812,11 @@ class Simulation:
     @property
     def plan(self):
         """Cache the resolved plan until the external tensor coefficients change."""
+        self._check_project()
+        self._bind_project()
+        return self._resolved_plan()
+
+    def _resolved_plan(self):
         if "plan" in self.__dict__:
             return self.__dict__["plan"]
         if not self._filtered:
@@ -744,12 +832,15 @@ class Simulation:
     @plan.setter
     def plan(self, value):
         # Retain the assignment and deletion contract of the old cached_property.
+        self._check_project()
+        self._bind_project()
         self.__dict__["plan"] = value
 
     @plan.deleter
     def plan(self):
         for name in ("plan", "_filtered_plan", "_project_plan"):
             self.__dict__.pop(name, None)
+        self._plan_snapshot = None
 
     @property
     def plan_hash(self):
@@ -768,23 +859,41 @@ class Simulation:
             raise TypeError('fused_ade must be a boolean.')
         if not isinstance(monitors_only, bool):
             raise TypeError('monitors_only must be a boolean.')
+        self._check_project()
+        if self.execution != "resident":
+            if (monitors_only or fused_ade or cuda_graph is not True
+                    or type(cuda_graph_steps) is not int or cuda_graph_steps != 1):
+                raise ValueError("monitors_only, fused_ade, cuda_graph and cuda_graph_steps overrides require resident execution.")
+            # Each tiled subproblem acquires ENGINE_LOCK for its own resident
+            # solve. The composite job must never hold that lock.
+            from .execution_modes import _forward_resources, _run_forward_job
+            health = _forward_resources(self.project, self.execution)
+            self._bind_project()
+            result = _run_forward_job(self.project, self.execution, health, scratch=self.scratch,
+                                      progress=progress, cancel=cancel)
+            if progress is not None:
+                self._check_project()
+            return result
         if monitors_only:
             if progress is not None:
                 raise ValueError('Frame progress callbacks require monitors_only=False.')
             if not any(m.enabled for m in self.project.monitors):
                 raise ValueError('monitors_only requires an enabled point or field monitor.')
         with ENGINE_LOCK:
+            self._bind_project()
             old_dtype = torch.get_default_dtype()
             try:
-                return self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade)
+                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade)
+                if progress is not None:
+                    self._check_project()
+                return result
             finally:
                 fdtd.set_backend('numpy')
                 fdtd.backend.float = np.float64
                 torch.set_default_dtype(old_dtype)
 
     def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade):
-        from .tensor_project import uses_tensor
-        if uses_tensor(self.project):
+        if self._material == "tensor":
             if monitors_only or fused_ade:
                 raise ValueError('monitors_only and fused_ade do not support tensor materials.')
             from .tensor_native import run_tensor
@@ -807,7 +916,7 @@ class Simulation:
             # The same refusal as FusedYeeCUDA, before the grid is allocated.
             raise ValueError('The fused CUDA kernel currently supports real fields. Select cuda_kernel="torch" for Bloch fields.')
         from .plan import resources_copy
-        plan = self.plan
+        plan = self._resolved_plan()
         stats = resources_copy(plan)
         # Admission by the resident estimate: 75% of the free device memory and 80% of the
         # available host memory for the run's host arrays, or 80% of the available host memory

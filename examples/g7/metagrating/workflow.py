@@ -42,7 +42,7 @@ import time
 import numpy as np
 import torch
 
-from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiablePlaneSimulation, FieldMonitor, Project, Region,
+from torchfdtd import (AdjointOptions, Boundaries, BoundaryFace, DifferentiableSimulation, FieldMonitor, Project, Region,
                        Source, SpectrumSettings)
 from torchfdtd.density_layer import _overlap
 from torchfdtd.design_parameterization import DensityParameterization
@@ -425,7 +425,7 @@ class CaseEvaluator:
         self.wavelength = band_wavelengths(g, settings)
         self.frequency = C0/(self.wavelength*1e-6)
         self.project = build_project(g, mesh_um, polarization, incidence, settings, settings.evaluation_time_fs)
-        self.model = DifferentiablePlaneSimulation(self.project, AdjointOptions(checkpoints=0))
+        self.model = DifferentiableSimulation(self.project, AdjointOptions(checkpoints=0), observation="plane")
         started = _clock(self.device)
         self.reference = self.planes(np.zeros(pixel_count(g)))
         self.reference_seconds = _clock(self.device)-started
@@ -469,9 +469,10 @@ class TransmissionObjective:
         time_fs = settings.physical_time_fs
         project = build_project(g, settings.optimization_mesh_um or settings.design_mesh_um, 'TE', 'normal', settings, time_fs, monitors=('transmission',))
         self.region = project.region
-        self.model = DifferentiablePlaneSimulation(project, AdjointOptions(checkpoints=settings.checkpoints))
-        reference = DifferentiablePlaneSimulation(build_project(g, settings.optimization_mesh_um or settings.design_mesh_um, 'TE', 'normal', settings, time_fs,
-                                                                monitors=('reflection',)), AdjointOptions(checkpoints=0))
+        self.model = DifferentiableSimulation(project, AdjointOptions(checkpoints=settings.checkpoints), observation="plane")
+        bare = build_project(g, settings.optimization_mesh_um or settings.design_mesh_um, 'TE', 'normal', settings,
+                             time_fs, monitors=('reflection',))
+        reference = DifferentiableSimulation(bare, AdjointOptions(checkpoints=0), observation="plane")
         with torch.no_grad():
             planes = reference(layer_epsilon(torch.zeros(pixel_count(g), device=self.device), self.region, g), self.frequency)
         self.incident = incident(planes, self.wavelength, g, 0., 'TE')

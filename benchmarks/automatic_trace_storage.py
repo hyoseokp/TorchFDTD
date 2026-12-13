@@ -17,8 +17,7 @@ import time
 
 import torch
 import torchfdtd
-from torchfdtd import (FieldMonitor, Project, Region, ReversibleCPMLOptions,
-                      ReversibleCPMLPlaneSimulation, Source)
+from torchfdtd import DifferentiableSimulation, FieldMonitor, Project, Region, ReversibleCPMLOptions, Source
 
 
 def main():
@@ -48,7 +47,8 @@ def main():
         forward_kernel='fused_eh', adjoint_kernel='one_pass', block_size=256)
     quadrature = {'incident': (8, 8), 'detector': (8, 8)}
     def model(opts):
-        return ReversibleCPMLPlaneSimulation(project, opts, quadrature_counts=quadrature)
+        return DifferentiableSimulation(project, opts, observation='plane', gradient='reverse',
+                                        quadrature_counts=quadrature)
     generator = torch.Generator().manual_seed(20261001)
     host_material = torch.full((*region.shape, 3), 1.4)
     host_material[:, :, 14:18] += .5*torch.rand(host_material[:, :, 14:18].shape, generator=generator)
@@ -125,7 +125,7 @@ def main():
     root = Path(torchfdtd.__file__).resolve().parent
     files = ('reversible_cpml.py', 'reversible_cpml_memory.py', 'reversible_trace.py',
              'reversible_cpml_planes.py', 'reversible_cpml_kernels.py', 'reversible_cuda_fused.py',
-             'cuda_kernels.py', 'cuda_adjoint.py', 'differentiable.py')
+             'cuda_kernels.py', 'cuda_adjoint.py', 'differentiable.py', '_simulation.py', 'adjoint_run.py')
     result = dict(passed=True, scope='automatic placement, fixed complete reservations, whole solve wall time',
         package_path=str(root), torch_version=torch.__version__, device=torch.cuda.get_device_name(device),
         platform=platform.platform(), shape=list(region.shape), steps=args.steps, material_components=3,

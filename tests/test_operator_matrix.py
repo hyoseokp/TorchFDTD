@@ -11,7 +11,7 @@ import pytest
 import torch
 
 from examples.hodge import project
-from torchfdtd import Material, Simulation, Structure
+from torchfdtd import DifferentiableSimulation, Material, Simulation, Structure
 from torchfdtd.capabilities import fp64_adjoint_solver
 from torchfdtd.hodge import CUDAOptions, Lorentz, Metric
 
@@ -121,11 +121,12 @@ def _reference(op, dispersion):
     return _resident_dft(op, dispersion, x), fd
 
 
-def _planes(solver, op, dispersion, gradient, device):
+def _planes(op, dispersion, gradient, device):
     reference, fd = _reference(op, dispersion)
     opts = CUDAOptions() if gradient == "checkpoint" else CUDAOptions(
         reverse=(7, 17), graph=gradient == "graph")
-    model = solver(_sheet(device), opts, operator=op, chunk=8)
+    model = DifferentiableSimulation(_sheet(device), opts, operator=op, chunk=8,
+                                     execution="resident", gradient=gradient, observation="staggered")
     # A graph must actually be captured and replayed, not just warmed up.
     for _ in range(3 if gradient == "graph" else 1):
         x = torch.zeros_like(fd, device=device, requires_grad=True)
@@ -140,13 +141,35 @@ def _planes(solver, op, dispersion, gradient, device):
         if dispersion == "lorentz":
             resident = _resident_dft(op, dispersion, x.detach(), fused_ade=True)
             torch.testing.assert_close(resident, reference, rtol=2e-11, atol=1e-13)
-        cpu_model = solver(_sheet("cpu"), CUDAOptions(), operator=op, chunk=8)
+        cpu_model = DifferentiableSimulation(_sheet("cpu"), operator=op, chunk=8, observation="staggered")
         cpu_x = torch.zeros_like(fd, requires_grad=True)
         cpu_fields = cpu_model(**_inputs(op, dispersion, cpu_x))
         cpu_grad, = torch.autograd.grad(_loss(cpu_fields), cpu_x)
         torch.testing.assert_close(fields.cpu(), cpu_fields, rtol=2e-11, atol=1e-13)
         torch.testing.assert_close(grad.cpu(), cpu_grad, rtol=2e-10, atol=1e-13)
     return error
+
+
+def _reject_public(op, dispersion, execution, gradient, device, reason):
+    # The query sees every axis at once. The public API learns about a
+    # Lorentz tensor at evaluation, after checking the schedule itself.
+    if dispersion == "lorentz" and op != "hodge":
+        if execution != "resident" and op != "yee":
+            reason = "Nonlocal derivatives require resident"
+        elif execution != "resident" and gradient != "checkpoint":
+            reason = "use checkpoints"
+        elif execution != "resident":
+            reason = "Staggered planes require resident"
+        elif device == "cpu" and gradient != "checkpoint":
+            reason = "require CUDA"
+        else:
+            reason = "Lorentz inputs require"
+    with pytest.raises(ValueError, match=reason):
+        model = DifferentiableSimulation(_sheet(device), operator=op,
+                                         execution=execution, gradient=gradient,
+                                         observation="staggered", material="ade" if dispersion == "ade" else None)
+        if dispersion == "lorentz":
+            model(**_inputs("hodge", "lorentz", torch.zeros(3, dtype=torch.double, device=device)))
 
 
 @pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=pytest.mark.cuda)])
@@ -157,15 +180,16 @@ def test_operator_matrix(op, dispersion, execution, gradient, device, request):
     if reason:
         with pytest.raises(ValueError, match=reason):
             fp64_adjoint_solver(*args)
+        _reject_public(*args, reason)
         request.node.user_properties.append(("refusal", reason))
         return
     if device == "cuda" and not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable")
-    solver = fp64_adjoint_solver(*args)
+    assert fp64_adjoint_solver(*args) is DifferentiableSimulation
     if op == "yee" and gradient == "checkpoint":
         from operator_matrix_yee import check_yee
-        error = check_yee(execution, dispersion, gradient, device, solver=solver)
+        error = check_yee(execution, dispersion, gradient, device)
     else:
-        error = _planes(solver, op, dispersion, gradient, device)
+        error = _planes(op, dispersion, gradient, device)
     assert error <= 1e-7
     request.node.user_properties.append(("directional_error", error))

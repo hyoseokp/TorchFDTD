@@ -3,7 +3,7 @@ import hashlib,json,math
 import torch
 from .models import Project,Region,Source,FieldMonitor,BoundaryFace,Boundaries
 from .differentiable import AdjointOptions
-from .adjoint_planes import DifferentiablePlaneSimulation
+from .adjoint_planes import _DifferentiablePlaneSimulation
 from .density_layer import periodic_density_layer
 from .polarization import calibrate_plane_polarization,mix_plane_fields
 from .detector_allocation import quadrant_intensity_allocation
@@ -61,7 +61,7 @@ def periodic_layer_response(density,spec,*,mesh,steps,pml_cells=12,
         background=torch.full_like(epsilon(density),n*n)
         for component in ('Ex','Ey'):
             p=project.model_copy(deep=True);p.sources[0].component=component
-            model=DifferentiablePlaneSimulation(p,options or AdjointOptions(checkpoints=4),quadrature_counts={'incident':quadrature_counts,'detector':quadrature_counts})
+            model=_DifferentiablePlaneSimulation(p,options or AdjointOptions(checkpoints=4),quadrature_counts={'incident':quadrature_counts,'detector':quadrature_counts})
             models.append(model)
             if reference_cache is None:reference=model(background,frequency)
             else:

@@ -9,11 +9,12 @@ import json
 import math
 import numpy as np
 import torch
+from ._compat_simulation import legacy_simulation
 from .mode_ports import solve_waveguide_modes, _amplitudes, _uniform_cell_quadrature, C0
-from .adjoint_planes import DifferentiablePlaneSimulation
+from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
 from .differentiable import DifferentiableSimulation, _System
 from .injection import oneway_plan
-from .streamed import StreamedSimulation, _StreamedExecution, _reservation
+from .streamed import StreamedSimulation, _StreamedSimulation, _StreamedExecution, _reservation
 from .waveforms import source_time_signal
 
 
@@ -260,6 +261,10 @@ class _ModalStreamedSimulation(StreamedSimulation):
     plane observers; the transposes are the existing tile transposes. The
     source neighbourhood is frozen exactly as in the resident path.
     """
+    # Keep the public base of the exposed plane.model without warning on
+    # the internal construction of this specialized solver.
+    __init__ = _StreamedSimulation.__init__
+
     def _run(self,epsilon,spectral):
         launch=self.launch
         _check_launch_signatures(self.project,launch,epsilon)
@@ -282,7 +287,7 @@ class _ModalStreamedSimulation(StreamedSimulation):
         return result
 
 
-class ModeInjectedPlaneSimulation(DifferentiablePlaneSimulation):
+class _ModeInjectedPlaneSimulation(_DifferentiablePlaneSimulation):
     """Native Yee/CPML forward and adjoint with fixed modal sheets.
 
     Resident AdjointOptions use the checkpointed resident adjoint. Streamed
@@ -332,6 +337,11 @@ class ModeInjectedPlaneSimulation(DifferentiablePlaneSimulation):
                 spectral.accumulate(signals,system.observe(state)[None],step)
             return spectral.result(signals,dict(full_time_autograd=True,modal_source=True))
         return self._planes(epsilon,frequency_hz,block_size,run)
+
+
+@legacy_simulation('(project, options, observation="plane", launch=launch)')
+class ModeInjectedPlaneSimulation(_ModeInjectedPlaneSimulation, DifferentiablePlaneSimulation):
+    pass
 
 
 def modal_plane_amplitudes(plane,launch):

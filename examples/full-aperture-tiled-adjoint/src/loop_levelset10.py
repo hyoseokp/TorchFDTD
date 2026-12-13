@@ -236,7 +236,7 @@ def eps_of(q):                                                            # (pat
     eps = torch.where(sub[None, None, :, None], torch.full_like(eps, N_SIO2 ** 2), eps)
     eps = torch.where(pil[None, None, :, None], lay[:, :, None, :].expand(shape + (3,)), eps)
     return eps.contiguous()
-if "ReversibleCPMLPlaneSimulation" in globals():                         # real run: diagonal material maps (3 components)
+if "shared_model" in globals():                         # real run: diagonal material maps (3 components)
     models.clear(); EPS_BG = None
     def model_for(key):
         if key not in models:
@@ -263,7 +263,7 @@ if C4:
         g = {k: v[:, a, b] for k, v in Toct.items()}
         return {"xx": torch.where(odd, g["yy"], g["xx"]), "yy": torch.where(odd, g["xx"], g["yy"]),
                 "xy": torch.where(odd, -g["yx"], g["xy"]), "yx": torch.where(odd, -g["xy"], g["yx"])}
-if DUALPOL and "ReversibleCPMLPlaneSimulation" in globals():            # real run: Ex and Ey tiles, full Jones objective
+if DUALPOL and "shared_model" in globals():            # real run: Ex and Ey tiles, full Jones objective
     def i_tar_jones(Tfull):
         if FA_OBJECTIVE:                                                 # 2026-09-30: FA objective; the loop saves the Jones maps (FA_LAST_T), not the objective
             FA_LAST_T.clear(); FA_LAST_T.update({k: v.detach() for k, v in Tfull.items()})

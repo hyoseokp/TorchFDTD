@@ -19,8 +19,8 @@ import warnings
 import numpy as np
 import torch
 
-from torchfdtd import (AdjointOptions, DifferentiablePlaneSimulation, FieldMonitor, Project, Region, Simulation,
-                       Source, Structure, TiledPlaneSimulation, plan_tiles, propagate_plane, run_tiled, stitch_planes)
+from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Simulation,
+                       Source, Structure, plan_tiles, propagate_plane, run_tiled, stitch_planes)
 from torchfdtd.run_control import source_end_time
 from torchfdtd.solver import voxelize
 
@@ -194,8 +194,8 @@ def gradient_check(project, overlap, parameters, *, tile_um, backend, focal_um, 
     whole = plan_tiles(project, project.region.size[0], .25)
     delta = .05 if dtype == torch.float32 else 1e-3
     options = AdjointOptions(checkpoints=checkpoints)
-    tiled = TiledPlaneSimulation(project, plan, options)
-    full = DifferentiablePlaneSimulation(project, options)
+    tiled = DifferentiableSimulation(project, options, execution='tiled', tile_plan=plan)
+    full = DifferentiableSimulation(project, options, observation='plane')
     scale = 1e-28
 
     def objective(stitched):
@@ -219,9 +219,9 @@ def gradient_check(project, overlap, parameters, *, tile_um, backend, focal_um, 
         value.backward()
         gradients[label] = design.grad.detach()
         record[label + '_adjoint_seconds'] = time.perf_counter() - started
-        record[label + '_objective'] = float(value)
+        record[label + '_objective'] = float(value.detach())
         record[label + '_gradient_norm'] = float(gradients[label].norm())
-        print(f"  {label}: objective {float(value):.6e} gradient norm {record[label + '_gradient_norm']:.4e} "
+        print(f"  {label}: objective {record[label + '_objective']:.6e} gradient norm {record[label + '_gradient_norm']:.4e} "
               f"({record[label + '_adjoint_seconds']:.1f}s)", flush=True)
     record['gradient_relative_l2_tiled_vs_full'] = float((gradients['tiled'] - gradients['full']).norm() / gradients['full'].norm())
     # Inside a tile's own absorber the tile gradient has no meaning; the design cells are what an optimizer uses.

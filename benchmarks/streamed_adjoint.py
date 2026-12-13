@@ -14,8 +14,7 @@ import torch
 import torchfdtd
 
 from torchfdtd import (AdjointOptions, BoundaryFace, DifferentiableSimulation,
-                        Monitor, Project, Region, Source, StreamedAdjointOptions,
-                        StreamedSimulation)
+                        Monitor, Project, Region, Source, StreamedAdjointOptions)
 
 
 def main():
@@ -54,18 +53,22 @@ def main():
                       monitors=[Monitor(center=(.2,0,0)), Monitor(center=(0,.1,0),component='Hy')])
     options = StreamedAdjointOptions(slab_width=args.width, temporal_depth=args.depth, checkpoints=2,
                                     gpu_budget_bytes=int(args.gpu_budget_gib*1024**3))
+
+    def streamed_model(**changes):
+        return DifferentiableSimulation(project, replace(options, **changes), execution='streamed')
+
     models = {'resident':DifferentiableSimulation(project, AdjointOptions(checkpoints=2,backward_kernel='fused')),
-              'streamed':StreamedSimulation(project, options)}
+              'streamed':streamed_model()}
     if args.compare_cpu:
         models['cpu_dram']=DifferentiableSimulation(project,AdjointOptions(checkpoints=2,backward_kernel='torch'))
     if args.compare_bindings:
-        models['streamed_direct_unreused'] = StreamedSimulation(project, replace(options, reuse_tile_buffers=False))
-        models['streamed_dlpack'] = StreamedSimulation(project, replace(options, cuda_binding='dlpack', reuse_tile_buffers=False))
+        models['streamed_direct_unreused'] = streamed_model(reuse_tile_buffers=False)
+        models['streamed_dlpack'] = streamed_model(cuda_binding='dlpack', reuse_tile_buffers=False)
     if args.compare_transfers:
-        models['streamed_async'] = StreamedSimulation(project, replace(options, tile_transfers='async', tile_buffers=2))
+        models['streamed_async'] = streamed_model(tile_transfers='async', tile_buffers=2)
     if args.compare_local_checkpoints:
         for count in (1,2,4):
-            models[f'streamed_local_{count}'] = StreamedSimulation(project,replace(options,local_checkpoints=count))
+            models[f'streamed_local_{count}'] = streamed_model(local_checkpoints=count)
     records = {name:[] for name in models}
     outputs, gradients = {}, {}
 

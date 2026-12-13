@@ -24,6 +24,7 @@ import warnings
 import numpy as np
 import torch
 
+from ._compat_simulation import build_adapter, legacy_simulation
 from .adjoint_planes import COMPONENTS, DifferentiablePlaneResult, DifferentiablePlaneSimulation
 from .geometry import object_bounds
 from .models import FieldMonitor, Project, Source, Structure
@@ -573,7 +574,7 @@ def propagate_plane(stitched, distance_um, index, *, pad=2):
                    tile_planes=None)
 
 
-class TiledPlaneSimulation(torch.nn.Module):
+class _TiledPlaneSimulation(torch.nn.Module):
     """One DifferentiablePlaneSimulation per tile, stitched on the autograd graph.
 
     ``epsilon`` covers the global grid, ``(Nx, Ny, Nz)`` or with three Yee
@@ -590,7 +591,7 @@ class TiledPlaneSimulation(torch.nn.Module):
         if project.model_dump() != plan.project.model_dump():
             raise ValueError('The plan was made for a different project. Call plan_tiles again.')
         self.plan = plan
-        self.models = [DifferentiablePlaneSimulation(t.project, options) for t in plan.tiles]
+        self.models = [build_adapter(DifferentiablePlaneSimulation, t.project, options) for t in plan.tiles]
 
     def forward(self, epsilon, frequency_hz, *, blend='hard', block_size=32):
         r = self.plan.project.region
@@ -603,3 +604,8 @@ class TiledPlaneSimulation(torch.nn.Module):
                 crop = crop.narrow(a, f0, f1 - f0)
             planes.append(model(crop, frequency_hz, block_size=block_size)[self.plan.monitor_id])
         return stitch_planes(self.plan, planes, blend=blend)
+
+
+@legacy_simulation('(project, options, execution="tiled", tile_plan=plan)')
+class TiledPlaneSimulation(_TiledPlaneSimulation):
+    pass

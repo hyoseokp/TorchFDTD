@@ -15,12 +15,13 @@ import time
 
 import numpy as np
 import torch
-from torchfdtd import AdjointOptions
+from torchfdtd import AdjointOptions, DifferentiableSimulation
 from torchfdtd.adjoint_memory import _resident_reservation
 from torchfdtd.memory_profile import host_memory
 import torchfdtd.mode_network as network_module
 from torchfdtd.solver import field_axes
 from benchmarks.mode_network_refinement import make, digest, summarize
+from benchmarks.mode_network_gradient_refinement import report_modal_solves
 from benchmarks.mode_network_slab_oracle import continuum_slab, discrete_slab
 from benchmarks.provenance import git_revision
 
@@ -50,10 +51,11 @@ def run(device, output):
     prior = root/'docs/validation/mode_network_gradient_refinement_3060.json'
     prior_bytes = prior.read_bytes()
     old = json.loads(prior_bytes)
-    names = [name for name in old['source_sha256']
-             if name != 'benchmarks/mode_network_gradient_refinement.py']
-    names.append('benchmarks/mode_network_gradient_acceptance.py')
-    raw = {name: (root/name).read_bytes() for name in names}
+    # The reporting hook lives in the refinement driver. Include both it
+    # and the common dispatch code even for records predating that API.
+    names = set(old['source_sha256']) | {'benchmarks/mode_network_gradient_acceptance.py',
+        'benchmarks/mode_network_gradient_refinement.py', 'torchfdtd/_simulation.py', 'torchfdtd/adjoint_run.py'}
+    raw = {name: (root/name).read_bytes() for name in sorted(names)}
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in raw.items()}
     manifest = digest(hashes)
     snapshot = root/'.local'/'mode_network_gradient_acceptance_sources'/manifest
@@ -89,9 +91,9 @@ def run(device, output):
     wrapper = network._admit()
     planned = []
     for case, launch in zip(network._projects, network._launches):
-        plane = network_module.ModeInjectedPlaneSimulation(case, launch, options)
+        plane = DifferentiableSimulation(case, options, observation='plane', launch=launch)
         # Scalar CPU metadata carrier, no full epsilon/E/H volume allocation.
-        spectral = plane._spectral(torch.empty((), dtype=torch.float32), [299792458/1.55e-6], 32)
+        spectral = plane._driver._spectral(torch.empty((), dtype=torch.float32), [299792458/1.55e-6], 32)
         base_plan = _resident_reservation(plane.model.project, options, device, spectral)
         modal_extra = 2*launch.storage_bytes+math_prod(project.region.shape)*3*4
         planned.append(dict(base=base_plan, modal_extra_bytes=modal_extra,
@@ -131,15 +133,10 @@ def run(device, output):
     parameter = torch.tensor(.35, device=device, dtype=torch.float32, requires_grad=True)
     reports = []
     stage = ['gradient_forward']
-    original = network_module.ModeInjectedPlaneSimulation
-    class ReportingSimulation(original):
-        def forward(self, *args, **kwargs):
-            value = super().forward(*args, **kwargs)
-            reports.append(dict(stage=stage[0], direction=self.launch.direction,
-                                report=next(iter(value.values())).report))
-            return value
-    network_module.ModeInjectedPlaneSimulation = ReportingSimulation
-    try:
+    def collect(launch, report):
+        reports.append(dict(stage=stage[0], direction=launch.direction, report=report))
+
+    with report_modal_solves(collect):
         torch.cuda.synchronize(device)
         torch.cuda.reset_peak_memory_stats(device)
         started = time.perf_counter()
@@ -174,8 +171,6 @@ def run(device, output):
         descent_peaks = dict(allocated_bytes=torch.cuda.max_memory_allocated(device),
                              reserved_bytes=torch.cuda.max_memory_reserved(device))
         del changed_result
-    finally:
-        network_module.ModeInjectedPlaneSimulation = original
     discrete = derivative(lambda value: discrete_slab(.025, project.region.time_step, epsilon=value))
     continuum = derivative(lambda value: continuum_slab(epsilon=value))
     continuum_before = float(objective(continuum_slab(epsilon=2.6)))

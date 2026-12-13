@@ -23,9 +23,9 @@ import time
 
 import torch
 
-from torchfdtd import Monitor, Project, Region, Source
+from torchfdtd import DifferentiableSimulation, Monitor, Project, Region, Source
 from torchfdtd.anisotropy import _TensorSystem, _cpml_faces, cpml_face_admissible
-from torchfdtd.anisotropy_dispersive import TensorDispersiveSimulation, _TensorDispersiveSystem, _TensorPoleLayout
+from torchfdtd.anisotropy_dispersive import _TensorDispersiveSystem, _TensorPoleLayout
 
 SPEC = dict(cells=20, mesh_um=.1, pml_cells=5, steps=4000, precision='float32',
             wavelength_um=.7, pulse_fwhm_s=.5e-15, pulse_offset_s=.7e-15,
@@ -144,6 +144,12 @@ def field(region, eigenvalues, angles, varying):
     return out
 
 
+def pack_tensor_ade(p, epsilon, strength, omega0, gamma):
+    """Use the selected material's admission and normalized state for the spectral checks."""
+    model = DifferentiableSimulation(p, material='tensor_ade')
+    return model._driver._pack(epsilon, strength, omega0, gamma)
+
+
 def run_long(label, faces, eigenvalues, angles, admissible, device, pole=None):
     p = project(faces)
     varying = 'spatially varying' in label
@@ -164,7 +170,7 @@ def run_long(label, faces, eigenvalues, angles, admissible, device, pole=None):
                 strength[(slice(None),)+index] = 0
         rates = (torch.tensor([omega0], dtype=epsilon.dtype, device=device), torch.tensor([gamma], dtype=epsilon.dtype, device=device))
         try:
-            packed, layout, bound = TensorDispersiveSimulation(p)._pack(epsilon, strength, *rates)
+            packed, layout, bound = pack_tensor_ade(p, epsilon, strength, *rates)
             admitted = True
         except ValueError as error:
             if 'scalar multiple' not in str(error):
@@ -255,7 +261,7 @@ def run_dense_ade(label, eigenvalues, angles, strength_eigen, strength_angles, o
             chi = strength[None].expand((1,)+p.region.shape+(3, 3)).contiguous()
             rates = (torch.tensor([omega0], dtype=torch.float64), torch.tensor([gamma], dtype=torch.float64))
             try:
-                _, layout, bound = TensorDispersiveSimulation(p)._pack(epsilon, chi, *rates)
+                _, layout, bound = pack_tensor_ade(p, epsilon, chi, *rates)
                 admitted = True
             except ValueError as error:
                 if 'scalar multiple' not in str(error) and 'axis-aligned' not in str(error):
@@ -305,7 +311,7 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     names = ('benchmarks/tensor_cpml_stability_sweep.py', 'torchfdtd/anisotropy.py', 'torchfdtd/anisotropy_dispersive.py',
-             'torchfdtd/differentiable.py', 'torchfdtd/boundaries.py')
+             'torchfdtd/differentiable.py', 'torchfdtd/_simulation.py', 'torchfdtd/boundaries.py')
     source = {name: hashlib.sha256((root/name).read_bytes()).hexdigest() for name in names}
     torch.set_num_threads(1)
     started = time.perf_counter()

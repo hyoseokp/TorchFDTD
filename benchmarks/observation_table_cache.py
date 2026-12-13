@@ -15,10 +15,9 @@ import time
 
 import torch
 
-from torchfdtd import Project, Region, Source, FieldMonitor, ReversibleCPMLOptions
+from torchfdtd import Project, Region, Source, FieldMonitor, ReversibleCPMLOptions, DifferentiableSimulation
 from torchfdtd.cuda_adjoint import FusedAdjointCUDA
 from torchfdtd.differentiable import _System
-from torchfdtd.reversible_cpml_planes import ReversibleCPMLPlaneSimulation
 
 
 def main():
@@ -45,9 +44,11 @@ def main():
                               spectrum=dict(sampling='frequency', apodization='none'))
                   for name, z in [('incident', -.2), ('detector', .5)]])
     options = ReversibleCPMLOptions(forward_kernel='fused_eh', adjoint_kernel='one_pass', block_size=256)
-    model = ReversibleCPMLPlaneSimulation(project, options,
+    model = DifferentiableSimulation(project, options, observation='plane', gradient='reverse',
         quadrature_counts={'incident': (args.width, args.width), 'detector': (args.width, args.width)})
-    cache = model._observation_cache
+    # Only the plane driver owns the fixed observation tables.
+    driver = model._driver
+    cache = driver._observation_cache
     generator = torch.Generator().manual_seed(20260930)
     base = torch.full((*region.shape, 3), 1.4)
     base[:, :, 14:18] += .5 * torch.rand(base[:, :, 14:18].shape, generator=generator)
@@ -73,7 +74,7 @@ def main():
     _System.prepare_observations = timed(prepare_original, 'forward_map_seconds')
     FusedAdjointCUDA.observer_kernel = timed(observer_original, 'adjoint_layout_seconds')
     def run(enabled, gradient=True):
-        model._observation_cache = cache if enabled else None
+        driver._observation_cache = cache if enabled else None
         stage_times.clear()
         parameter = base.clone().requires_grad_(gradient)
         torch.cuda.synchronize(device)
@@ -124,14 +125,15 @@ def main():
     finally:
         _System.prepare_observations = prepare_original
         FusedAdjointCUDA.observer_kernel = observer_original
-        model._observation_cache = cache
+        driver._observation_cache = cache
     medians = {name: {key: statistics.median(row.get(key, 0) for row in values)
                         for key in ('forward_seconds', 'backward_seconds', 'pair_seconds',
                                     'forward_map_seconds', 'adjoint_layout_seconds')}
                for name, values in rows.items()}
     import torchfdtd
     root = Path(torchfdtd.__file__).resolve().parent
-    source_files = ('differentiable.py', 'reversible_cpml.py', 'reversible_cpml_planes.py',
+    source_files = ('differentiable.py', '_simulation.py', 'adjoint_run.py',
+                    'reversible_cpml.py', 'reversible_cpml_planes.py',
                     'cuda_adjoint.py', 'cuda_kernels.py', 'reversible_cpml_kernels.py',
                     'reversible_cuda_fused.py')
     record = dict(passed=True, scope='warmed repeated plane solves; identical numerical kernels',

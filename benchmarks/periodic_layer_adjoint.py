@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 from torchfdtd import (Project,Region,Source,FieldMonitor,BoundaryFace,Boundaries,
-    AdjointOptions,DifferentiablePlaneSimulation,periodic_density_layer,recompute_cases,
+    AdjointOptions,DifferentiableSimulation,periodic_density_layer,recompute_cases,
     calibrate_plane_polarization,mix_plane_fields,quadrant_intensity_allocation)
 from torchfdtd.solver import C0
 
@@ -38,7 +38,8 @@ def main():
         background=torch.full_like(epsilon(density),n*n)
         for component in ('Ex','Ey'):
             p=project.model_copy(deep=True);p.sources[0].component=component
-            model=DifferentiablePlaneSimulation(p,AdjointOptions(checkpoints=4),quadrature_counts={'incident':(24,24),'detector':(24,24)})
+            model=DifferentiableSimulation(p,AdjointOptions(checkpoints=4),observation="plane",
+                                            quadrature_counts={'incident':(24,24),'detector':(24,24)})
             models.append(model);refs.append(model(background,frequency));print(component+' reference complete',flush=True)
         pvec=density.new_tensor([math.cos(theta)*math.cos(phi),math.cos(theta)*math.sin(phi)])
         svec=density.new_tensor([-math.sin(phi),math.cos(phi)])

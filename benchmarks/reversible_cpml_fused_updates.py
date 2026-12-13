@@ -22,11 +22,16 @@ sys.path.insert(0, str(ROOT))
 import numpy as np
 import torch
 from torchfdtd import (Project, Region, Source, FieldMonitor, SpectrumSettings,
-    Boundaries, BoundaryFace, ReversibleCPMLPlaneSimulation, ReversibleCPMLOptions)
+    Boundaries, BoundaryFace, DifferentiableSimulation, ReversibleCPMLOptions)
 
 PITCH, H, MESH, PMLC, Z0, QPC = .29, .7, .02, 12, .35, 2
 ZM, N_SIN, N_SIO2 = H+.5, 2., 1.444
 LAM_NM = [420, 450, 470, 510, 540, 570, 600, 635, 670]
+
+def _recorded_plane(project, options, counts):
+    return DifferentiableSimulation(project, options, gradient='reverse',
+                                    observation='plane', quadrature_counts=counts)
+
 
 def build_tile(core=16.0, over=1.2, steps=1200, trace="device", diagonal=True, gpu_gib=10.0, device="cuda", pol="Ex", launch_modes=None):
     """Public-API tile solver for a core x core um tile with `over` um margins (monitor: whole 0.29 um cells, centred)."""
@@ -50,7 +55,8 @@ def build_tile(core=16.0, over=1.2, steps=1200, trace="device", diagonal=True, g
     sub = torch.tensor(zc < 0.0); pil = torch.tensor((zc >= 0.0) & (zc < H))
     adj = ReversibleCPMLOptions(trace_storage=trace, trace_transfers="async" if trace == "cpu" and device == "cuda" else "sync", trace_chunk_steps=32,
                                 resident_budget_bytes=int(gpu_gib * 1024 ** 3), host_budget_bytes=int(110 * 1024 ** 3))
-    model = ReversibleCPMLPlaneSimulation(p, adj, quadrature_counts={"xy": (ncell * QPC, ncell * QPC)})
+    counts = {"xy": (ncell * QPC, ncell * QPC)}
+    model = _recorded_plane(p, adj, counts)
     freq = torch.tensor(sorted(299792458.0 / (l * 1e-9) for l in LAM_NM), dtype=torch.float32)
     comps = 3 if diagonal else 1
     if launch_modes is not None:
@@ -58,8 +64,7 @@ def build_tile(core=16.0, over=1.2, steps=1200, trace="device", diagonal=True, g
         for mode in launch_modes:
             options = replace(adj, interior_z=(indices[0], indices[-1]),
                 diagnostic_chunk_elements=1 << 24, **MODES[mode])
-            planner = ReversibleCPMLPlaneSimulation(p, options,
-                quadrature_counts={"xy": (ncell * QPC, ncell * QPC)})
+            planner = _recorded_plane(p, options, counts)
             planner.plan(freq, device=device, material_components=comps)
     sub, pil = sub.to(device), pil.to(device)
     def eps_of(q):                                                      # q: (nx, ny) scalar or (nx, ny, 3) diagonal fill in [0, 1]
@@ -70,7 +75,8 @@ def build_tile(core=16.0, over=1.2, steps=1200, trace="device", diagonal=True, g
         lay = (1.0 + q * (N_SIN ** 2 - 1.0))[:, :, None].expand(full)
         return torch.where(m, lay, eps).contiguous()
     eps_bg = eps_of(torch.zeros(shape[:2] + ((3,) if diagonal else ()), device=device)).detach()
-    return dict(project=p, model=model, qc={"xy": (ncell * QPC, ncell * QPC)}, adj_options=adj, shape=shape, pil=pil, sub=sub, eps_of=eps_of, eps_bg=eps_bg, freq=freq, device=device,
+    return dict(project=p, model=model, qc=counts, adj_options=adj, shape=shape, pil=pil, sub=sub,
+                eps_of=eps_of, eps_bg=eps_bg, freq=freq, device=device,
                 diagonal=diagonal, comps=comps, steps=steps, trace=trace, core=core, over=over, cells=math.prod(shape))
 
 
@@ -101,7 +107,7 @@ MODES = {
 
 
 def run(tile, design, options):
-    model = ReversibleCPMLPlaneSimulation(tile['project'], options, quadrature_counts=tile['qc'])
+    model = _recorded_plane(tile['project'], options, tile['qc'])
     leaf = design.detach().clone().requires_grad_()
     frequency = tile['freq'].to(tile['device'])
     torch.cuda.synchronize()
@@ -146,10 +152,11 @@ def profile_kernels(tile, design_value, options):
     """
     from torchfdtd.reversible_cpml import _recorded_system
     from torchfdtd.reversible_cpml_kernels import InteriorReconstruction
-    model = ReversibleCPMLPlaneSimulation(tile['project'], options, quadrature_counts=tile['qc'])
+    # Kernel timing needs the same prepared interpolation map as the public solve.
+    plane = _recorded_plane(tile['project'], options, tile['qc'])._driver
     material = tile['eps_of'](design_value)
-    project, interval = model.model._snapshot()
-    spectral = model._spectral(material, tile['freq'].to(tile['device']), 32)
+    project, interval = plane.model._snapshot()
+    spectral = plane._spectral(material, tile['freq'].to(tile['device']), 32)
     report = {}
     system = _recorded_system(material, project, spectral, options, report)
     cells = math.prod(tile['shape'])
@@ -237,7 +244,8 @@ def benchmark(args):
     medians = {mode: {metric: statistics.median(row[metric] for row in rows) for metric in metrics}
                for mode, rows in samples.items()}
     kernels = {mode: profile_kernels(tile, design_value, options[mode]) for mode in modes}
-    files = ['torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
+    files = ['torchfdtd/differentiable.py', 'torchfdtd/_simulation.py', 'torchfdtd/reversible_cpml_planes.py',
+             'torchfdtd/reversible_cpml.py', 'torchfdtd/reversible_cpml_kernels.py',
              'torchfdtd/reversible_cuda_fused.py', 'torchfdtd/reversible_cuda_tuning.py',
              'torchfdtd/cuda_kernels.py', 'torchfdtd/cuda_adjoint.py', 'torchfdtd/recorded_observations.py',
              'torchfdtd/reversible_cpml_memory.py', 'benchmarks/reversible_cpml_fused_updates.py']

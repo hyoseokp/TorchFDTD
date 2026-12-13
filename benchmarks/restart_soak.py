@@ -40,7 +40,7 @@ import numpy as np
 import psutil
 import torch
 
-from torchfdtd import Project, Region, Source, Monitor, RunControl, StreamedSimulation, StreamedAdjointOptions
+from torchfdtd import Project, Region, Source, Monitor, RunControl, DifferentiableSimulation, StreamedAdjointOptions
 from torchfdtd import spacetime, streamed_restart
 from torchfdtd.design_checkpoint import DesignCheckpoint
 from torchfdtd.design_parameterization import DensityParameterization
@@ -140,7 +140,7 @@ def long_forward(steps, depth, every, growth_limit, warmup_steps, root, process)
     spacetime.SlabBlockOperator.forward = forward
     streamed_restart.RestartJournal = SamplingJournal
     try:
-        result = StreamedSimulation(project, settings)(epsilon)
+        result = DifferentiableSimulation(project, settings, execution='streamed')(epsilon)
     finally:
         spacetime.SlabBlockOperator.forward = original_forward
         streamed_restart.RestartJournal = SamplingJournal.__mro__[1]
@@ -172,7 +172,8 @@ def repeated_runs(runs, steps, depth, every, root, process, warmup_runs):
     gradients = []
     for run in range(1, runs+1):
         journal = root / f'run-{run}'
-        result = StreamedSimulation(project, options(journal, depth=depth, every=every))(epsilon)
+        settings = options(journal, depth=depth, every=every)
+        result = DifferentiableSimulation(project, settings, execution='streamed')(epsilon)
         gradient, = torch.autograd.grad(result.signals.square().sum(), epsilon)
         gradients.append(gradient.detach().clone())
         assert result.report['restart_state'] == 'completed'
@@ -191,7 +192,7 @@ def optimization(updates, steps, depth, every, root, process, warmup_updates):
                                     boundary='truncate', beta=1., eta=.5, dtype=torch.float32)
     optimizer = torch.optim.Adam(param.parameters(), lr=.02, foreach=False)
     base = options(None, depth=depth, every=every)
-    model = StreamedSimulation(project, base)
+    model = DifferentiableSimulation(project, base, execution='streamed')
     checkpoint = DesignCheckpoint(root / 'checkpoint', model.plan, options=base)
     torch.manual_seed(3)
     history = []
@@ -203,7 +204,8 @@ def optimization(updates, steps, depth, every, root, process, warmup_updates):
         density = param()
         epsilon = (1+density)[:, :, None].contiguous()
         journal = root / f'iteration-{k}'
-        result = StreamedSimulation(project, replace(base, restart_directory=str(journal)))(epsilon)
+        settings = replace(base, restart_directory=str(journal))
+        result = DifferentiableSimulation(project, settings, execution='streamed')(epsilon)
         objective = result.signals.square().sum()
         optimizer.zero_grad(set_to_none=True)
         objective.backward()

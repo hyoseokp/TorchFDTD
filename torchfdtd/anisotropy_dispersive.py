@@ -22,8 +22,9 @@ import math
 
 import torch
 
-from .anisotropy import (TensorConstitutive, TensorDielectricSimulation, _TensorSystem, _cpml_faces,
-                         cpml_face_admissible)
+from ._compat_simulation import legacy_simulation
+from .anisotropy import (TensorConstitutive, TensorDielectricSimulation, _TensorDielectricSimulation,
+                         _TensorSystem, _cpml_faces, cpml_face_admissible)
 from .differentiable import DifferentiableResult, _FDTD, _Checkpoints
 
 
@@ -213,7 +214,7 @@ class _TensorDispersiveSystem(_TensorSystem):
         return (old_bar, h_bar+contribution, *psi_bar, previous_p_bar, previous_q_bar), gradient
 
 
-class TensorDispersiveSimulation(TensorDielectricSimulation):
+class _TensorDispersiveSimulation(_TensorDielectricSimulation):
     """Checkpointed derivatives of node epsilon_inf and tensor Lorentz/Drude poles.
 
     ``model(epsilon_inf, strength, omega0, gamma)``: epsilon_inf has shape
@@ -393,3 +394,8 @@ class TensorDispersiveSimulation(TensorDielectricSimulation):
             state = system.reference_step(state, step, parameters)
             signals.append(system.observe(state))
         return torch.stack(signals)
+
+
+@legacy_simulation('(project, options, material="tensor_ade")(epsilon_inf, ade=(strength, omega0, gamma))')
+class TensorDispersiveSimulation(_TensorDispersiveSimulation, TensorDielectricSimulation):
+    pass

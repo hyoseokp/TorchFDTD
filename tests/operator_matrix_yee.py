@@ -6,7 +6,7 @@ and overlapping tile crops, against the native project forward solver.
 """
 import torch
 
-from torchfdtd import (AdjointOptions, DifferentiableSimulation, DispersiveSimulation,
+from torchfdtd import (AdjointOptions, DifferentiableSimulation,
                        Material, Simulation, StreamedAdjointOptions, Structure,
                        plan_tiles, run_tiled)
 from torchfdtd.solver import voxelize
@@ -48,27 +48,28 @@ def _case(execution, dispersion):
 
 def _arguments(epsilon, rates=None):
     if rates is None:
-        return (epsilon,)
-    return epsilon, rates[:1] * 1e30, rates[1] * 1e15, rates[2] * 1e15
+        return dict(epsilon=epsilon)
+    return dict(epsilon=epsilon, ade=(rates[:1] * 1e30, rates[1] * 1e15, rates[2] * 1e15))
 
 
-def _check_device(solver, execution, project, values, reference, device):
+def _check_device(execution, project, values, reference, device):
     p = project.model_copy(deep=True)
     p.region.backend = device
     p.region.cuda_kernel = 'fused' if device == 'cuda' else 'torch'
     if execution == 'streamed':
         options = StreamedAdjointOptions(device=device, slab_width=6, temporal_depth=4,
                                          checkpoints=2, local_checkpoints=1)
-        model = solver(p, options)
     else:
         options = AdjointOptions(checkpoints=2, backward_kernel=p.region.cuda_kernel)
-        model = solver(p, _tile_plan(p), options) if execution == 'tiled' else solver(p, options)
+    material = 'ade' if len(values) == 2 else None
+    model = DifferentiableSimulation(p, options, operator='yee', execution=execution, material=material,
+                                     gradient="checkpoint", tile_plan=_tile_plan(p) if execution == 'tiled' else None)
 
     def evaluate(epsilon, rates=None):
         if execution == 'tiled':
             result = model(epsilon, p.monitors[0].spectrum.custom_frequencies_hz)
             return result.fields / p.region.time_step, [tile.report for tile in result.tile_planes]
-        result = model(*_arguments(epsilon, rates))
+        result = model(**_arguments(epsilon, rates))
         return result.signals, [result.report]
 
     # A streamed solve keeps its full input and output tensors on the host.
@@ -83,8 +84,8 @@ def _check_device(solver, execution, project, values, reference, device):
     if device == 'cpu' and execution != 'tiled':
         # Full-time autograd checks each entry, including the separate ADE
         # strength, resonance and damping gradients in the mixed direction.
-        oracle = DispersiveSimulation if len(inputs) == 2 else DifferentiableSimulation
-        signals = oracle(p).reference(*_arguments(*inputs))
+        oracle = DifferentiableSimulation(p, material=material)
+        signals = oracle.reference(**_arguments(*inputs))
         expected = torch.autograd.grad(signals.abs().square().sum(), inputs)
         torch.testing.assert_close(gradients, expected, rtol=2e-10, atol=2e-12)
 
@@ -106,13 +107,13 @@ def _check_device(solver, execution, project, values, reference, device):
     return (output.detach().cpu(), *(g.cpu() for g in gradients)), error
 
 
-def check_yee(execution, dispersion, gradient, device, solver):
+def check_yee(execution, dispersion, gradient, device):
     """Compare FP64 output, directional derivative and every CPU/CUDA gradient."""
     assert gradient == 'checkpoint'
     case = _case(execution, dispersion)
-    cpu, error = _check_device(solver, execution, *case, 'cpu')
+    cpu, error = _check_device(execution, *case, 'cpu')
     if device == 'cuda':
-        cuda, cuda_error = _check_device(solver, execution, *case, 'cuda')
+        cuda, cuda_error = _check_device(execution, *case, 'cuda')
         torch.testing.assert_close(cuda, cpu, rtol=2e-10, atol=2e-12)
         error = max(error, cuda_error)
     return error

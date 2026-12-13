@@ -7,7 +7,7 @@ import math
 import torch
 
 from .reversible_cpml import ReversibleCPMLOptions
-from .reversible_cpml_planes import ReversibleCPMLPlaneSimulation
+from .reversible_cpml_planes import _ReversibleCPMLPlaneSimulation as ReversibleCPMLPlaneSimulation
 
 
 def _background(value):

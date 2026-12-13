@@ -9,6 +9,7 @@ import time
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .boundaries import BoundaryDescription, material_shape
 from .differentiable import DifferentiableResult, DifferentiableSimulation, _System, _split
 from .spacetime import SlabBlockOperator
@@ -549,7 +550,7 @@ def _backward(ctx, signal_bar, epsilon, project, options, report):
     return gradient
 
 
-class StreamedSimulation(DifferentiableSimulation):
+class _StreamedSimulation(DifferentiableSimulation):
     """First-order epsilon-to-signal operation with host or file-backed state.
 
     Geometry tensors and outputs reside on CPU. CUDA receives one extended slab
@@ -559,6 +560,7 @@ class StreamedSimulation(DifferentiableSimulation):
     """
     def __init__(self, project, options=None, *, cancel=None):
         super().__init__(project)
+        self._route = replace(self._route, execution="streamed")
         self.streaming_options = options or StreamedAdjointOptions()
         if cancel is not None and not callable(getattr(cancel, 'is_set', None)):
             raise ValueError('cancel must be an event with an is_set() method, such as threading.Event.')
@@ -610,3 +612,8 @@ class StreamedSimulation(DifferentiableSimulation):
         if spectral is not None:return spectral.result(signals,report)
         return DifferentiableResult(signals, region.time_step,
                                     tuple(m.component for m in self.project.monitors if m.enabled), report)
+
+
+@legacy_simulation('(project, options, execution="streamed")')
+class StreamedSimulation(_StreamedSimulation):
+    pass

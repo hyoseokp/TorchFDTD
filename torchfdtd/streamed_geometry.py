@@ -9,13 +9,14 @@ import math
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .differentiable import DifferentiableResult, _System
 from .differentiable_geometry import DifferentiableSolid, _as_tensor, _evaluate, _tensors
 from .memory_profile import host_memory
 from .solver import field_axes
 from .spacetime import SlabBlockOperator
-from .streamed import StreamedSimulation, _Streamed, _StreamedExecution, _reservation
-from .adjoint_planes import DifferentiablePlaneSimulation
+from .streamed import StreamedSimulation, _StreamedSimulation, _Streamed, _StreamedExecution, _reservation
+from .adjoint_planes import DifferentiablePlaneSimulation, _DifferentiablePlaneSimulation
 
 
 @dataclass(frozen=True)
@@ -204,7 +205,7 @@ class _GeometryExecution(_StreamedExecution):
         return reservation
 
 
-class StreamedGeometrySimulation(StreamedSimulation):
+class _StreamedGeometrySimulation(_StreamedSimulation):
     """Stream analytic shape parameters directly through the FDTD transpose.
 
     No global epsilon or epsilon-gradient array is allocated. Field-bank storage
@@ -266,13 +267,18 @@ class StreamedGeometrySimulation(StreamedSimulation):
             tuple(m.component for m in self.project.monitors if m.enabled), report)
 
 
-class StreamedGeometryPlaneSimulation(DifferentiablePlaneSimulation):
+@legacy_simulation('(project, options, execution="streamed", material="geometry")')
+class StreamedGeometrySimulation(_StreamedGeometrySimulation, StreamedSimulation):
+    pass
+
+
+class _StreamedGeometryPlaneSimulation(_DifferentiablePlaneSimulation):
     """Collocated spectral planes and normalized flux from bounded geometry.
 
     Uses the existing plane interpolation and real flux VJP. Fixed plane layout
     storage is charged in addition to material and solver workspace admission.
     """
-    _streamed_model_type = StreamedGeometrySimulation
+    _streamed_model_type = _StreamedGeometrySimulation
 
     def __init__(self, project, options=None, *, quadrature_counts=None):
         from .streamed import StreamedAdjointOptions
@@ -288,6 +294,11 @@ class StreamedGeometryPlaneSimulation(DifferentiablePlaneSimulation):
         self.model._validate_geometry(geometry)
         return self._planes(geometry.parameters, frequency_hz, block_size,
                             lambda spectral: self.model._run(geometry, spectral))
+
+
+@legacy_simulation('(project, options, execution="streamed", material="geometry", observation="plane")')
+class StreamedGeometryPlaneSimulation(_StreamedGeometryPlaneSimulation, DifferentiablePlaneSimulation):
+    pass
 
 
 def _plane_construction_preflight(project, options, quadrature_counts):

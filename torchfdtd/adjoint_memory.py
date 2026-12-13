@@ -264,8 +264,8 @@ def estimate_adjoint_memory(project, options=None, *, device='cpu', parameter_sh
     if not isinstance(options,AdjointOptions):raise ValueError('Resident planning requires AdjointOptions.')
     model_type=DifferentiableSimulation
     if parameter_shapes is not None:
-        from .dispersive_adjoint import DispersiveSimulation
-        model_type=DispersiveSimulation
+        from .dispersive_adjoint import _DispersiveSimulation
+        model_type=_DispersiveSimulation
     # Constructors validate the supported physics and observations without
     # creating fields. Do not admit a plane as if it were one point sample.
     model=model_type(project,options)

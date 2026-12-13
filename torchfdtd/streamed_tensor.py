@@ -13,13 +13,14 @@ from dataclasses import dataclass
 
 import torch
 
+from ._compat_simulation import legacy_simulation
 from .anisotropy import TensorConstitutive, _TensorSystem, _TensorValidation, _pec_faces
 from .boundaries import BoundaryDescription
 from .cuda_memory import cuda_budget_limit
 from .differentiable import DifferentiableResult
 from .memory_profile import host_memory
 from .spacetime import SlabBlockOperator
-from .streamed import StreamedSimulation, StreamedAdjointOptions, _Streamed, _StreamedExecution, _reservation
+from .streamed import StreamedSimulation, _StreamedSimulation, StreamedAdjointOptions, _Streamed, _StreamedExecution, _reservation
 
 
 def _tensor_reservation(project, epsilon, options, spectral=None):
@@ -127,7 +128,7 @@ class _TensorExecution(_StreamedExecution):
         return _tensor_reservation(project, value, options, spectral)
 
 
-class StreamedTensorSimulation(_TensorValidation, StreamedSimulation):
+class _StreamedTensorSimulation(_TensorValidation, _StreamedSimulation):
     """Streamed first-order derivatives of node-sampled full permittivity tensors.
 
     Same input contract as TensorDielectricSimulation with cpml_material='tensor'
@@ -179,3 +180,8 @@ class StreamedTensorSimulation(_TensorValidation, StreamedSimulation):
             return spectral.result(signals, report)
         return DifferentiableResult(signals, region.time_step,
                                     tuple(m.component for m in self.project.monitors if m.enabled), report)
+
+
+@legacy_simulation('(project, options, execution="streamed", material="tensor")')
+class StreamedTensorSimulation(_StreamedTensorSimulation, StreamedSimulation):
+    pass

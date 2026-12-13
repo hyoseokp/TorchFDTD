@@ -9,6 +9,7 @@ import torch
 from torch.nn.functional import pad
 from torch.utils.checkpoint import checkpoint
 
+from ..adjoint_run import single_use
 from ..boundaries import BoundaryDescription
 from ..solver import C0
 from .options import CUDAOptions
@@ -176,6 +177,16 @@ class _PlaneSchedule:
         poles: Lorentz | None = None,
         cuda: CUDAOptions | None = None,
     ):
+        if self.engine == "cuda":
+            # Check every evaluation, including when reusing a captured graph.
+            fixed = (self.wave, self.taper, self.dft, *self.cpml, self.grid.dx, self.grid.courant,
+                     *self.grid.wavelengths)
+            if metric is not None:
+                fixed += (metric.index,)
+            if poles is not None:
+                fixed += (*poles.m, *(v for row in poles.coefficients for v in row))
+            if any(isinstance(v, torch.Tensor) and v.requires_grad for v in fixed):
+                raise ValueError("The CUDA adjoint differentiates materials only. Keep the drive and schedule fixed.")
         if (epsilon is None) == (metric is None):
             raise ValueError("Specify exactly one of epsilon or metric")
         if metric is None:
@@ -203,6 +214,10 @@ class _PlaneSchedule:
                 options.apply(cy)
                 if poles is not None:
                     check_poles(self.grid, scales, pairs, poles, upper, backend=cy)
+                if options.strips > 1:
+                    from .strips import run_local_strips
+                    return run_local_strips(cy, scales, pairs, None if poles is None else poles.weights,
+                                            self.polarization, options)
                 return run_planes(
                     cy,
                     *scales,
@@ -215,9 +230,9 @@ class _PlaneSchedule:
                     active=options.active,
                     W=None if poles is None else poles.weights,
                 )
-        if cuda is not None:
+        if cuda is not None and cuda != CUDAOptions():
             raise ValueError("CUDA options require engine='cuda'")
-        return self._solve(scales, pairs, poles)
+        return single_use(self._solve(scales, pairs, poles))
 
     def schedule(self):
         """Expose the fixed samples and CPML tables for low-level kernel experiments.

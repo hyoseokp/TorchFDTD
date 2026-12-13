@@ -22,6 +22,7 @@ from .boundaries import (BoundaryDescription, CURL_TERMS, reject_pml_dispersion,
                          material_shape)
 from .models import Project
 from .plan import check_snapshot, project_snapshot
+from .adjoint_run import binomial_reverse, drain, forward_steps
 from .solver import field_axes, index_at, _operator_fit, _check_operator_inputs
 
 
@@ -584,18 +585,12 @@ class _FDTD(torch.autograd.Function):
         ctx.system,ctx.options,ctx.report=system,options,report
         ctx.spectral=spectral
         system.zero()
-        signals=system.grid.E.new_empty((system.region.steps,len(system.monitors))) if spectral is None else spectral.zeros()
-        samples=None if spectral is None else system.grid.E.new_empty((spectral.block_size,len(system.monitors)))
-        started=time.perf_counter()
-        for step in range(system.region.steps):
-            system.advance(step,step+1)
-            values=system.observe(system.state())
-            if spectral is None:signals[step]=values
-            else:
-                local=step%spectral.block_size
-                samples[local]=values
-                if local+1==spectral.block_size or step+1==system.region.steps:
-                    spectral.accumulate(signals,samples[:local+1],step-local)
+        from .reversible_cpml import PointObservations
+        observations = PointObservations(system, spectral)
+        started = time.perf_counter()
+        drain(forward_steps(0, system.region.steps, lambda n, _: system.advance(n, n+1),
+                            observe=observations))
+        signals = observations.signals
         if epsilon.is_cuda:torch.cuda.synchronize(epsilon.device)
         report['forward_seconds']=time.perf_counter()-started
         return signals
@@ -627,52 +622,29 @@ class _FDTD(torch.autograd.Function):
             system.advance(start,end)
             report['replayed_steps']+=end-start
 
-        spectral_start=-1
-        spectral_seed=None
-        def reverse(start,end,key,slots):
-            nonlocal adjoint,spectral_start,spectral_seed
-            # The left recursion is a loop. Only the right branch consumes a
-            # checkpoint slot, so Python call depth never grows with duration.
-            while end>start:
-                if end-start==1 or slots==0:
-                    for step in range(end-1,start-1,-1):
-                        replay(key,start,step)
-                        if step>start:checkpoints.prefetch(key)
-                        if ctx.spectral is None:
-                            seed=signal_bar[step]
-                            observation_index=None
-                        else:
-                            begin=(step//ctx.spectral.block_size)*ctx.spectral.block_size
-                            if begin!=spectral_start:
-                                spectral_seed=ctx.spectral.transpose(signal_bar,begin,min(begin+ctx.spectral.block_size,system.region.steps))
-                                spectral_start=begin
-                                if fused:fused.signal_bar[:len(spectral_seed)].copy_(spectral_seed)
-                            observation_index=step-begin
-                            seed=spectral_seed[observation_index]
-                        if fused:
-                            fused.step(step,observation_index=observation_index)
-                        elif hasattr(system,"transpose_accumulate"):
-                            adjoint=system.transpose_accumulate(system.state(),adjoint,seed,gradient,step)
-                        else:
-                            adjoint,part=system.transpose_step(system.state(),adjoint,seed)
-                            gradient.add_(part)
-                    return
-                middle=start+_split(end-start,slots)
-                replay(key,start,middle)
-                saved=checkpoints.save()
-                try:reverse(middle,end,saved,slots-1)
-                finally:checkpoints.drop(saved)
-                end=middle
+        from .reversible_cpml import PointSeeds
+        seeds = PointSeeds(signal_bar, ctx.spectral, system.region.steps,
+                           buffer=fused.signal_bar if fused is not None and ctx.spectral is not None else None)
+
+        def transpose(step, frame, row):
+            nonlocal adjoint
+            if fused is not None:
+                fused.step(step, observation_index=row)
+                return
+            seed = seeds.buffer[step if row is None else row]
+            if hasattr(system, "transpose_accumulate"):
+                adjoint = system.transpose_accumulate(system.state(), adjoint, seed, gradient, step)
+            else:
+                adjoint, part = system.transpose_step(system.state(), adjoint, seed)
+                gradient.add_(part)
 
         try:
-            reverse(0,system.region.steps,None,options.checkpoints)
+            drain(binomial_reverse(0, system.region.steps, None, options.checkpoints, split=_split,
+                                   checkpoints=checkpoints, replay=replay, transpose=transpose, seeds=seeds))
             if fused is not None and hasattr(fused,'finalize'):fused.finalize(report)
             if epsilon.is_cuda:torch.cuda.synchronize(epsilon.device)
             report['backward_seconds']=time.perf_counter()-started
         finally:
-            # Break the recursive closure cycle so solver buffers do not wait
-            # for cyclic GC after the caller releases its result graph.
-            reverse=None
             checkpoints.close()
         return gradient,None,None,None,None
 
@@ -689,12 +661,13 @@ class DifferentiableSimulation(torch.nn.Module):
     signals or spectra. Each rank must then compute the same objective; its
     backward returns the gradient of its owned rows (torch transpose).
 
-    With operator="corrected" or "hodge", a HodgeGrid and wave fix a plane
+    For all three operators, a HodgeGrid and wave fix a plane
     experiment. Pass three staggered epsilon tensors to the module, or a
     Metric and optional Lorentz poles with "hodge". The returned raw complex
     DFT has shape (batch, frequency, 2, ny, nx). An identity corrected
     fit keeps this tensor contract on both a Project and a HodgeGrid.
-    Select operator="yee" for the point-signal adjoint.
+    CUDAOptions selects the common plane schedule on a Project. With
+    operator="yee" and no plane schedule the original point API is used.
     """
     _explicit_dispersive_parameters = False
 
@@ -703,27 +676,36 @@ class DifferentiableSimulation(torch.nn.Module):
         super().__init__()
         self.operator = operator
         self.fit = _operator_fit(operator, fit)
-        self._planes = None
-        if operator != "yee":
-            from .hodge import HodgeGrid
-            if options is not None or decomposition is not None:
-                raise ValueError("Use chunk and CUDAOptions for nonlocal plane gradients.")
+        self._planes = self._plane_options = None
+        plane = operator != "yee" or not isinstance(project, Project)
+        if plane or (options is not None and not isinstance(options, AdjointOptions)):
+            from .hodge import CUDAOptions, HodgeGrid
+            plane = plane or isinstance(options, CUDAOptions)
+            if plane and (decomposition is not None or
+                          (options is not None and not isinstance(options, CUDAOptions))):
+                raise ValueError("Use chunk and CUDAOptions for staggered plane gradients.")
+            self._plane_options = options if plane else None
             if isinstance(project, HodgeGrid):
                 from .hodge.simulation import _PlaneSchedule
                 if fit is not None and fit != project.fit:
                     raise ValueError("Set the Fit on HodgeGrid only.")
+                if operator == "yee":
+                    project = replace(project, fit=project.fit.local())
                 self.fit = project.fit
                 self.project = None
                 self._planes = _PlaneSchedule(project, wave, polarization=polarization, taper=taper,
                                               chunk=chunk, engine=engine)
                 return
         if not isinstance(project, Project):
-            raise TypeError('Expected a Project, or a HodgeGrid with operator="corrected" or "hodge".')
+            raise TypeError("Expected a Project or HodgeGrid.")
         if wave is not None or polarization != "x" or taper is not None or engine != "torch":
             raise ValueError("A Project supplies the source, taper and backend. Use HodgeGrid for a custom wave.")
         self.project = Project.model_validate(project.model_dump())
-        if operator != "yee":
+        if plane:
             from .hodge.project import project_schedule
+            if operator == "yee":
+                from .hodge import GENERAL
+                self.fit = GENERAL.local(self.project.region.rectangular_courant)
             self._planes = project_schedule(self.project, self.fit, chunk)
             self._plan_snapshot = project_snapshot(self.project)
             return
@@ -773,9 +755,9 @@ class DifferentiableSimulation(torch.nn.Module):
         return self._run(epsilon,spectral)
 
     def schedule(self):
-        """Read-only drive, quadrature and CPML samples for a nonlocal plane solve."""
+        """Read-only drive, quadrature and CPML samples for a staggered plane solve."""
         if self._planes is None:
-            raise ValueError("schedule() requires a nonlocal plane operator.")
+            raise ValueError("schedule() requires a staggered plane operator.")
         return self._planes.schedule()
 
     def forward(self, epsilon=None, *, metric=None, poles=None, cuda=None):
@@ -789,7 +771,10 @@ class DifferentiableSimulation(torch.nn.Module):
                 elif (self.project.region.background_index != 1 or
                       any(s.enabled for s in self.project.structures)):
                     raise ValueError("Use an empty vacuum project for external material tensors.")
-            return self._planes.apply(epsilon=epsilon, metric=metric, poles=poles, cuda=cuda)
+            if cuda is not None and self._plane_options is not None:
+                raise ValueError("Specify the plane schedule once, at construction or at evaluation.")
+            return self._planes.apply(epsilon=epsilon, metric=metric, poles=poles,
+                                      cuda=self._plane_options if cuda is None else cuda)
         if cuda is not None:
             raise ValueError("Use AdjointOptions for Yee gradients.")
         return self._run(epsilon,None)

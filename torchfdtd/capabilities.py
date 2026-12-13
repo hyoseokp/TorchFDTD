@@ -908,10 +908,8 @@ def fp64_adjoint_solver(operator, dispersion, execution, gradient, device):
     if operator != "yee" and dispersion == "ade":
         raise ValueError("Project ADE derivatives are unavailable for a nonlocal filter.")
     if gradient != "checkpoint":
-        if operator == "yee":
-            if gradient == "graph":
-                raise ValueError("Yee CUDA graphs currently support forward runs only.")
-            raise ValueError("Recorded Yee gradients currently require FP32.")
+        if dispersion == "ade":
+            raise ValueError("Recorded project ADE gradients currently require FP32.")
         if device != "cuda":
             raise ValueError("Plane reconstruction and graph replay require CUDA.")
 

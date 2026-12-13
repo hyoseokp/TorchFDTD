@@ -122,6 +122,8 @@ models = {}; MODELS_BY_GEOM = {}                                          # 2026
 def shared_model(p, counts, components, options=None):                    #  whose local project is identical (same monitor offset/size) share one model
     import hashlib as _hl
     options = ADJ if options is None else options
+    if "b200_kernels" in globals():
+        options = b200_kernels.solver_options(options)
     h = _hl.sha256(f"{json.dumps(p.model_dump(mode='json'), sort_keys=True)}|{counts}|{components}|{options!r}".encode()).hexdigest()
     if h not in MODELS_BY_GEOM:
         t0 = time.time()

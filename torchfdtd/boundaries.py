@@ -517,7 +517,7 @@ class YeeGrid(fdtd.Grid):
     constitutive = None
 
     def update_E(self):
-        prepared = [state.prepare(self.E) for state in self.material_states]
+        prepared = [(state, *state.prepare(self.E)) for state in self.material_states if not state.post_source]
         curl=self.curl(self.H,False)
         if self.constitutive is not None:
             self.constitutive(curl, False)
@@ -531,7 +531,7 @@ class YeeGrid(fdtd.Grid):
             for box, value in slabs:
                 self.E[box] = value
         if getattr(self,'subpixel',None) is not None:self.subpixel.add(curl)
-        for state, (old, response) in zip(self.material_states, prepared):
+        for state, old, response in prepared:
             state.correct(self.E, old, response)
 
     def update_H(self):

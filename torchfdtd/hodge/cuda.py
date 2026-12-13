@@ -1,10 +1,9 @@
 # Adapted from hyoseokp/SPLG-FDTD at 6a75cfc, MIT. See _kernels.py for the notice.
-"""CUDA staggered Maxwell updates with shared-memory constitutive tiles.
+"""Staggered Maxwell updates with fixed per-plan curl storage.
 
-The electric and magnetic half steps each compute the local incidence,
-update only their own CPML slots and apply the material before returning
-to global memory. A checkpoint replay can request an electric curl for
-the coefficient VJP. Ordinary propagation has no volume curl workspace.
+FP32 planes with CPML or fitted corrections stage each curl once.
+Other planes and the field transposes use shared tiles. Both forward
+layouts use the same incidence, sources and observation sequence.
 """
 
 from __future__ import annotations
@@ -50,8 +49,77 @@ def plane_inputs(t):
     return x.sqrt(), y.sqrt(), z.sqrt(), xy.contiguous(), None
 
 
+class _TiledFields(dict):
+    """The time state owns its storage policy. Snapshots copy physical arrays only."""
+
+    __slots__ = ()
+    kernels = ("tile_e", "tile_h")
+
+    @property
+    def workspace_bytes(self):
+        return 0
+
+    def electric(self, cy, batch, dt, slots, S, XY, OD, current, interval, drive, g, q):
+        cy._launch_tile(
+            "tile_e", batch, dt, self["Ex"], self["Ey"], self["Ez"], self["Hx"], self["Hy"], self["Hz"],
+            *slots, cy.be, cy.ae, cy.e_rows, *S, XY, OD, cy.wk, *current, cy.wm, *interval,
+            *drive, *((None,)*3 if g is None else g), *q,
+        )
+
+    def magnetic(self, cy, batch, dt, slots, wn):
+        cy._launch_tile(
+            "tile_h", batch, dt, self["Hx"], self["Hy"], self["Hz"],
+            self["Ex"], self["Ey"], self["Ez"], *slots, cy.bh, cy.ah, cy.h_rows, wn,
+        )
+
+
+class _StagedFields(_TiledFields):
+    """Reuse the same memory for the two different curl staggerings."""
+
+    __slots__ = ("g", "c")
+    kernels = ("stage_e", "update_e", "stage_h", "update_h")
+
+    def __init__(self, **fields):
+        super().__init__(fields)
+        b, p, y, x = self["Ex"].shape
+        workspace = self["Ex"].new_empty((b*(3*p-1), y, x))
+
+        def views(keys):
+            sizes = [self[k].shape[1]*b for k in keys]
+            return tuple(v.view_as(self[k]) for v, k in zip(workspace[:sum(sizes)].split(sizes), keys))
+
+        self.g = views(("Ex", "Ey", "Ez"))
+        self.c = views(("Hx", "Hy", "Hz"))
+
+    @property
+    def workspace_bytes(self):
+        return sum(v.nbytes for v in self.g)
+
+    def electric(self, cy, batch, dt, slots, S, XY, OD, current, interval, drive, g, q):
+        g = self.g if g is None else g
+        cy._launch("stage_e", batch, cy.g.nz+1, cy.nx, self["Hx"], self["Hy"], self["Hz"],
+                   *slots, cy.be, cy.ae, cy.e_rows, *g, *current, cy.wm, *interval)
+        cy._launch("update_e", batch, cy.g.nz+1, cy.nx, dt, self["Ex"], self["Ey"], self["Ez"],
+                   *S, XY, OD, cy.wk, *g, *interval, *drive, *q)
+
+    def magnetic(self, cy, batch, dt, slots, wn):
+        cy._launch("stage_h", batch, cy.g.nz+1, cy.nx, self["Ex"], self["Ey"], self["Ez"],
+                   *slots, cy.bh, cy.ah, cy.h_rows, *self.c)
+        cy._launch("update_h", batch, cy.g.nz+1, cy.nx, dt, self["Hx"], self["Hy"], self["Hz"],
+                   *self.c, wn)
+
+
+def _field_layout(dtype, k0, n0, has_cpml):
+    """Decide once from fixed stencil and boundary data, before state allocation."""
+    if dtype == torch.float32 and (has_cpml or any(k0) or any(n0)):
+        return _StagedFields
+    return _TiledFields
+
+
 class CudaYee:
     """Holds the fixed problem data (grid, CPML, source, DFT, stencils) for one coarse configuration."""
+
+    _fields = _TiledFields
 
     def __init__(self, sim, k0, n0, chunk=32):
         cp = prepare_cuda_kernels()
@@ -118,6 +186,8 @@ class CudaYee:
         self.wave = sim.wave.to(self.dtype).cpu().numpy().astype(np.float64)
         self.dft = sim.dft.to(self.dtype).contiguous()  # (steps, F, 2)
         self.open_cpml = getattr(self.g, "open_cpml", False)
+        self._fields = _field_layout(self.dtype, () if k0 is None else k0, () if n0 is None else n0,
+                                     bool(self.ne or self.nh))
         self.k = self._kernels(self.open_cpml)
         self._stream, self._stream_ptr = None, None
         self.nq, self.ade_coef, self.wm = 0, None, None
@@ -127,7 +197,15 @@ class CudaYee:
 
     def _kernels(self, open_cpml):
         module = _module(self.dtype, open_cpml=open_cpml)
-        return {n: module.get_function(n) for n in _KERNELS}
+        entries = {n: module.get_function(n) for n in _KERNELS}
+        if self._fields is _StagedFields:
+            # Preserve the split FP32 register caps. FE2 is uncapped on the 5080.
+            caps = {"stage_e": 40, "update_h": 40, "update_e": 48}
+            if torch.cuda.get_device_name(self.dev) == "NVIDIA GeForce RTX 5080":
+                caps.pop("update_e")
+            for n in self._fields.kernels:
+                entries[n] = _module(self.dtype, open_cpml=open_cpml, cap=caps.get(n)).get_function(n)
+        return entries
 
     mirror_halo = mirror_halo
 
@@ -247,8 +325,8 @@ class CudaYee:
     def new_state(self, B):
         P, N = self.g.nz + 1, self.nx
         z = lambda p: torch.zeros((B, p, self.ny, N), device=self.dev, dtype=self.dtype)
-        st = dict(Ex=z(P), Ey=z(P), Ez=z(P-1), Hx=z(P-1), Hy=z(P-1), Hz=z(P),
-                  **self.boundary_state(B))
+        st = self._fields(Ex=z(P), Ey=z(P), Ez=z(P-1), Hx=z(P-1), Hy=z(P-1), Hz=z(P),
+                          **self.boundary_state(B))
         if self.nq:
             zq = lambda p: torch.zeros((B, self.nq, p, self.ny, N), device=self.dev, dtype=self.dtype)
             st.update(
@@ -269,17 +347,14 @@ class CudaYee:
         return self.active if self.active is not None else (0, P - 1)
 
     def e_half_gen(self, st, n, S, XY, OD, W, g, dt, src, km, acc, pol, *, cpml=True, q=None):
-        """Fused E half step. Only retained curls for a VJP need an exchange."""
+        """Electric half step. Only retained curls for a VJP need an exchange."""
         batch = st["Ex"].shape[0]
         slots = self.cpml_slots(st, "e", n) if cpml else (None,)*4
         current = (st["JSX"], st["JSY"], st["JSZ"]) if W is not None else (None,)*3
-        self._launch_tile(
-            "tile_e", batch, dt, st["Ex"], st["Ey"], st["Ez"], st["Hx"], st["Hy"], st["Hz"],
-            *slots, self.be, self.ae, self.e_rows, *S, XY, OD, self.wk, *current, self.wm,
-            *self.planes(self.g.nz+1), self.g.spec["k_src"], int(pol == "y"), src, km,
-            0 if km < 0 else self.dft.shape[1], self.dft[n], acc,
-            *((None,)*3 if g is None else g), *((None,)*3 if q is None else q),
-        )
+        drive = (self.g.spec["k_src"], int(pol == "y"), src, km,
+                 0 if km < 0 else self.dft.shape[1], self.dft[n], acc)
+        st.electric(self, batch, dt, slots, S, XY, OD, current, self.planes(self.g.nz+1),
+                    drive, g, (None,)*3 if q is None else q)
         if g is not None:
             yield "g", g
         yield "E", (st["Ex"], st["Ey"], st["Ez"])
@@ -290,11 +365,7 @@ class CudaYee:
 
     def h_half(self, st, n, dt, *, cpml=True, curl_only=False):
         slots = self.cpml_slots(st, "h", n) if cpml else (None,)*4
-        self._launch_tile(
-            "tile_h", st["Ex"].shape[0], dt, st["Hx"], st["Hy"], st["Hz"],
-            st["Ex"], st["Ey"], st["Ez"], *slots, self.bh, self.ah, self.h_rows,
-            None if curl_only else self.wn,
-        )
+        st.magnetic(self, st["Ex"].shape[0], dt, slots, None if curl_only else self.wn)
 
     def step_gen(self, st, n, S, XY, pol, acc, keep_g=None, OD=None, W=None):
         dt = float(self.g.courant)

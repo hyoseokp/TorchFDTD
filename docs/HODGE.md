@@ -377,11 +377,29 @@ It must include nonzero O and W plus the two-plane M radius for W, and O
 must vanish on plane lo, whose octants couple to the z half-edge below it.
 Use checkpoints for gradients throughout the domain.
 
-Each CUDA plane update and its field transpose launch one tile kernel
-per half step. The post-source pole update remains a separate operation
-because it needs the new electric field. A block uses 16×6×6 threads
-in FP32 (up to 48,000 bytes of shared memory) or 8×4×4 in FP64
-(up to 36,864 bytes).
+The CUDA plan fixes the forward storage layout before it allocates any
+field state. There is no per-step choice of kernels in Python.
+
+| Calculation | Forward layout |
+| --- | --- |
+| Real fused nonlocal resident project, including spatial weights | Shared tile |
+| Staggered FP32 plane with any active CPML row or a nonzero K₀ or N₀ correction | Staged curl |
+| Staggered FP32 plane with local K₀ and N₀ and no active CPML rows | Shared tile |
+| Staggered FP64 plane | Shared tile |
+
+The staging rule follows the [3060 measurements](validation/tiles-rtx3060.md).
+In the FP32 filtered and absorbing plane runs, writing each curl once
+avoids repeating the halo calculation in adjacent blocks. The staged
+layout reuses **one** workspace of 3P−1 planes per batch element for both
+staggerings, where P = nz + 1. This scratch space is excluded from all
+snapshots. The tiled layout has no global curl workspace. Both layouts
+share the same incidence, CPML recurrence, filter coefficients, pair
+couplings, source and DFT updates. The post-source pole update needs the
+new electric field and remains a separate operation.
+
+Plane field transposes use one shared tile kernel per half step in both
+layouts. A tile uses 16×6×6 threads in FP32 (up to 48,000 bytes of shared
+memory) or 8×4×4 in FP64 (up to 36,864 bytes).
 The inner tile holds three components with two halo cells per side.
 A scalar scratch tile with four halo cells covers nested stencils.
 Once the current has been filtered, its storage holds the three inner
@@ -391,8 +409,7 @@ For each current component the load barrier also checks the complete
 tile, including the four-cell halo. An all-zero component needs no
 current filter. The adjoint still evaluates derivatives at zero
 weight. A local diagonal update reads only each thread's own curl.
-Propagation needs no volume-sized curl workspace. During the backward
-pass, chunk replay retains the electric driving field for material
+During the backward pass, chunk replay retains the electric driving field for material
 gradients. Pole transposes can also require a three-component temporary.
 
 For P = nz + 1 and e, h active node and half-plane CPML counts, a
@@ -450,8 +467,7 @@ target grid size and uses deterministic coefficients.
 
 [RTX 3060 results for the shared tiles](validation/tiles-rtx3060.md)
 include the step times, peak allocation, long PEC run and cross-revision
-comparison of 104 output and derivative arrays. The weighted plane runs
-used less memory and took longer on that GPU.
+comparison of 104 output and derivative arrays.
 
 ### Earlier split-kernel measurements
 

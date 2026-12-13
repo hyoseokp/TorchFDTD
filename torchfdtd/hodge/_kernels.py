@@ -60,12 +60,17 @@ template <int AX, class Read> __device__ __forceinline__ REAL stencil_sum(REAL s
 
 _SRC = _STENCIL_SUM + _TILE + _PLANE_PAIRS + _WEIGHTED_ADE + _WEIGHTED_TRANSPOSE + r"""
 #define IDX(b,k,j,i) ((((long long)(b)*Kp + (k))*NY + (j))*N + (i))
-__device__ __forceinline__ int wrap(int a, int n) { return a < 0 ? a + n : (a >= n ? a - n : a); }
 // Stencil accessors at a linear index (the centre plus an offset).
 struct ArrA { const REAL* u;
     __device__ __forceinline__ REAL operator()(long long id) const { return u[id]; } };
-struct ProdA { const REAL* u; const REAL* s;         // u = s g formed on the fly (no stored u)
-    __device__ __forceinline__ REAL operator()(long long id) const { return s[id] * u[id]; } };
+struct ProdA {
+    const REAL* u;
+    const REAL* s;
+    bool separate;
+    __device__ __forceinline__ REAL operator()(long long id) const {
+        return separate ? rounded_product(s[id],u[id]) : s[id]*u[id];
+    }
+};
 // Point (dk, dj, di) of a stencil centred at c0 = (k, j, i): lateral offsets ox / oy wrapped once per call, zero
 // outside the planes [0, Kp) (d* compile-time constants after unrolling).
 template <class A> __device__ __forceinline__ REAL spt(const A& u, long long c0, int k, int Kp, int PS, const int* oy, const int* ox,
@@ -234,11 +239,13 @@ _KERNELS = _TILED_KERNELS + _RESTRICTED + ("hgat", "hsct", "zout")
 _MOD = {}
 
 
-def _module(dtype, *, open_cpml=False):
+def _module(dtype, *, open_cpml=False, cap=None):
     cp = prepare_cuda_kernels()
-    key = (torch.cuda.current_device(), str(dtype), open_cpml)
+    key = (torch.cuda.current_device(), str(dtype), open_cpml, cap)
     if key not in _MOD:
         real = "double" if dtype == torch.float64 else "float"
         opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}")
+        if cap is not None:
+            opts += (f"--maxrregcount={cap}",)
         _MOD[key] = cp.RawModule(code=_SRC.replace("REAL", real), options=opts)
     return _MOD[key]

@@ -103,10 +103,24 @@ then verify the objectives or run two optimization steps on one GPU.
 
 ```bash
 python tools/check_solver.py                # CPU fields and material gradients on one small tile
-python tools/check_solver.py --device cuda  # CUDA kernels and both device and pinned host trace storage
+python tools/check_solver.py --device cuda  # Current settings with device and pinned host traces
+python tools/check_solver.py --device cuda --all-kernels
 python tools/check_objectives.py            # CPU objectives and gradients on random pupil maps
-bash smoke.sh e2                   # one GPU: the case's code path on a 6 um test lens, 2 steps
+bash smoke.sh e2                            # Two steps on a 6 um test lens with one GPU
 ```
+
+With `FF_B200_KERNELS=1`, `FF_B200_FUSED_EH=1` requests the native fused E/H update.
+The solver chooses marching when the tile fits and gather otherwise. Set
+`FF_B200_FUSED_EH=naive` to force gather. `FF_B200_FUSED_ADJ=1` requests the native
+one-pass field adjoint. Both settings default to 0. Selecting them before planning
+reserves the extra field buffers and lets the monitors follow each buffer swap.
+
+The `--all-kernels` check compares split, marching and gather updates with both
+adjoint methods. It reports the methods used and verifies that a Bloch phase
+selects the split fallback. On CPU the check exercises the fallback for every
+CUDA-only request. The field comparison requires exact equality. The FP32
+material gradient must agree with the full reconstruction to relative L2 error
+below 1e-4.
 
 ## Source data of the figures and tables
 

@@ -450,56 +450,26 @@ def _scale(system, mat):
 
 
 def _forward(rho, background, project, options, interval, material, report, spectral, recorded):
+    from .reversible_cpml import _recorded_pass, _require_finite
     mat = DensityMaterial(rho, background, project, interval, material)
     system = _system(project, rho, mat, spectral, options, report)
-    steps = project.region.steps
-    periodic = report['periodic']
-    transport = None
-    archive = None
-    if recorded and not periodic:
-        shape = (steps, 2, *project.region.shape[:2], 2)
-        if options.trace_transfers == 'async':
-            from .reversible_trace import AsyncBoundaryTrace
-            transport = AsyncBoundaryTrace(shape, rho.device, chunk_steps=report['trace_chunk_steps'])
-            archive = transport.archive
-        else:
-            archive = torch.empty(shape, dtype=rho.dtype,
-                device=rho.device if options.trace_storage == 'device' else torch.device('cpu'))
-    block = steps if spectral is None else spectral.block_size
-    samples = rho.new_empty((block, len(system.monitors)))
-    signals = samples if spectral is None else spectral.zeros()
-    maximum = norm = 0.0
-    start = time.perf_counter()
-    try:
-        for step in range(steps):
-            frame = (None if archive is None else transport.frame(step) if transport is not None else archive[step])
-            _advance(system, mat, step, frame)
-            if transport is not None:
-                transport.commit(step)
-            row = step % block
-            samples[row] = system.observe(system.state())
-            if spectral is not None and (row+1 == block or step+1 == steps):
-                spectral.accumulate(signals, samples[:row+1], step-row)
-            if recorded and ((step+1) % 64 == 0 or step+1 == steps):
-                peak, total = _scale(system, mat)
-                maximum, norm = max(maximum, peak), max(norm, total)
-        if transport is not None:
-            transport.finish()
-        from .reversible_cpml import _require_finite
-        _require_finite(signals, 'Lorentz observations became nonfinite.', 65536)
+
+    def advance(step, frame):
+        _advance(system, mat, step, frame)
+
+    def scale():
+        return _scale(system, mat)
+
+    with _recorded_pass(system, spectral, report, advance, trace=recorded and not report['periodic'],
+                        scale=scale if recorded else None) as (obs, archive, transport, sampled):
+        _require_finite(obs.signals, 'Lorentz observations became nonfinite.', 65536)
         _require_finite(mat.state, 'Lorentz pole state became nonfinite.', 65536)
         if archive is not None:
             _require_finite(archive, 'Lorentz boundary trace became nonfinite.', 65536)
-    except BaseException as error:
-        if transport is not None:
-            transport.__exit__(type(error), error, error.__traceback__)
-        raise
-    report.update(forward_seconds=time.perf_counter()-start,
-        sampled_forward_peak=maximum, sampled_forward_l2=norm,
-        backward_calls=0, checkpoint_replays=0, observation_history_retained=spectral is None,
-        boundary_pole_state='implicit zero outside the confined density interval',
-        pole_terminal_required=True, forward_only=not recorded)
-    return signals, system, mat, archive, transport, (maximum, norm)
+        report.update(sampled_forward_peak=sampled[0], sampled_forward_l2=sampled[1],
+                      boundary_pole_state='implicit zero outside the confined density interval',
+                      pole_terminal_required=True, forward_only=not recorded)
+        return obs.signals, system, mat, archive, transport, sampled
 
 
 class _RecordedLorentz(torch.autograd.Function):
@@ -563,27 +533,9 @@ class _RecordedLorentz(torch.autograd.Function):
             else:
                 inverse = CPUReconstruction(system, mat, gradient, seed, periodic=report['periodic'])
             archive = archives[0] if ctx.has_archive else None
-            staging = (rho.new_empty(archive.shape[1:]) if archive is not None
-                and ctx.transport is None and archive.device != rho.device else None)
-            from contextlib import nullcontext
-            reader = ctx.transport.reverse() if ctx.transport is not None else nullcontext(archive)
-            current, blocks = -1, 0
+            from .reversible_cpml import _recorded_reverse, _require_finite
             start = time.perf_counter()
-            with reader as frames:
-                for step in range(system.region.steps-1, -1, -1):
-                    frame = None if archive is None else frames[step]
-                    if staging is not None:
-                        staging.copy_(frame)
-                        frame = staging
-                    if spectral is None:
-                        inverse.step(step, frame)
-                    else:
-                        begin = step//spectral.block_size*spectral.block_size
-                        if begin != current:
-                            value = spectral.transpose(signal_bar, begin, min(begin+spectral.block_size, system.region.steps))
-                            seed[:len(value)].copy_(value)
-                            current, blocks = begin, blocks+1
-                        inverse.step(step, frame, observation_index=step-begin)
+            blocks = _recorded_reverse(system, inverse, signal_bar, spectral, seed, archive, ctx.transport)
             residual_peak, residual_norm = _scale(system, mat)
             peak, norm = ctx.scale
             relative_peak = residual_peak/peak if peak else (0.0 if residual_peak == 0 else math.inf)
@@ -594,7 +546,6 @@ class _RecordedLorentz(torch.autograd.Function):
                 seconds=time.perf_counter()-start)
             if max(relative_peak, relative_norm) > ctx.options.reconstruction_tolerance:
                 raise RuntimeError('Lorentz reconstruction drift exceeds the declared tolerance. Use checkpointed DispersiveSimulation.')
-            from .reversible_cpml import _require_finite
             _require_finite(gradient, 'Lorentz density gradient became nonfinite.', 65536)
             result = mat.reduce_gradient(gradient, rho)
             report['backward_calls'] += 1

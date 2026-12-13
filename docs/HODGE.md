@@ -207,14 +207,15 @@ corresponding incident-only calculation. The sign is exp(+iωt), starting at
 t = dt. Use `engine="cuda"` with FP32 or FP64 CUDA tensors and CuPy for the
 fused path. `engine="torch"` works on CPU and CUDA. Engine selection is explicit.
 
-The tensor adjoint still observes a raw plane. A `HodgeGrid` fixes its
-sample times and wavelengths. Alternatively,
-`DifferentiableSimulation(project, operator="hodge")` can bind that schedule
-from a fixed uniform 3D project with periodic xy, matching z PEC or CPML
-(κ = 1), one soft Ex/Ey sheet and one node-aligned xy field plane.
-Its output contains the two staggered electric components without spatial
-interpolation. Use `Simulation` for the general project features in the
-table above. Use `DifferentiableSimulation` for batches and material gradients.
+A `HodgeGrid` and `wave` select staggered plane observations for all
+three operators. Yee sets both polynomial corrections to zero on the
+same grid. Alternatively pass `CUDAOptions()` to
+`DifferentiableSimulation(project, options, operator=...)` to request the
+plane schedule explicitly. This binds a fixed uniform 3D project with
+periodic xy, matching z PEC or CPML (κ = 1), one soft Ex/Ey sheet and
+one node-aligned xy field plane. The output contains two staggered
+electric components without spatial interpolation. The original
+`DifferentiableSimulation(project)` call uses the Yee point-signal API.
 
 ### CPML and the zero-coefficient control
 
@@ -298,6 +299,32 @@ the PyTorch path for differentiable drives or tapers.
 
 ### Storage and parallelism
 
+The resident checkpoint and recorded solvers share forward ordering,
+descending observations, DFT block regeneration and boundary transport.
+Staggered planes use the same time driver with a different record layout
+and field transpose. The tensor run owns a single adjoint tape. Run a
+fresh forward pass before each backward, even if PyTorch retained the
+graph. Legacy point and recorded interfaces preserve multiple seeds.
+
+```python
+from torchfdtd import DifferentiableSimulation
+from torchfdtd.hodge import CUDAOptions
+
+# g, wave and edges from the example above. Choose any of the three operators.
+model = DifferentiableSimulation(g, operator="yee", wave=wave.cuda(), engine="cuda")
+inputs = tuple(e.detach().cuda().requires_grad_() for e in edges)
+schedule = CUDAOptions(reverse="auto", trace="auto", segments=2, strips=2)
+field = model(inputs, cuda=schedule)
+```
+
+A strip owns at least two y rows. The count must divide ny. `strips=2`
+splits one device into two logical strips, each with its own state and
+intermediate exchanges. Use the low-level communicator for multiple GPUs.
+Graph replay requires one strip, one segment and a device record. A
+pending gradient keeps its graph lease until consumption or release.
+An overlapping solve uses an independent eager record. CUDA differentiates
+materials only. Waveform, taper and calibration gradients are rejected.
+
 The default uses chunk recomputation with a full-domain gradient. Pick
 `chunk` to balance snapshots against per-chunk work. No field history at
 every time step is required. For an interior design only, pass
@@ -325,8 +352,9 @@ The curl reaches one plane beyond the radius-two stencil. Save six field
 components on three planes per side per step, i.e. 36 B nx ny scalar
 entries per step. Reinsert tangential/normal samples at their own time
 levels. Never run the absorbing recurrence backward. `trace="cpu"` streams
-through two pinned transfer blocks, `"auto"` chooses device or host based
-on free memory. Segmentation recomputes each segment from a snapshot and
+through two reusable pinned transfer blocks. For the plane schedule
+`"auto"` chooses device storage only below 40% of physically free
+device memory. Segmentation recomputes each segment from a snapshot and
 reduces the temporal extent of the record. Graph replay requires one
 device segment. The first call warms up, the next captures, and a pending
 gradient keeps its own record. Check reverse drift against checkpoint

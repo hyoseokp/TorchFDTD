@@ -16,7 +16,7 @@ def _project(x):
 
 def _cuda_products(backend, scales, pairs, poles):
     """Reuse the production stencil kernels in the *lossless* spectral problem."""
-    from .cuda import _check
+    from .cuda import _TiledFields, _check
 
     cy = copy(backend)
     cy.active = None
@@ -32,7 +32,7 @@ def _cuda_products(backend, scales, pairs, poles):
     def apply(h, j):
         # Both products use the production incidence with no CPML or DFT.
         e = tuple(torch.zeros_like(x) for x in s)
-        st = dict(zip(("Hx", "Hy", "Hz", "JSX", "JSY", "JSZ", "Ex", "Ey", "Ez"), (*h, *j, *e)))
+        st = _TiledFields(zip(("Hx", "Hy", "Hz", "JSX", "JSY", "JSZ", "Ex", "Ey", "Ez"), (*h, *j, *e)))
         cy.e_half(st, 0, s, None, o, poles.weights, None, 1.0, 0.0, -1, None, "x", cpml=False)
         c = tuple(torch.zeros_like(x) for x in h)
         st.update(zip(("Hx", "Hy", "Hz"), c))

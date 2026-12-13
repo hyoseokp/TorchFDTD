@@ -271,7 +271,7 @@ next electric curl. The sum is checked for finiteness and does not add a
 second contribution to the diagnostic norm. Captured steps reset those
 same storage addresses. Use `fused_ade=True` with the real fused CUDA
 kernel to combine the pole update, the filtered drive and current sum.
-On a mirror grid Torch supplies the reflected drive to the fused update.
+The fused post-source drive uses the same mirror taps as the current.
 
 The time discretization is part of the input contract. Project poles
 store `Q = dt dP/dt` and solve the trapezoidal correction before injecting
@@ -287,11 +287,15 @@ the complete output and seven input gradients at symmetric CPML, and
 both precisions of a project ADE case before consolidation. Run
 `python -m benchmarks.operator_timing --output timing.json` on an idle
 CUDA device to measure setup-independent bulk and lens-size field loops.
-Use the same script with `--without-fused-weights` for revisions before
-this option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
+For pre-tile comparisons use the script at `fc1972e`. Add
+`--without-fused-weights` when testing earlier revisions without the
+spatial fusion option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
 two oscillator weights, with the extent of a 10 µm diameter, 3.84 µm
 stack on a 60 nm grid with 2 µm lateral margins. It measures solver
 throughput and does not load a network or evaluate a design objective.
+
+[RTX 3060 spatial-pole measurements](validation/spatial-ade-rtx3060.md)
+compare the project and staggered schedules before and after the ADE change.
 
 An octant tensor has shape (B,nz+1,8,6,ny,nx). The six coefficients are
 xx, yy, zz, xy, xz, yz of a symmetric inverse tensor. Bits 0, 1 and 2
@@ -373,15 +377,39 @@ It must include nonzero O and W plus the two-plane M radius for W, and O
 must vanish on plane lo, whose octants couple to the z half-edge below it.
 Use checkpoints for gradients throughout the domain.
 
-Each CUDA plane update and its field transpose launch one tile kernel
-per half step. The post-source pole update remains a separate operation
-because it needs the new electric field. A block uses 8×8×8 threads
-in FP32 (up to 37,120 bytes of shared memory) or 8×4×4 in FP64
-(up to 36,864 bytes).
+The CUDA plan fixes the forward storage layout before it allocates any
+field state. There is no per-step choice of kernels in Python.
+
+| Calculation | Forward layout |
+| --- | --- |
+| Real fused nonlocal resident project, including spatial weights | Shared tile |
+| Staggered FP32 plane with any active CPML row or a nonzero K₀ or N₀ correction | Staged curl |
+| Staggered FP32 plane with local K₀ and N₀ and no active CPML rows | Shared tile |
+| Staggered FP64 plane | Shared tile |
+
+The staging rule follows the [3060 measurements](validation/tiles-rtx3060.md).
+In the FP32 filtered and absorbing plane runs, writing each curl once
+avoids repeating the halo calculation in adjacent blocks. The staged
+layout reuses **one** workspace of 3P−1 planes per batch element for both
+staggerings, where P = nz + 1. This scratch space is excluded from all
+snapshots. The tiled layout has no global curl workspace. Both layouts
+share the same incidence, CPML recurrence, filter coefficients, pair
+couplings, source and DFT updates. The post-source pole update needs the
+new electric field and remains a separate operation.
+
+Plane field transposes use one shared tile kernel per half step in both
+layouts. A tile uses 16×6×6 threads in FP32 (up to 48,000 bytes of shared
+memory) or 8×4×4 in FP64 (up to 36,864 bytes).
 The inner tile holds three components with two halo cells per side.
 A scalar scratch tile with four halo cells covers nested stencils.
-Propagation needs no volume-sized curl workspace. During the backward
-pass, chunk replay retains the electric driving field for material
+Once the current has been filtered, its storage holds the three inner
+scales. Retaining the scales separately from the curl preserves the
+order of multiplication and addition during reverse reconstruction.
+For each current component the load barrier also checks the complete
+tile, including the four-cell halo. An all-zero component needs no
+current filter. The adjoint still evaluates derivatives at zero
+weight. A local diagonal update reads only each thread's own curl.
+During the backward pass, chunk replay retains the electric driving field for material
 gradients. Pole transposes can also require a three-component temporary.
 
 For P = nz + 1 and e, h active node and half-plane CPML counts, a
@@ -436,6 +464,10 @@ benchmark times preallocated CUDA graph replays. The resident benchmark
 uses the result's time loop, which includes sources and monitor updates.
 Compare like schedules across revisions. The synthetic lens has the
 target grid size and uses deterministic coefficients.
+
+[RTX 3060 results for both layouts](validation/tiles-rtx3060.md)
+include the step times, peak allocation, long PEC run and cross-revision
+comparison of 104 output and derivative arrays.
 
 ### Earlier split-kernel measurements
 

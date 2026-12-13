@@ -11,21 +11,19 @@ from ._tile import _TILE, tile_shape
 from .stencils import weights
 
 
-def _filter_header(shape, wrap, real):
-    """Use the same coordinate map and polynomial for the post-source ADE drive."""
-    return (_STENCIL_SUM + _TILE + _cell_index(shape, wrap) + r"""
+def _filter_header(shape, wrap, real, mirrors=()):
+    """Apply M to the injected E field with the same staggered extension as J."""
+    return (_STENCIL_SUM + _TILE + _cell_index(shape, wrap) + _mirror_map(mirrors) + r"""
 __device__ __forceinline__ REAL resident_filter(
-        const REAL* field, const REAL* scale, const REAL* w, int i, int c) {
+        const REAL* field, const REAL* w, int i, int c) {
     const int px = i / (NY*NZ), py = (i / NZ) % NY, pz = i % NZ;
     auto sample = [&](int dx, int dy, int dz) -> REAL {
         int x = px + dx, y = py + dy, z = pz + dz;
+        const int sign = reflect_tap(x, y, z, c, false);
         const int cell = cell_index(x, y, z);
-        if (cell < 0) return (REAL)0;
-        const int j = 3*cell + c;
-        return scale ? scale[j] * field[j] : field[j];
+        return cell < 0 || !sign ? (REAL)0 : sign * field[3*cell+c];
     };
-    const REAL value = tile_filter(c, sample, w);
-    return scale ? value * scale[3*i+c] : value;
+    return tile_filter(c, sample, w);
 }
 """).replace("REAL", real)
 
@@ -96,19 +94,19 @@ _TILE_START = r"""
 _CURRENT = r"""
     #pragma unroll
     for (int c = 0; c < 3; ++c) {
-        for (int t = lane; t < OC; t += THREADS) {
-            int x = x0 + t/(OX*OY)-4, y = y0 + (t/OX)%OY-4, z = z0 + t%OX-4;
+        auto current_at = [&](int lz, int ly, int lx) -> REAL {
+            int x = x0+lx, y = y0+ly, z = z0+lz;
             const int sign = reflect_tap(x, y, z, c, false);
             const int i = cell_index(x, y, z);
-            tile.v[t] = i < 0 || !sign ? (REAL)0 : sign * current[3*i+c];
-        }
-        __syncthreads();
+            return i < 0 || !sign ? (REAL)0 : sign * current[3*i+c];
+        };
+        const bool live = load_current_tile(tile, current_at);
         for (int t = lane; t < IC; t += THREADS) {
             const int lx = t/(IX*IY)-2, ly = (t/IX)%IY-2, lz = t%IX-2;
             auto sample = [&](int dx, int dy, int dz) {
                 return tile.v[outer(lz+dz, ly+dy, lx+dx)];
             };
-            tile.g[c][t] = tile_filter(c, sample, wm);
+            tile.g[c][t] = live ? tile_filter(c, sample, wm) : (REAL)0;
         }
         __syncthreads();
     }
@@ -148,7 +146,6 @@ class FilteredCUDA(FusedYeeCUDA):
     def __init__(self, grid):
         op = grid.constitutive
         op.kernel = "fused_tile"
-        op.fused_current = op.ade is not None
         self.block = tile_shape(grid.E.dtype)
         shape = extended_shape(grid.E.shape[:3], grid.pmc_upper)
         self.blocks = (math.prod((n + b - 1) // b for n, b in zip(shape, reversed(self.block))),)

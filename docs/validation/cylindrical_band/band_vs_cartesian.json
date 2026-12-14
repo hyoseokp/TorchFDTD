@@ -1,0 +1,201 @@
+{
+ "device": "NVIDIA GeForce RTX 3060",
+ "torch": "2.10.0+cu126",
+ "timing": {
+  "cells": 8448000,
+  "shape": [
+   320,
+   200,
+   132
+  ],
+  "steps": 1000,
+  "kernels": {
+   "real": {
+    "sector": 0.3128189029115619,
+    "cartesian": 0.31187556006691675,
+    "runs": [
+     [
+      0.3131668736236264,
+      0.3128189029115619,
+      0.313206874963009,
+      0.3130956611247978,
+      0.31289608791621043
+     ],
+     [
+      0.31187556006691675,
+      0.31191031138102215,
+      0.3121616141964691,
+      0.31221816034028027,
+      0.311899787247783
+     ]
+    ]
+   },
+   "complex": {
+    "sector": 0.6674868651110717,
+    "cartesian": 0.6673809976288767,
+    "runs": [
+     [
+      0.6682856395991161,
+      0.6674868651110717,
+      0.6682985960835158,
+      0.6688666584515812,
+      0.6679309016526348
+     ],
+     [
+      0.6682896854901554,
+      0.6673809976288767,
+      0.6681182649400499,
+      0.6674840233542703,
+      0.6675644595213611
+     ]
+    ]
+   }
+  },
+  "best": {
+   "band real": 0.3195638967797136,
+   "cartesian real": 0.3185358783139925,
+   "band complex": 0.6760773437501181,
+   "cartesian Bloch": 5.506899621212135
+  },
+  "runs": {
+   "band real": [
+    {
+     "seconds": 2.6996757999950205,
+     "steps": 1000,
+     "kernel": "fused real",
+     "ns_per_cell_step": 0.3195638967797136
+    },
+    {
+     "seconds": 2.708332199996221,
+     "steps": 1000,
+     "kernel": "fused real",
+     "ns_per_cell_step": 0.32058856534046176
+    },
+    {
+     "seconds": 2.708516499995312,
+     "steps": 1000,
+     "kernel": "fused real",
+     "ns_per_cell_step": 0.32061038115474816
+    },
+    {
+     "seconds": 2.7034153999993578,
+     "steps": 1000,
+     "kernel": "fused real",
+     "ns_per_cell_step": 0.32000655776507547
+    },
+    {
+     "seconds": 2.70387959999789,
+     "steps": 1000,
+     "kernel": "fused real",
+     "ns_per_cell_step": 0.32006150568156844
+    }
+   ],
+   "cartesian real": [
+    {
+     "seconds": 2.6909910999966087,
+     "steps": 1000,
+     "kernel": "fused",
+     "ns_per_cell_step": 0.3185358783139925
+    },
+    {
+     "seconds": 2.6973957999944105,
+     "steps": 1000,
+     "kernel": "fused",
+     "ns_per_cell_step": 0.319294010416005
+    },
+    {
+     "seconds": 2.7013679000010598,
+     "steps": 1000,
+     "kernel": "fused",
+     "ns_per_cell_step": 0.31976419270845874
+    },
+    {
+     "seconds": 2.691640400000324,
+     "steps": 1000,
+     "kernel": "fused",
+     "ns_per_cell_step": 0.31861273674246254
+    },
+    {
+     "seconds": 2.6916474999961792,
+     "steps": 1000,
+     "kernel": "fused",
+     "ns_per_cell_step": 0.31861357717757804
+    }
+   ],
+   "band complex": [
+    {
+     "seconds": 5.711501400000998,
+     "steps": 1000,
+     "kernel": "fused complex",
+     "ns_per_cell_step": 0.6760773437501181
+    },
+    {
+     "seconds": 5.7263051999980235,
+     "steps": 1000,
+     "kernel": "fused complex",
+     "ns_per_cell_step": 0.677829687499766
+    },
+    {
+     "seconds": 5.735654199997953,
+     "steps": 1000,
+     "kernel": "fused complex",
+     "ns_per_cell_step": 0.6789363399618789
+    },
+    {
+     "seconds": 5.718429599997762,
+     "steps": 1000,
+     "kernel": "fused complex",
+     "ns_per_cell_step": 0.6768974431815532
+    },
+    {
+     "seconds": 5.719122599999537,
+     "steps": 1000,
+     "kernel": "fused complex",
+     "ns_per_cell_step": 0.6769794744317633
+    }
+   ],
+   "cartesian Bloch": [
+    {
+     "seconds": 46.65389370000048,
+     "steps": 1000,
+     "kernel": "torch",
+     "ns_per_cell_step": 5.522477947443239
+    },
+    {
+     "seconds": 46.660860000003595,
+     "steps": 1000,
+     "kernel": "torch",
+     "ns_per_cell_step": 5.523302556818607
+    },
+    {
+     "seconds": 46.5958232999983,
+     "steps": 1000,
+     "kernel": "torch",
+     "ns_per_cell_step": 5.5156040838066165
+    },
+    {
+     "seconds": 46.52228800000012,
+     "steps": 1000,
+     "kernel": "torch",
+     "ns_per_cell_step": 5.506899621212135
+    },
+    {
+     "seconds": 47.34050330000173,
+     "steps": 1000,
+     "kernel": "torch",
+     "ns_per_cell_step": 5.603752758049447
+    }
+   ]
+  }
+ },
+ "accuracy": {
+  "r_min_um": 100000.0,
+  "steps": 6000,
+  "relative_rms_difference": 0.0027098064712476146,
+  "band_flat_nonuniformity": 6.920042347433829e-07,
+  "shape": [
+   288,
+   200
+  ]
+ }
+}

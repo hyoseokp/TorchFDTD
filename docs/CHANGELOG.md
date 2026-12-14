@@ -8,26 +8,40 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
-- The [electric field transpose](HODGE.md#storage-and-parallelism) with filtered Lorentz poles stores the metric transpose once per edge instead of recomputing it on the two-cell halo of each tile. It is about 1.5 times faster and results are bitwise unchanged. The adjoint holds three more field planes.
-- Changing a bound `Simulation.project` after planning or running raises `PlanInvalidated` on the next plan access or run.
-- `DifferentiableSimulation.operator` and `.fit` are read-only after construction.
-- `capabilities.fp64_adjoint_solver(...)` returns `DifferentiableSimulation` for every supported FP64 configuration.
-- [CUDA layout selection](HODGE.md#storage-and-parallelism) keeps real fused resident nonlocal projects and plane field transposes on shared tiles. FP32 planes with filters or active CPML reuse a single curl workspace. Plane strips use four ghost rows per side.
-- [Spatial Lorentz weights](HODGE.md#material-and-transpose) now use the project ADE state and its material transpose. `Simulation.run(fused_ade=True)` supports real fused CUDA Hodge grids, including multiple spatial poles. The Yee update and existing default settings are unchanged.
+
+## 1.8.0 (2026-12-14)
+
+### Added
+
 - [The Cartesian simulation API](design/1.8-simulation-api.md) brings resident, streamed and tiled projects to `Simulation` and material inputs, observations, source waveforms and adjoint options to `DifferentiableSimulation`. Existing Yee defaults and cylindrical coordinates are unchanged.
-- The [21 specialized constructors](design/1.8-simulation-api.md#migration-of-the-24-classes) remain available through 1.x and issue a `DeprecationWarning` with the replacement call. Removal is planned for 2.0.
-- Yee, corrected and Hodge tensor solves share [checkpoint, reconstruction, graph and strip schedules](HODGE.md#storage-and-parallelism). A plane result supports one backward. Existing point-signal and recorded solver calls keep their retained-gradient contract.
-- The [FP64 derivative matrix](OPERATOR_MATRIX.md) checks operator, dispersion, execution and gradient combinations. Nonlocal filters now reject project ADEs in CPML and reject spatially localized project poles with a nonlocal electric filter after a passive instability was found. See the [reference calculation](validation/filtered-ade.md). Ordinary Yee runs are unchanged.
-- All three operators use the [resident project loop](HODGE.md) for injection, diagnostics, ADEs, CPML, traces and frequency planes. Nonlocal CUDA updates use the resident curl and a shared 25-point filter.
-- Nonlocal filters reflect on symmetric and antisymmetric faces and truncate at physical PEC walls. External material hashes are cached while the coefficient tensors remain unchanged.
-- The experimental tensor CPML now uses the project end treatment. The symmetric reproduction profile retains its PEC closure. The Yee default is unchanged.
 - Choose `operator="yee"` (default), `"corrected"` or `"hodge"` on `Simulation`. [DifferentiableSimulation](HODGE.md) accepts staggered tensors, a metric and lossless poles for plane calculations.
 - Experimental [nonlocal Hodge stepping](HODGE.md) adds calibrated dispersion correction, differentiable anisotropic metrics and symmetric Lorentz coupling (1bfe7db, 49c5240).
 - Optional fused CUDA, checkpointed or recorded adjoints, graph replay and experimental two-row strip exchange for Hodge grids (abde201, 30ea997).
 - Hodge project adapter for full tangential sheets and a CUDA path for profiled Bloch sources (7e73d70). Existing Yee and project defaults are unchanged.
 - Low-level Hodge schedules and inverse-edge input, GPU pole screening, packed absorbing layers and shared curl storage (6fb65f8, d3cd44e, 928036e).
+- [Spatial Lorentz weights](HODGE.md#material-and-transpose) now use the project ADE state and its material transpose. `Simulation.run(fused_ade=True)` supports real fused CUDA Hodge grids, including multiple spatial poles. The Yee update and existing default settings are unchanged.
+- The [FP64 derivative matrix](OPERATOR_MATRIX.md) checks operator, dispersion, execution and gradient combinations. Nonlocal filters now reject project ADEs in CPML and reject spatially localized project poles with a nonlocal electric filter after a passive instability was found. See the [reference calculation](validation/filtered-ade.md). Ordinary Yee runs are unchanged.
+
+### Changed
+
+- Changing a bound `Simulation.project` after planning or running raises `PlanInvalidated` on the next plan access or run.
+- `DifferentiableSimulation.operator` and `.fit` are read-only after construction.
+- `capabilities.fp64_adjoint_solver(...)` returns `DifferentiableSimulation` for every supported FP64 configuration.
+- [CUDA layout selection](HODGE.md#storage-and-parallelism) keeps real fused resident nonlocal projects and plane field transposes on shared tiles. FP32 planes with filters or active CPML reuse a single curl workspace. Plane strips use four ghost rows per side.
+- Yee, corrected and Hodge tensor solves share [checkpoint, reconstruction, graph and strip schedules](HODGE.md#storage-and-parallelism). A plane result supports one backward. Existing point-signal and recorded solver calls keep their retained-gradient contract.
+- All three operators use the [resident project loop](HODGE.md) for injection, diagnostics, ADEs, CPML, traces and frequency planes. Nonlocal CUDA updates use the resident curl and a shared 25-point filter.
+- Nonlocal filters reflect on symmetric and antisymmetric faces and truncate at physical PEC walls. External material hashes are cached while the coefficient tensors remain unchanged.
+- The experimental tensor CPML now uses the project end treatment. The symmetric reproduction profile retains its PEC closure. The Yee default is unchanged.
 - Guard the lowest active octant plane and repeated backward passes, add optional mirror ghosts and share CPML coefficients with BoundaryDescription (720b608, f0e4344, cd7ea53).
 - Hodge tensor grids default to the grading of a default project PML face; `HodgeGrid(pml_profile="symmetric")` keeps the paper profile for reproduction.
+
+### Deprecated
+
+- The [21 specialized constructors](design/1.8-simulation-api.md#migration-of-the-24-classes) remain available through 1.x and issue a `DeprecationWarning` with the replacement call. Removal is planned for 2.0.
+
+### Performance
+
+- The [electric field transpose](HODGE.md#storage-and-parallelism) with filtered Lorentz poles stores the metric transpose once per edge instead of recomputing it on the two-cell halo of each tile. It is about 1.5 times faster and results are bitwise unchanged. The adjoint holds three more field planes.
 - Reuse a device stream for spectral matrix products so new caller streams no longer accumulate cuBLAS workspaces during repeated solves. The [resident allocation report](RESIDENT_ALLOCATION_MODEL.md) itemizes the cuBLAS and cuBLASLt allowances.
 
 ## 1.6.0 (2026-12-12)

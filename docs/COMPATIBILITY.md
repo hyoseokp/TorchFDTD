@@ -10,7 +10,7 @@ against gate task G9-04. User-visible changes are listed in [CHANGELOG.md](CHANG
 ## Public API surface
 
 The public API is exactly the set of names exported by `torchfdtd/__init__.py` through
-`__all__`: 246 names at this version, listed below by area and defining module.
+`__all__`: 249 names at this version, listed below by area and defining module.
 Anything else, including every `torchfdtd.<module>` not named here, the `torchfdtd.server`
 routes, the CLI flags and the browser workbench, is an internal interface that may change
 without a deprecation period. The HTTP routes are stable only for the bundled workbench of
@@ -92,6 +92,7 @@ the same version; a client that targets `/api/...` pins the package version.
 | Design | `torchfdtd.fabrication` | `FeatureSizes`, `measure_feature_sizes`, `fabrication_perturbation`, `binary_structures`, `morphological_open`, `square_offsets` |
 | Design | `torchfdtd.design_problem` | `Continuation`, `DesignProblem` |
 | Cylindrical coordinates (experimental) | `torchfdtd.cylindrical` | `CylindricalRegion`, `CylindricalSource`, `CylindricalResult`, `CylindricalSimulation` |
+| Cylindrical sectors on the Cartesian kernels (experimental) | `torchfdtd.cylindrical_band` | `BandRegion`, `BandResult`, `BandSimulation` |
 
 ## Versioning and deprecation rule
 

@@ -85,6 +85,38 @@ result = sim.run(epsilon, source, planes=[4], steps=2000)
 result.flux(radius=0.5).sum().backward()
 ```
 
+## Annular sectors on the Cartesian kernels
+
+`BandSimulation` solves one sector of an annulus, from `r_min` to `radius`, of a structure with `n_fold`-fold symmetry and angular order `m`. Away from the axis the cells next to it no longer limit the time step, so a band at a large radius steps like a Cartesian grid. The sector (r, phi, z) is mapped to a Cartesian box (r, r_ref phi, z) with r_ref = dr / dphi. The fields become E' = (Er, h Ep, Ez) and H' = (Hr, h Hp, Hz) with h = r / r_ref, and the media become eps' = eps (h, 1/h, h) and mu' = (h, 1/h, h). On the Yee grid this is the update of `CylindricalSimulation`, and it runs on the fused CUDA kernels of `Simulation`: the E update reads eps' per cell as before, and the H update reads mu' per radius. The phi seam is a Bloch boundary with phase 2 pi m / n_fold, or periodic with real fields when `m` is a multiple of `n_fold`. Both radii and both ends in z are CPML.
+
+```python
+import torch
+from torchfdtd import BandRegion, BandSimulation
+
+region = BandRegion(r_min=400, radius=406.4, length=2.64, n_fold=6283, n_phi=20, m=0, dr=0.02, dz=0.02)
+sim = BandSimulation(region, wavelengths_um=[0.53])
+pillars = sim.sample(lambda r, phi, z: torch.where(((r - 400) % 0.4 < 0.24) & (z > 0.9) & (z < 1.7), 4.0, 1.0))
+source = sim.sheet(0.5, Er=torch.ones(region.shape[:2], dtype=sim.dtype, device=sim.device))
+result = sim.run(pillars, source, planes=[2.0])
+power = sim.flux_between(result, 401, 405)                  # [plane, wavelength], all sectors
+```
+
+`run` returns the phasors of Er, Ep, Ez, Hr, Hp and Hz on each plane (and of E in a z range with `volume`) with the normalization of `CylindricalSimulation`. `gradient(epsilon, source, objective, plane=..., design=(z_lo, z_hi))` returns a real objective of the plane phasors and its derivative by the permittivity from one forward and one adjoint run (two adjoint runs for real fields); both runs must decay.
+
+- Keep structures about a wavelength away from the radial absorbers. With pillars 80 nm from a 16-cell radial CPML the plane fields changed by 4.4e-3 of the field scale when the absorber moved out; 0.72 um from it, by 1.8e-3. `radial_pml` and `axial_pml` take the grading of a CPML face.
+- Non-dispersive media, uniform mesh, one device. `flux` of the parent is replaced by `flux_between`.
+
+[tests/test_cylindrical_band.py](../tests/test_cylindrical_band.py) checks one mapped step against the update of `CylindricalSimulation` (equal within 1e-12 in float64), the fused kernels against the Torch update, and the adjoint gradient against finite differences (the test asks for 1e-3; a longer check gave 1.4e-4 for real fields and 8.4e-5 for m = 1). [benchmarks/cylindrical_band_vs_cartesian.py](../benchmarks/cylindrical_band_vs_cartesian.py) solves one pillar lattice with both solvers on 320 x 200 x 132 cells ([band_vs_cartesian.json](validation/cylindrical_band/band_vs_cartesian.json)). At r_min = 1e5 um the transmitted Er of the band and Ex of `Simulation` differ by 2.7e-3 (relative rms). The interfaces lie a quarter cell from the samples so that both solvers sample the same media.
+
+| Float32, RTX 3060, ns per cell and step | Band | Cartesian |
+|---|---|---|
+| update_E + update_H, real fields | 0.313 | 0.312 |
+| update_E + update_H, complex fields | 0.668 | 0.667 |
+| Whole run, m = 0 / periodic seam | 0.320 | 0.319 |
+| Whole run, m = 1 / Bloch seam | 0.676 | 5.51 (Torch kernels) |
+
+Best of five alternating runs of 1000 steps, setup excluded.
+
 ## Limits
 
 - **A resolved sector needs many time steps.** Its time step scales with dr dphi / 2, set by the cells next to the axis. With square cells of size h at the rim R, it takes about 1.15 R/h times the steps of a 3D Cartesian grid: 577 times for R = 10 um and h = 20 nm. Use sectors for structures up to a few wavelengths wide and the Cartesian solver for wider ones. `n_phi = 1` does not have this cost for small `m`.

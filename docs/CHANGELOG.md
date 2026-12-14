@@ -44,6 +44,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 - The [electric field transpose](HODGE.md#storage-and-parallelism) with filtered Lorentz poles stores the metric transpose once per edge instead of recomputing it on the two-cell halo of each tile. It is about 1.5 times faster and results are bitwise unchanged. The adjoint holds three more field planes.
 - Reuse a device stream for spectral matrix products so new caller streams no longer accumulate cuBLAS workspaces during repeated solves. The [resident allocation report](RESIDENT_ALLOCATION_MODEL.md) itemizes the cuBLAS and cuBLASLt allowances.
 
+### Validation scope
+
+- RTX 3060 (Windows, torch 2.10, CuPy 13.6): the Verify CI of the release commit passed, and a clean CPU and CUDA install of the 1.8.0 wheel passed every step, including a fused CUDA forward run and the README examples. Other GPUs and the full release suite remain outside this release's validation.
+
 ## 1.6.0 (2026-12-12)
 
 ### Added

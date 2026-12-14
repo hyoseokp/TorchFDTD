@@ -58,12 +58,12 @@ class BandRegion(Model):
     def _check(self):
         if self.radial_pml.kind != 'pml' or self.axial_pml.kind != 'pml':
             raise ValueError("radial_pml and axial_pml describe CPML faces: their kind must be 'pml'.")
-        if self.time_step_override is not None and self.time_step_override > self.stable_time_step*(1+1e-12):
-            raise ValueError(f'time_step_override exceeds the stable time step {self.stable_time_step:.6g} s.')
         for name, span, step in (('r_min', self.r_min, self.dr), ('radius - r_min', self.radius-self.r_min, self.dr),
                                  ('length', self.length, self.dz)):
             if abs(span/step-round(span/step)) > 1e-6*max(1., span/step):
                 raise ValueError(f'{name} must be a whole number of cells, got {span/step:.6g}.')
+        if self.time_step_override is not None and self.time_step_override > self.stable_time_step*(1+1e-12):
+            raise ValueError(f'time_step_override exceeds the stable time step {self.stable_time_step:.6g} s.')
         nr, _, nz = self.shape
         if nr < 2*self.pml_cells+5 or nz < 2*self.pml_cells_z+5:
             raise ValueError('The region must leave at least 5 cells between its absorbers in r and z.')

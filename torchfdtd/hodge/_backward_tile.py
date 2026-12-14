@@ -141,8 +141,9 @@ __device__ __forceinline__ void pair_gradients(
 }
 
 // Finish the material transpose in place, converting dt*K0(S*Ebar)
-// to gbar. Only physical tile owners accumulate material gradients.
-template<bool WIDE>
+// to gbar on the tile and LO/HI halo cells. Only physical tile owners
+// accumulate material gradients.
+template<int LO, int HI>
 __device__ __forceinline__ void transpose_metric(
         FilterTile& tile, int b, int x0, int y0, int z0, int P, int N, int NY, REAL dt,
         const REAL* Ebx, const REAL* Eby, const REAL* Ebz,
@@ -151,7 +152,6 @@ __device__ __forceinline__ void transpose_metric(
         const REAL* gx, const REAL* gy, const REAL* gz,
         const REAL* qx, const REAL* qy, const REAL* qz,
         REAL* dSx, REAL* dSy, REAL* dSz, int GK0, int GK1, int K0, int K1) {
-    constexpr int LO = WIDE ? 2 : 0, HI = WIDE ? 2 : 1;
     constexpr int X = TX+LO+HI, Y = TY+LO+HI, Z = TZ+LO+HI;
     transpose_filter<LO,HI,true>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,wk);
     #pragma unroll 1
@@ -207,6 +207,57 @@ __device__ __forceinline__ void transpose_metric(
     __syncthreads();
 }
 
+// With a filtered pole current the M transpose reads gbar two cells
+// beyond the tile. Recomputing the metric there costs 3.5 (FP32) or
+// 6 (FP64) times the owned cells, so store it once per cell first.
+// Halo cells are periodic copies of owned values: results are unchanged.
+extern "C" __global__ void tile_e_metric(
+        int B, int P, int N, int NY, REAL dt,
+        const REAL* Ebx, const REAL* Eby, const REAL* Ebz,
+        const REAL* Sx, const REAL* Sy, const REAL* Sz, const REAL* XY, const REAL* OD,
+        const REAL* wk, const REAL* gx, const REAL* gy, const REAL* gz,
+        const REAL* qx, const REAL* qy, const REAL* qz,
+        REAL* dSx, REAL* dSy, REAL* dSz, REAL* dXY, REAL* dOD,
+        int GK0, int GK1, int K0, int K1, REAL* Mbx, REAL* Mby, REAL* Mbz) {
+    __shared__ FilterTile tile;
+    const int tiles = (P+TZ-1)/TZ, b = blockIdx.z/tiles;
+    if (b >= B) return;
+    const int x0 = blockIdx.x*TX, y0 = blockIdx.y*TY, z0 = blockIdx.z%tiles*TZ;
+    transpose_metric<0,0>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
+                          gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
+    const int x = threadIdx.x, y = threadIdx.y, z = threadIdx.z;
+    const int i = x0+x, j = y0+y, k = z0+z;
+    if (i >= N || j >= NY || k >= P) return;
+    if ((dXY && k >= GK0 && k <= GK1) || (dOD && k >= K0 && k <= K1)) {
+        pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,dXY,dOD);
+    }
+    const int t = inner(x,y,z);
+    const long long id = (((long long)b*P+k)*NY+j)*N+i;
+    Mbx[id] = tile.g[0][t];
+    Mby[id] = tile.g[1][t];
+    if (k < P-1) Mbz[id - (long long)b*NY*N] = tile.g[2][t];
+}
+
+// Gather the stored gbar with the two-cell halo of the M transpose.
+__device__ __forceinline__ void load_metric(
+        FilterTile& tile, int b, int x0, int y0, int z0, int P, int N, int NY,
+        const REAL* Mbx, const REAL* Mby, const REAL* Mbz) {
+    constexpr int X = TX+4, Y = TY+4, Z = TZ+4;
+    #pragma unroll 1
+    for (int p = tile_lane(); p < X*Y*Z; p += THREADS) {
+        const int x = p%X-2, y = p/X%Y-2, z = p/(X*Y)-2;
+        const int k = z0+z, t = inner(x,y,z);
+        const int i = periodic(x0+x,N), j = periodic(y0+y,NY);
+        #pragma unroll
+        for (int c = 0; c < 3; ++c) {
+            const int Kp = c == 2 ? P-1 : P;
+            const REAL* m = c == 0 ? Mbx : c == 1 ? Mby : Mbz;
+            tile.g[c][t] = (unsigned)k < (unsigned)Kp ? m[IDX(b,k,j,i)] : (REAL)0;
+        }
+    }
+    __syncthreads();
+}
+
 extern "C" __global__ void tile_e_transpose(
         int B, int P, int N, int NY, REAL dt,
         const REAL* Ebx, const REAL* Eby, const REAL* Ebz, REAL* Hbx, REAL* Hby, REAL* Hbz,
@@ -217,23 +268,26 @@ extern "C" __global__ void tile_e_transpose(
         const REAL* qx, const REAL* qy, const REAL* qz,
         REAL* dSx, REAL* dSy, REAL* dSz, REAL* dXY, REAL* dOD,
         int GK0, int GK1, int K0, int K1, int NQ,
-        const REAL* wm, REAL* Jbx, REAL* Jby, REAL* Jbz) {
+        const REAL* wm, REAL* Jbx, REAL* Jby, REAL* Jbz,
+        const REAL* Mbx, const REAL* Mby, const REAL* Mbz) {
     __shared__ FilterTile tile;
     const int tiles = (P+TZ-1)/TZ, b = blockIdx.z/tiles;
     if (b >= B) return;
     const int x0 = blockIdx.x*TX, y0 = blockIdx.y*TY, z0 = blockIdx.z%tiles*TZ;
-    if (NQ && wm && z0 <= K1 && z0+TZ > K0) {
-        transpose_metric<true>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
-                               gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
+    if (Mbx) {
+        load_metric(tile,b,x0,y0,z0,P,N,NY,Mbx,Mby,Mbz);
+    } else if (NQ && wm && z0 <= K1 && z0+TZ > K0) {
+        transpose_metric<2,2>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
+                              gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
     } else {
-        transpose_metric<false>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
-                                gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
+        transpose_metric<0,1>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
+                              gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
     }
     const int x = threadIdx.x, y = threadIdx.y, z = threadIdx.z;
     const int i = x0+x, j = y0+y, k = z0+z;
     if (i >= N || j >= NY || k >= P) return;
     const bool active = k >= K0 && k <= K1;
-    if ((dXY && k >= GK0 && k <= GK1) || (dOD && active)) {
+    if (!Mbx && ((dXY && k >= GK0 && k <= GK1) || (dOD && active))) {
         pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,dXY,dOD);
     }
     const int ps = NY*N, ij = j*N+i, t = inner(x,y,z);

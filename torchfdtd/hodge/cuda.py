@@ -49,6 +49,11 @@ def plane_inputs(t):
     return x.sqrt(), y.sqrt(), z.sqrt(), xy.contiguous(), None
 
 
+def _fits(function, threads):
+    """Whether a tile kernel compiled without launch bounds can start a block of `threads` on this device."""
+    return function.attributes["max_threads_per_block"] >= threads
+
+
 class _TiledFields(dict):
     """The time state owns its storage policy. Snapshots copy physical arrays only."""
 
@@ -198,6 +203,10 @@ class CudaYee:
     def _kernels(self, open_cpml):
         module = _module(self.dtype, open_cpml=open_cpml)
         entries = {n: module.get_function(n) for n in _KERNELS}
+        threads = int(np.prod(tile_shape(self.dtype)))
+        for n in _TILED_KERNELS:
+            if not _fits(entries[n], threads):
+                entries[n] = _module(self.dtype, open_cpml=open_cpml, bounded=True).get_function(n)
         if self._fields is _StagedFields:
             # Preserve the split FP32 register caps. FE2 is uncapped on the 5080.
             caps = {"stage_e": 40, "update_h": 40, "update_e": 48}

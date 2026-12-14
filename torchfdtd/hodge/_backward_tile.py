@@ -65,7 +65,7 @@ __device__ __forceinline__ void transpose_cpml(
 }
 
 // H -= dt N0 curl(E). Add the monitor seed after the incidence transpose.
-extern "C" __global__ void tile_h_transpose(
+extern "C" __global__ void TILE_BOUNDS tile_h_transpose(
         int B, int P, int N, int NY, REAL dt,
         const REAL* Hbx, const REAL* Hby, const REAL* Hbz, REAL* Ebx, REAL* Eby, REAL* Ebz,
         const REAL* Pbhx, const REAL* Pbhy, REAL* outPbhx, REAL* outPbhy,
@@ -211,7 +211,7 @@ __device__ __forceinline__ void transpose_metric(
 // beyond the tile. Recomputing the metric there costs 3.5 (FP32) or
 // 6 (FP64) times the owned cells, so store it once per cell first.
 // Halo cells are periodic copies of owned values: results are unchanged.
-extern "C" __global__ void tile_e_metric(
+extern "C" __global__ void TILE_BOUNDS tile_e_metric(
         int B, int P, int N, int NY, REAL dt,
         const REAL* Ebx, const REAL* Eby, const REAL* Ebz,
         const REAL* Sx, const REAL* Sy, const REAL* Sz, const REAL* XY, const REAL* OD,
@@ -258,7 +258,7 @@ __device__ __forceinline__ void load_metric(
     __syncthreads();
 }
 
-extern "C" __global__ void tile_e_transpose(
+extern "C" __global__ void TILE_BOUNDS tile_e_transpose(
         int B, int P, int N, int NY, REAL dt,
         const REAL* Ebx, const REAL* Eby, const REAL* Ebz, REAL* Hbx, REAL* Hby, REAL* Hbz,
         const REAL* Pbex, const REAL* Pbey, REAL* outPbex, REAL* outPbey,

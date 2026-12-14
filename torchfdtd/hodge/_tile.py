@@ -12,6 +12,13 @@ def tile_shape(dtype):
 _TILE = r"""
 constexpr int TX = sizeof(REAL) == 4 ? 16 : 8, TY = sizeof(REAL) == 4 ? 6 : 4, TZ = TY;
 constexpr int THREADS = TX*TY*TZ;
+// A tile kernel whose registers exceed a block of THREADS on some device (FP32 transposes on sm_90)
+// is compiled again with TILE_BOUNDED=1; elsewhere the macro is empty and the code unchanged.
+#if TILE_BOUNDED
+#define TILE_BOUNDS __launch_bounds__(THREADS)
+#else
+#define TILE_BOUNDS
+#endif
 constexpr int IX = TX+4, IY = TY+4, IZ = TZ+4, IC = IX*IY*IZ;
 constexpr int OX = TX+8, OY = TY+8, OZ = TZ+8, OC = OX*OY*OZ;
 struct FilterTile {

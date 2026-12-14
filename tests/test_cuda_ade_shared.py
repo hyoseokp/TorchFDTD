@@ -12,7 +12,7 @@ from torchfdtd.hodge.cuda import CudaYee
 
 
 def _arguments(source, name):
-    declaration = re.search(rf'__global__ void {name}\(([^()]*)\)', source)
+    declaration = re.search(rf'__global__ void (?:TILE_BOUNDS )?{name}\(([^()]*)\)', source)
     return [arg.split()[-1] for arg in declaration[1].split(',')]
 
 

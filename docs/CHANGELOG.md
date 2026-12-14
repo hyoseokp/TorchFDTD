@@ -13,6 +13,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - Experimental `BandSimulation`: one sector of an annulus (r_min to radius, n-fold symmetry, angular order m) solved on the fused CUDA kernels of the Cartesian solver. The sector is mapped to a Cartesian box with the metric folded into the permittivity and a per-radius permeability; the phi seam is a Bloch boundary. Includes plane and volume phasors, ring flux and an adjoint permittivity gradient ([CYLINDRICAL.md](CYLINDRICAL.md#annular-sectors-on-the-cartesian-kernels)). The Cartesian solver and `CylindricalSimulation` are unchanged (this commit).
 
+### Fixed
+
+- Hodge tile kernels whose registers exceed a whole tile block on the device are compiled again with launch bounds. The FP32 electric transposes needed 114 registers per thread on sm_90 (GH200) and failed with `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES`; they now use 96. Devices where the kernels already fit, such as the RTX 3060, run the unchanged code.
+
 ## 1.8.0 (2026-12-14)
 
 ### Added

@@ -39,6 +39,8 @@ class _Adjoint:
             self.adj.update(PX=zq(P), JX=zq(P), PY=zq(P), JY=zq(P), PZ=zq(P - 1), JZ=zq(P - 1))
             self.dW = [torch.zeros_like(w) for w in W]
         self.t = [z(P), z(P), z(P - 1)] if W is not None and cy.wm is not None else None
+        # gbar of the electric metric, stored once for the M transpose of the filtered poles
+        self.m = [z(P), z(P), z(P - 1)] if self.t is not None else None
 
     def step(self, n, S, XY, G, g, e=None):
         """Transpose of forward step n, given g = C^T h (- M sum J) of that step (and its new e with poles)."""
@@ -80,12 +82,15 @@ class _Adjoint:
                 adj[k][:, 0].zero_()
             adj[k][:, -1].zero_()
         current = (adj["JX"], adj["JY"], adj["JZ"]) if self.W is not None else (None,)*3
+        dt, electric = float(cy.g.courant), (adj["Ex"], adj["Ey"], adj["Ez"])
+        material = (*S, XY, self.OD, cy.wk, *g, *q, *self.dS, self.dXY, self.dOD, *self.gplanes, *cy.planes(self.P))
+        if self.m is not None:
+            cy._launch_tile("tile_e_metric", self.B, dt, *electric, *material, *self.m)
         cy._launch_tile(
-            "tile_e_transpose", self.B, float(cy.g.courant),
-            adj["Ex"], adj["Ey"], adj["Ez"], adj["Hx"], adj["Hy"], adj["Hz"],
+            "tile_e_transpose", self.B, dt, *electric, adj["Hx"], adj["Hy"], adj["Hz"],
             *cy.cpml_slots(adj, "e", n + 1), cy.be, cy.ae, cy.e_rows,
-            *S, XY, self.OD, cy.wk, *g, *q, *self.dS, self.dXY, self.dOD,
-            *self.gplanes, *cy.planes(self.P), cy.nq if self.W is not None else 0, cy.wm, *current,
+            *material, cy.nq if self.W is not None else 0, cy.wm, *current,
+            *(self.m if self.m is not None else (None,)*3),
         )
         yield "Hbar", (adj["Hx"], adj["Hy"], adj["Hz"])
 

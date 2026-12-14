@@ -8,6 +8,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
 ## Unreleased
+- The [electric field transpose](HODGE.md#storage-and-parallelism) with filtered Lorentz poles stores the metric transpose once per edge instead of recomputing it on the two-cell halo of each tile. It is about 1.5 times faster and results are bitwise unchanged. The adjoint holds three more field planes.
 - Changing a bound `Simulation.project` after planning or running raises `PlanInvalidated` on the next plan access or run.
 - `DifferentiableSimulation.operator` and `.fit` are read-only after construction.
 - `capabilities.fp64_adjoint_solver(...)` returns `DifferentiableSimulation` for every supported FP64 configuration.

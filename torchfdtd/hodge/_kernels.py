@@ -239,13 +239,15 @@ _KERNELS = _TILED_KERNELS + _RESTRICTED + ("hgat", "hsct", "zout")
 _MOD = {}
 
 
-def _module(dtype, *, open_cpml=False, cap=None):
+def _module(dtype, *, open_cpml=False, cap=None, bounded=False):
     cp = prepare_cuda_kernels()
-    key = (torch.cuda.current_device(), str(dtype), open_cpml, cap)
+    key = (torch.cuda.current_device(), str(dtype), open_cpml, cap, bounded)
     if key not in _MOD:
         real = "double" if dtype == torch.float64 else "float"
         opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}")
         if cap is not None:
             opts += (f"--maxrregcount={cap}",)
+        if bounded:
+            opts += ("-DTILE_BOUNDED=1",)
         _MOD[key] = cp.RawModule(code=_SRC.replace("REAL", real), options=opts)
     return _MOD[key]

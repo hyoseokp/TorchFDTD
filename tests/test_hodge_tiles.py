@@ -49,7 +49,7 @@ def test_ragged_launch_layout_and_cpml_banks(dtype, layout):
 
     def capture(name, extent, *args):
         assert name in _TILED_KERNELS or name in _StagedFields.kernels
-        decl = re.search(rf'__global__ void {name}\(([^()]*)\)', _SRC)[1]
+        decl = re.search(rf'__global__ void (?:TILE_BOUNDS )?{name}\(([^()]*)\)', _SRC)[1]
         a = dict(zip((entry.split()[-1] for entry in decl.split(",")), args, strict=True))
         assert (a["B"], a["P"], a["N"], a["NY"]) == (2, 11, 9, 7)
         assert extent == (9, 7, 2*tz*math.ceil(11/tz) if name in _TILED_KERNELS else 22)
@@ -160,3 +160,21 @@ def test_opposite_currents_at_outer_halo(dtype):
     cy.e_half(state, 1, scales, None, None, scales, None, grid.courant, 0., -1, None, "x")
     assert torch.equal(state["Ez"].cpu().view(torch.uint8), actual.view(torch.uint8))
     assert not state["Ex"].count_nonzero() and not state["Ey"].count_nonzero()
+
+
+@pytest.mark.cuda
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_tile_kernels_compiled_with_launch_bounds(monkeypatch, dtype):
+    """A device on which a tile kernel cannot start a whole tile (FP32 transposes on sm_90) gets the bounded build."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    import numpy as np
+    from torchfdtd.hodge import cuda as hodge_cuda
+    from torchfdtd.hodge._kernels import _TILED_KERNELS, _module
+    from torchfdtd.hodge._tile import tile_shape
+
+    threads = int(np.prod(tile_shape(dtype)))
+    bounded = _module(dtype, bounded=True)
+    assert all(bounded.get_function(n).attributes["max_threads_per_block"] >= threads for n in _TILED_KERNELS)
+    monkeypatch.setattr(hodge_cuda, "_fits", lambda function, threads: False)
+    test_tile_edges_and_batch_tail((13, 9, 13), "symmetric", dtype)

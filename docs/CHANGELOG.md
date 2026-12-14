@@ -9,6 +9,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+### Fixed
+
+- Hodge tile kernels whose registers exceed a whole tile block on the device are compiled again with launch bounds. The FP32 electric transposes needed 114 registers per thread on sm_90 (GH200) and failed with `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES`; they now use 96. Devices where the kernels already fit, such as the RTX 3060, run the unchanged code.
+
 ## 1.8.0 (2026-12-14)
 
 ### Added

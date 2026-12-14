@@ -204,7 +204,7 @@ __device__ __forceinline__ void apply_electric(
     }
 }
 
-extern "C" __global__ void tile_e(
+extern "C" __global__ void TILE_BOUNDS tile_e(
         int B, int P, int N, int NY, REAL dt,
         REAL* __restrict__ Ex, REAL* __restrict__ Ey, REAL* __restrict__ Ez,
         const REAL* __restrict__ Hx, const REAL* __restrict__ Hy, const REAL* __restrict__ Hz,
@@ -289,7 +289,7 @@ __device__ __forceinline__ void apply_magnetic(
     Hz[a] -= rounded_product(dt, filter(2));
 }
 
-extern "C" __global__ void tile_h(
+extern "C" __global__ void TILE_BOUNDS tile_h(
         int B, int P, int N, int NY, REAL dt,
         REAL* __restrict__ Hx, REAL* __restrict__ Hy, REAL* __restrict__ Hz,
         const REAL* __restrict__ Ex, const REAL* __restrict__ Ey, const REAL* __restrict__ Ez,

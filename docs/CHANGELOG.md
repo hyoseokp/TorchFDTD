@@ -9,6 +9,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+### Added
+
+- Experimental `BandSimulation`: one sector of an annulus (r_min to radius, n-fold symmetry, angular order m) solved on the fused CUDA kernels of the Cartesian solver. The sector is mapped to a Cartesian box with the metric folded into the permittivity and a per-radius permeability; the phi seam is a Bloch boundary. Includes plane and volume phasors, ring flux and an adjoint permittivity gradient ([CYLINDRICAL.md](CYLINDRICAL.md#annular-sectors-on-the-cartesian-kernels)). The Cartesian solver and `CylindricalSimulation` are unchanged (this commit).
+
 ## 1.8.0 (2026-12-14)
 
 ### Added

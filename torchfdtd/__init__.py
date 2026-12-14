@@ -222,3 +222,5 @@ __all__ += ["bounded_density_layer", "FeatureSizes", "measure_feature_sizes", "f
 
 from .cylindrical import CylindricalRegion, CylindricalSource, CylindricalResult, CylindricalSimulation
 __all__ += ["CylindricalRegion", "CylindricalSource", "CylindricalResult", "CylindricalSimulation"]
+from .cylindrical_band import BandRegion, BandResult, BandSimulation
+__all__ += ["BandRegion", "BandResult", "BandSimulation"]

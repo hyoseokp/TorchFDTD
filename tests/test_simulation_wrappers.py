@@ -154,7 +154,7 @@ def test_project_adapters_and_streamed_planning_do_not_warn():
 
 
 def test_public_simulation_names_and_primary_entries():
-    primary = {tf.Simulation, tf.DifferentiableSimulation, tf.CylindricalSimulation}
+    primary = {tf.Simulation, tf.DifferentiableSimulation, tf.CylindricalSimulation, tf.BandSimulation}
     module_only = {TensorDispersiveSimulation, StreamedTensorSimulation}
     exported = {getattr(tf, key) for key in tf.__all__ if key.endswith("Simulation")}
     assert exported == primary | (set(SIGNATURES) - module_only)

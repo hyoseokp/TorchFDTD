@@ -19,6 +19,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - Hodge tile kernels whose registers exceed a whole tile block on the device are compiled again with launch bounds. The FP32 electric transposes needed 114 registers per thread on sm_90 (GH200) and failed with `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES`; they now use 96. Devices where the kernels already fit, such as the RTX 3060, run the unchanged code (20952d7).
 
+### Validation scope
+
+- RTX 3060 (Windows, torch 2.10, CuPy 13.6): the Verify CI of the release commit passed, and a clean CPU and CUDA install of the 1.8.1 wheel passed every step, including a fused CUDA forward run and the README examples. The GH200 fix was checked with its new test on the RTX 3060 only; other GPUs and the full release suite remain outside this release's validation.
+
 ## 1.8.0 (2026-12-14)
 
 ### Added

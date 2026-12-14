@@ -48,9 +48,13 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
     calls = []
 
     def capture(name, extent, *args):
-        if name not in ("adef", "adea", "tile_e_transpose", "mst"):
+        if name not in ("adef", "adea", "tile_e_metric", "tile_e_transpose", "mst"):
             return
         slots = dict(zip(_arguments(_SRC, name), args, strict=True))
+        if name == "tile_e_metric":
+            assert extent == (cy.nx, cy.ny, slots["B"] * 12)
+            calls.append((name, slots))
+            return
         if name == "tile_e_transpose":
             assert extent == (cy.nx, cy.ny, slots["B"] * 12)
             assert (slots["K0"], slots["K1"]) == (2, 7)
@@ -81,5 +85,13 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
     assert args["dWz"] is adjoint.dW[2]
     calls.clear()
     assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["Hbar"]
-    (name, args), = calls
+    # The M transpose reads gbar stored once per cell by the metric launch.
+    assert [name for name, _ in calls] == (["tile_e_metric", "tile_e_transpose"] if filtered else ["tile_e_transpose"])
+    name, args = calls[-1]
     assert name == "tile_e_transpose" and args["Jby"] is adjoint.adj["JY"]
+    if filtered:
+        metric = calls[0][1]
+        assert metric["Mbz"] is args["Mbz"] is adjoint.m[2]
+        assert metric["dOD"] is adjoint.dOD and (metric["K0"], metric["K1"]) == (2, 7)
+    else:
+        assert adjoint.m is None and args["Mbx"] is None

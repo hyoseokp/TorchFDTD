@@ -40,16 +40,16 @@ torchfdtd serve
 The package includes the browser workbench, so you do not need Node.js or a source checkout. Open **http://127.0.0.1:8765** after starting the server.
 
 <details>
-<summary>NVIDIA GPU installation on Windows / PowerShell</summary>
+<summary>NVIDIA GPU installation on Windows (CMD / PowerShell)</summary>
 
 Select a CUDA-enabled PyTorch build and install the `cuda-kernels` extra:
 
-```powershell
+```
 python -m venv torchfdtd-env
-torchfdtd-env/Scripts/python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu126
-torchfdtd-env/Scripts/python.exe -m pip install "torchfdtd[cuda-kernels]"
-torchfdtd-env/Scripts/torchfdtd doctor
-torchfdtd-env/Scripts/torchfdtd serve
+.\torchfdtd-env\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu126
+.\torchfdtd-env\Scripts\python.exe -m pip install "torchfdtd[cuda-kernels]"
+.\torchfdtd-env\Scripts\torchfdtd.exe doctor
+.\torchfdtd-env\Scripts\torchfdtd.exe serve
 ```
 
 `torchfdtd doctor` checks the installation, CUDA device and fused-kernel launch before you start.

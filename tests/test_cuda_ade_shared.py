@@ -32,14 +32,15 @@ def test_weighted_resident_codegen(real, filtered, mirrors):
     assert "REAL" not in source
 
 
-@pytest.mark.parametrize("filtered", [False, True])
-def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
+@pytest.mark.parametrize("filtered,narrow", [(False, False), (True, False), (True, True)])
+def test_plane_pole_launch_arguments_and_strip_exchanges(filtered, narrow):
     # Stop at the low-level launch boundary. All tensors are CPU placeholders.
     cy = CudaYee.__new__(CudaYee)
     cy.g = SimpleNamespace(nz=9, courant=.42, spec={"k_mon": 6})
     cy.nx, cy.ny, cy.nq = 7, 6, 2
     cy.dev, cy.dtype = torch.device("cpu"), torch.double
     cy.ne = cy.nh = 0
+    cy.narrow_halo = narrow
     cy.active, cy.open_cpml = (2, 7), False
     cy.ade_coef = torch.zeros((2, 2))
     cy.wm = torch.ones(7) if filtered else None
@@ -51,7 +52,7 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
         if name not in ("adef", "adea", "tile_e_transpose", "mst") and not name.startswith("plane_"):
             return
         slots = dict(zip(_arguments(_SRC, name), args, strict=True))
-        if name in ("plane_metric", "plane_curl_transpose"):
+        if name in ("plane_metric", "plane_curl_transpose", "plane_filter_transpose", "plane_magnetic_transpose"):
             assert extent == (cy.nx, cy.ny, slots["B"] * 10)
             calls.append((name, slots))
             return
@@ -78,13 +79,20 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
 
     adjoint = _Adjoint(cy, 2, None, W=weights)
     exchanges = [label for label, _ in adjoint.part1_gen(0, None, e)]
-    assert exchanges == (["t", "Ebar"] if filtered else ["Ebar"])
+    assert exchanges == ["cbar"]*narrow + ["t"]*filtered + ["Ebar"]
+    if filtered:
+        # cbar is stored before gbar in the same memory.
+        (first, stored), (second, curl) = calls[:2]
+        assert (first, second) == ("plane_filter_transpose", "plane_magnetic_transpose")
+        assert stored["cz"] is curl["cz"] is adjoint.c[2]
+        assert adjoint.c[0].data_ptr() == adjoint.m[0].data_ptr()
+        del calls[:2]
     assert [name for name, _ in calls] == (["adea", "mst"] if filtered else ["adea"])
     args = calls[0][1]
     assert args["tx"] is (adjoint.t[0] if filtered else adjoint.adj["Ex"])
     assert args["dWz"] is adjoint.dW[2]
     calls.clear()
-    assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["Hbar"]
+    assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["gbar"]*narrow + ["Hbar"]
     if filtered:
         # The M transpose reads gbar stored once per cell by the metric launch.
         metric, current, curl = (args for _, args in calls)

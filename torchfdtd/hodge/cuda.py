@@ -70,12 +70,14 @@ class _TiledFields(dict):
             *slots, cy.be, cy.ae, cy.e_rows, *S, XY, OD, cy.wk, *current, cy.wm, *interval,
             *drive, *((None,)*3 if g is None else g), *q,
         )
+        yield from ()
 
     def magnetic(self, cy, batch, dt, slots, wn):
         cy._launch_tile(
             "tile_h", batch, dt, self["Hx"], self["Hy"], self["Hz"],
             self["Ex"], self["Ey"], self["Ez"], *slots, cy.bh, cy.ah, cy.h_rows, wn,
         )
+        yield from ()
 
 
 class _StagedFields(_TiledFields):
@@ -104,12 +106,16 @@ class _StagedFields(_TiledFields):
         g = self.g if g is None else g
         cy._launch("stage_e", batch, cy.g.nz+1, cy.nx, self["Hx"], self["Hy"], self["Hz"],
                    *slots, cy.be, cy.ae, cy.e_rows, *g, *current, cy.wm, *interval)
+        if cy.narrow_halo:
+            yield "g", g
         cy._launch("update_e", batch, cy.g.nz+1, cy.nx, dt, self["Ex"], self["Ey"], self["Ez"],
                    *S, XY, OD, cy.wk, *g, *interval, *drive, *q)
 
     def magnetic(self, cy, batch, dt, slots, wn):
         cy._launch("stage_h", batch, cy.g.nz+1, cy.nx, self["Ex"], self["Ey"], self["Ez"],
                    *slots, cy.bh, cy.ah, cy.h_rows, *self.c)
+        if cy.narrow_halo:
+            yield "c", self.c
         cy._launch("update_h", batch, cy.g.nz+1, cy.nx, dt, self["Hx"], self["Hy"], self["Hz"],
                    *self.c, wn)
 
@@ -125,6 +131,9 @@ class CudaYee:
     """Holds the fixed problem data (grid, CPML, source, DFT, stencils) for one coarse configuration."""
 
     _fields = _TiledFields
+    # Halo exchanges also pause after the stored curls and cotangents, so two
+    # ghost cells suffice. Needs the staged FP32 layout and a filtered M.
+    narrow_halo = False
 
     def __init__(self, sim, k0, n0, chunk=32):
         cp = prepare_cuda_kernels()
@@ -362,9 +371,9 @@ class CudaYee:
         current = (st["JSX"], st["JSY"], st["JSZ"]) if W is not None else (None,)*3
         drive = (self.g.spec["k_src"], int(pol == "y"), src, km,
                  0 if km < 0 else self.dft.shape[1], self.dft[n], acc)
-        st.electric(self, batch, dt, slots, S, XY, OD, current, self.planes(self.g.nz+1),
-                    drive, g, (None,)*3 if q is None else q)
-        if g is not None:
+        yield from st.electric(self, batch, dt, slots, S, XY, OD, current, self.planes(self.g.nz+1),
+                               drive, g, (None,)*3 if q is None else q)
+        if g is not None and not self.narrow_halo:
             yield "g", g
         yield "E", (st["Ex"], st["Ey"], st["Ez"])
 
@@ -372,9 +381,13 @@ class CudaYee:
         for _ in self.e_half_gen(*args, **kw):
             pass
 
-    def h_half(self, st, n, dt, *, cpml=True, curl_only=False):
+    def h_half_gen(self, st, n, dt, *, cpml=True, curl_only=False):
         slots = self.cpml_slots(st, "h", n) if cpml else (None,)*4
-        st.magnetic(self, st["Ex"].shape[0], dt, slots, None if curl_only else self.wn)
+        yield from st.magnetic(self, st["Ex"].shape[0], dt, slots, None if curl_only else self.wn)
+
+    def h_half(self, *args, **kw):
+        for _ in self.h_half_gen(*args, **kw):
+            pass
 
     def step_gen(self, st, n, S, XY, pol, acc, keep_g=None, OD=None, W=None):
         dt = float(self.g.courant)
@@ -385,7 +398,7 @@ class CudaYee:
         if W is not None:
             self.pole_update(st, W, dt, 0)
             yield "JS", (st["JSX"], st["JSY"], st["JSZ"])
-        self.h_half(st, n, dt)
+        yield from self.h_half_gen(st, n, dt)
         yield "H", (st["Hx"], st["Hy"], st["Hz"])
 
     def step(self, *args, **kw):

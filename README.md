@@ -52,6 +52,8 @@ python -m venv torchfdtd-env
 .\torchfdtd-env\Scripts\torchfdtd.exe serve
 ```
 
+On Linux, replace `.\torchfdtd-env\Scripts\` with `torchfdtd-env/bin/` and drop `.exe`. Keep the PyTorch line: the default Linux build uses CUDA 13, which the CuPy build in `cuda-kernels` does not support.
+
 `torchfdtd doctor` checks the installation, CUDA device and fused-kernel launch before you start.
 
 For a CPU-only installation, use the PyTorch index `https://download.pytorch.org/whl/cpu` and omit `[cuda-kernels]` from the installation command. The `cuda-kernels` extra installs CuPy for the fused CUDA path. See [installation and tested versions](docs/INSTALL.md) for requirements and troubleshooting.

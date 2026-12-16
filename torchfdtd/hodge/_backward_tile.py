@@ -207,57 +207,6 @@ __device__ __forceinline__ void transpose_metric(
     __syncthreads();
 }
 
-// With a filtered pole current the M transpose reads gbar two cells
-// beyond the tile. Recomputing the metric there costs 3.5 (FP32) or
-// 6 (FP64) times the owned cells, so store it once per cell first.
-// Halo cells are periodic copies of owned values: results are unchanged.
-extern "C" __global__ void TILE_BOUNDS tile_e_metric(
-        int B, int P, int N, int NY, REAL dt,
-        const REAL* Ebx, const REAL* Eby, const REAL* Ebz,
-        const REAL* Sx, const REAL* Sy, const REAL* Sz, const REAL* XY, const REAL* OD,
-        const REAL* wk, const REAL* gx, const REAL* gy, const REAL* gz,
-        const REAL* qx, const REAL* qy, const REAL* qz,
-        REAL* dSx, REAL* dSy, REAL* dSz, REAL* dXY, REAL* dOD,
-        int GK0, int GK1, int K0, int K1, REAL* Mbx, REAL* Mby, REAL* Mbz) {
-    __shared__ FilterTile tile;
-    const int tiles = (P+TZ-1)/TZ, b = blockIdx.z/tiles;
-    if (b >= B) return;
-    const int x0 = blockIdx.x*TX, y0 = blockIdx.y*TY, z0 = blockIdx.z%tiles*TZ;
-    transpose_metric<0,0>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
-                          gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
-    const int x = threadIdx.x, y = threadIdx.y, z = threadIdx.z;
-    const int i = x0+x, j = y0+y, k = z0+z;
-    if (i >= N || j >= NY || k >= P) return;
-    if ((dXY && k >= GK0 && k <= GK1) || (dOD && k >= K0 && k <= K1)) {
-        pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,dXY,dOD);
-    }
-    const int t = inner(x,y,z);
-    const long long id = (((long long)b*P+k)*NY+j)*N+i;
-    Mbx[id] = tile.g[0][t];
-    Mby[id] = tile.g[1][t];
-    if (k < P-1) Mbz[id - (long long)b*NY*N] = tile.g[2][t];
-}
-
-// Gather the stored gbar with the two-cell halo of the M transpose.
-__device__ __forceinline__ void load_metric(
-        FilterTile& tile, int b, int x0, int y0, int z0, int P, int N, int NY,
-        const REAL* Mbx, const REAL* Mby, const REAL* Mbz) {
-    constexpr int X = TX+4, Y = TY+4, Z = TZ+4;
-    #pragma unroll 1
-    for (int p = tile_lane(); p < X*Y*Z; p += THREADS) {
-        const int x = p%X-2, y = p/X%Y-2, z = p/(X*Y)-2;
-        const int k = z0+z, t = inner(x,y,z);
-        const int i = periodic(x0+x,N), j = periodic(y0+y,NY);
-        #pragma unroll
-        for (int c = 0; c < 3; ++c) {
-            const int Kp = c == 2 ? P-1 : P;
-            const REAL* m = c == 0 ? Mbx : c == 1 ? Mby : Mbz;
-            tile.g[c][t] = (unsigned)k < (unsigned)Kp ? m[IDX(b,k,j,i)] : (REAL)0;
-        }
-    }
-    __syncthreads();
-}
-
 extern "C" __global__ void TILE_BOUNDS tile_e_transpose(
         int B, int P, int N, int NY, REAL dt,
         const REAL* Ebx, const REAL* Eby, const REAL* Ebz, REAL* Hbx, REAL* Hby, REAL* Hbz,
@@ -268,15 +217,12 @@ extern "C" __global__ void TILE_BOUNDS tile_e_transpose(
         const REAL* qx, const REAL* qy, const REAL* qz,
         REAL* dSx, REAL* dSy, REAL* dSz, REAL* dXY, REAL* dOD,
         int GK0, int GK1, int K0, int K1, int NQ,
-        const REAL* wm, REAL* Jbx, REAL* Jby, REAL* Jbz,
-        const REAL* Mbx, const REAL* Mby, const REAL* Mbz) {
+        const REAL* wm, REAL* Jbx, REAL* Jby, REAL* Jbz) {
     __shared__ FilterTile tile;
     const int tiles = (P+TZ-1)/TZ, b = blockIdx.z/tiles;
     if (b >= B) return;
     const int x0 = blockIdx.x*TX, y0 = blockIdx.y*TY, z0 = blockIdx.z%tiles*TZ;
-    if (Mbx) {
-        load_metric(tile,b,x0,y0,z0,P,N,NY,Mbx,Mby,Mbz);
-    } else if (NQ && wm && z0 <= K1 && z0+TZ > K0) {
+    if (NQ && wm && z0 <= K1 && z0+TZ > K0) {
         transpose_metric<2,2>(tile,b,x0,y0,z0,P,N,NY,dt,Ebx,Eby,Ebz,Sx,Sy,Sz,XY,OD,wk,
                               gx,gy,gz,qx,qy,qz,dSx,dSy,dSz,GK0,GK1,K0,K1);
     } else {
@@ -287,7 +233,7 @@ extern "C" __global__ void TILE_BOUNDS tile_e_transpose(
     const int i = x0+x, j = y0+y, k = z0+z;
     if (i >= N || j >= NY || k >= P) return;
     const bool active = k >= K0 && k <= K1;
-    if (!Mbx && ((dXY && k >= GK0 && k <= GK1) || (dOD && active))) {
+    if ((dXY && k >= GK0 && k <= GK1) || (dOD && active)) {
         pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,dXY,dOD);
     }
     const int ps = NY*N, ij = j*N+i, t = inner(x,y,z);
@@ -323,4 +269,118 @@ extern "C" __global__ void TILE_BOUNDS tile_e_transpose(
         }
     }
 }
+
+// With a filtered pole current the M transpose reads gbar two cells away.
+// Store gbar once per cell and split the electric transpose into plane
+// kernels, so that the pair and pole terms visit the active planes only.
+extern "C" __global__ void plane_metric(
+        int B, int P, int N, int NY, REAL dt,
+        const REAL* __restrict__ Ebx, const REAL* __restrict__ Eby, const REAL* __restrict__ Ebz,
+        const REAL* __restrict__ Sx, const REAL* __restrict__ Sy, const REAL* __restrict__ Sz,
+        const REAL* __restrict__ XY, const REAL* __restrict__ wk,
+        const REAL* __restrict__ gx, const REAL* __restrict__ gy, const REAL* __restrict__ gz,
+        const REAL* __restrict__ qx, const REAL* __restrict__ qy, const REAL* __restrict__ qz,
+        REAL* __restrict__ dSx, REAL* __restrict__ dSy, REAL* __restrict__ dSz, REAL* __restrict__ dXY,
+        int GK0, int GK1, REAL* __restrict__ Mbx, REAL* __restrict__ Mby, REAL* __restrict__ Mbz) {
+    PLANE_SITE;
+    const long long ip = (((long long)b*P+k)*NY+j)*N+i, iq = ip-(long long)b*NY*N;
+    const bool own = k >= GK0 && k <= GK1;
+    REAL ox = 0, oy = 0, oz = 0;
+    if (XY) {
+        auto field = [&](int c, int dx, int dy, int) -> REAL {
+            const int Kp = P;
+            return dt * (c == 0 ? Ebx : Eby)[IDX(b,k,wrap(j+dy,NY),wrap(i+dx,N))];
+        };
+        plane_pairs(nullptr,XY,b,k,j,i,P,N,NY,field,ox,oy,oz);
+        if (own && dXY) pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,dXY,nullptr);
+    }
+    const bool in = (OPEN_CPML || k > 0) && k < P-1;
+    const REAL tx = dt * stencil_t<0>(ProdA{Ebx,Sx},b,k,j,i,P,N,NY,wk);
+    const REAL ty = dt * stencil_t<1>(ProdA{Eby,Sy},b,k,j,i,P,N,NY,wk);
+    Mbx[ip] = in ? Sx[ip] * tx + ox : (REAL)0;
+    Mby[ip] = in ? Sy[ip] * ty + oy : (REAL)0;
+    if (own) {
+        const REAL ux = qx ? qx[ip] : stencil_t<0>(ProdA{gx,Sx},b,k,j,i,P,N,NY,wk);
+        const REAL uy = qy ? qy[ip] : stencil_t<1>(ProdA{gy,Sy},b,k,j,i,P,N,NY,wk);
+        dSx[ip] += dt * Ebx[ip] * ux + gx[ip] * tx;
+        dSy[ip] += dt * Eby[ip] * uy + gy[ip] * ty;
+    }
+    if (k < P-1) {
+        const REAL tz = dt * stencil_t<2>(ProdA{Ebz,Sz},b,k,j,i,P-1,N,NY,wk);
+        Mbz[iq] = Sz[iq] * tz;
+        if (own) {
+            const REAL uz = qz ? qz[iq] : stencil_t<2>(ProdA{gz,Sz},b,k,j,i,P-1,N,NY,wk);
+            dSz[iq] += dt * Ebz[iq] * uz + gz[iq] * tz;
+        }
+    }
+}
+
+extern "C" __global__ void plane_pairs_transpose(
+        int B, int P, int N, int NY, REAL dt,
+        const REAL* __restrict__ Ebx, const REAL* __restrict__ Eby, const REAL* __restrict__ Ebz,
+        const REAL* __restrict__ OD,
+        const REAL* __restrict__ gx, const REAL* __restrict__ gy, const REAL* __restrict__ gz,
+        REAL* __restrict__ dOD, REAL* __restrict__ Mbx, REAL* __restrict__ Mby, REAL* __restrict__ Mbz,
+        int K0, int NK) {
+    GRID_IDX_R
+    if (k < P-1) {
+        auto field = [&](int c, int dx, int dy, int dz) -> REAL {
+            const int Kp = c == 2 ? P-1 : P;
+            if ((unsigned)(k+dz) >= (unsigned)Kp) return (REAL)0;
+            return (c == 0 ? Ebx : c == 1 ? Eby : Ebz)[IDX(b,k+dz,wrap(j+dy,NY),wrap(i+dx,N))];
+        };
+        REAL ox, oy, oz;
+        plane_pairs(OD,nullptr,b,k,j,i,P,N,NY,field,ox,oy,oz);
+        const long long id = (((long long)b*P+k)*NY+j)*N+i;
+        if (OPEN_CPML || k > 0) {
+            Mbx[id] += dt * ox;
+            Mby[id] += dt * oy;
+        }
+        Mbz[id-(long long)b*NY*N] += dt * oz;
+    }
+    pair_gradients(o3idx(b,k,j,i,P,N,NY),k,P,dt,Ebx,Eby,Ebz,gx,gy,gz,nullptr,dOD);
+}
+
+extern "C" __global__ void plane_current_transpose(
+        int B, int P, int N, int NY, int NQ, const REAL* __restrict__ wm,
+        const REAL* __restrict__ Mbx, const REAL* __restrict__ Mby, const REAL* __restrict__ Mbz,
+        REAL* __restrict__ Jbx, REAL* __restrict__ Jby, REAL* __restrict__ Jbz, int K0, int NK) {
+    GRID_IDX_R
+    #pragma unroll
+    for (int c = 0; c < 3; ++c) {
+        const int Kp = c == 2 ? P-1 : P;
+        if (k >= Kp) break;
+        const REAL value = stencil(c == 0 ? Mbx : c == 1 ? Mby : Mbz,b,k,j,i,Kp,N,NY,c,wm);
+        const PoleEdge edge = pole_edge(b,k,j,i,Kp,N,NY,NQ);
+        REAL* jb = c == 0 ? Jbx : c == 1 ? Jby : Jbz;
+        for (int q = 0; q < NQ; ++q) jb[edge.base + q*edge.stride] -= value;
+    }
+}
+
+// F1 omits z differences at both end nodes, even on an open CPML.
+extern "C" __global__ void plane_curl_transpose(
+        int B, int P, int N, int NY,
+        const REAL* __restrict__ bx, const REAL* __restrict__ by, const REAL* __restrict__ bz,
+        REAL* __restrict__ Hbx, REAL* __restrict__ Hby, REAL* __restrict__ Hbz,
+        const REAL* Pbex, const REAL* Pbey, REAL* outPbex, REAL* outPbey,
+        const REAL* be, const REAL* ae, const int* rows) {
+    PLANE_SITE;
+    const int ps = NY*N, ij = j*N+i, xp = wrap(i+1,N)-i, yp = (wrap(j+1,NY)-j)*N;
+    const long long ip = ((long long)b*P+k)*ps+ij, iq = ip-(long long)b*ps;
+    if (k < P-1) {
+        REAL x0b = 0, y0b = 0, x1b = 0, y1b = 0;
+        if (k > 0) {
+            transpose_cpml(bx[ip],by[ip],k,P,b,ps,ij,true,
+                           Pbex,Pbey,outPbex,outPbey,be,ae,rows,x0b,y0b);
+        }
+        if (k+1 < P-1) {
+            transpose_cpml(bx[ip+ps],by[ip+ps],k+1,P,b,ps,ij,false,
+                           Pbex,Pbey,outPbex,outPbey,be,ae,rows,x1b,y1b);
+        }
+        Hbx[iq] += (x0b - x1b) + (bz[iq+yp] - bz[iq]);
+        Hby[iq] += (y0b - y1b) + (bz[iq] - bz[iq+xp]);
+    }
+    Hbz[ip] += (bx[ip] - bx[ip+yp]) + (by[ip+xp] - by[ip]);
+}
+#undef PLANE_SITE
 """

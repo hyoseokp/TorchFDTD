@@ -75,23 +75,30 @@ class _Adjoint:
         yield "Ebar", (adj["Ex"], adj["Ey"], adj["Ez"])
 
     def part2_gen(self, n, S, XY, g, q=(None, None, None)):
-        """Transpose the electric metric, CPML incidence and filtered current in one tile."""
+        """Transpose the electric metric, CPML incidence and filtered current."""
         cy, adj = self.cy, self.adj
         for k in ("Ex", "Ey"):
             if not cy.open_cpml:
                 adj[k][:, 0].zero_()
             adj[k][:, -1].zero_()
-        current = (adj["JX"], adj["JY"], adj["JZ"]) if self.W is not None else (None,)*3
         dt, electric = float(cy.g.courant), (adj["Ex"], adj["Ey"], adj["Ez"])
-        material = (*S, XY, self.OD, cy.wk, *g, *q, *self.dS, self.dXY, self.dOD, *self.gplanes, *cy.planes(self.P))
+        magnetic = (adj["Hx"], adj["Hy"], adj["Hz"])
+        cpml = (*cy.cpml_slots(adj, "e", n + 1), cy.be, cy.ae, cy.e_rows)
+        current = (adj["JX"], adj["JY"], adj["JZ"]) if self.W is not None else (None,)*3
         if self.m is not None:
-            cy._launch_tile("tile_e_metric", self.B, dt, *electric, *material, *self.m)
-        cy._launch_tile(
-            "tile_e_transpose", self.B, dt, *electric, adj["Hx"], adj["Hy"], adj["Hz"],
-            *cy.cpml_slots(adj, "e", n + 1), cy.be, cy.ae, cy.e_rows,
-            *material, cy.nq if self.W is not None else 0, cy.wm, *current,
-            *(self.m if self.m is not None else (None,)*3),
-        )
+            size = self.B, self.P, self.N
+            cy._launch("plane_metric", *size, dt, *electric, *S, XY, cy.wk, *g, *q, *self.dS, self.dXY,
+                       *self.gplanes, *self.m)
+            if self.OD is not None:
+                cy._launch("plane_pairs_transpose", *size, dt, *electric, self.OD, *g, self.dOD, *self.m)
+            cy._launch_q("plane_current_transpose", *size, cy.wm, *self.m, *current)
+            cy._launch("plane_curl_transpose", *size, *self.m, *magnetic, *cpml)
+        else:
+            cy._launch_tile(
+                "tile_e_transpose", self.B, dt, *electric, *magnetic, *cpml,
+                *S, XY, self.OD, cy.wk, *g, *q, *self.dS, self.dXY, self.dOD,
+                *self.gplanes, *cy.planes(self.P), cy.nq if self.W is not None else 0, cy.wm, *current,
+            )
         yield "Hbar", (adj["Hx"], adj["Hy"], adj["Hz"])
 
 

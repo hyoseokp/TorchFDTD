@@ -19,6 +19,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - The Install workflow installs the wheel into a fresh environment on Ubuntu, Windows and macOS (Apple silicon) with Python 3.10 and 3.12 and runs the solver, the workbench, `torchfdtd doctor` and the README examples. INSTALL.md gains the Linux GPU commands and states that Macs with Intel processors are not supported (9d418ff).
 
+### Changed
+
+- The electric transpose of fused Hodge adjoints with filtered poles runs as four plane kernels instead of two tile kernels, and its pair and pole terms visit the active planes only. On an RTX 3060 it takes 1.5 to 1.7 times less time in FP32 and 1.3 to 1.5 times less in FP64. Forward results are unchanged and gradients change at rounding level (19e2e6d).
+
 ### Validation scope
 
 - The Verify CI and the Install workflow (Ubuntu, Windows and macOS, CPU only) passed on the release commit, and a clean CPU and CUDA install of the 1.8.2 wheel on an RTX 3060 (Windows, torch 2.10, CuPy 13.6) passed every step, including a fused CUDA forward run and the README examples. The CuPy fix was also run on Ubuntu 22.04 under WSL2 with torch 2.15 for CUDA 13 and no system CUDA toolkit. CUDA on Linux outside WSL2, other GPUs and the full release suite remain outside this release's validation.

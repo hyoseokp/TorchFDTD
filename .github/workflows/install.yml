@@ -1,4 +1,4 @@
-# Builds the wheel, installs it into a fresh CPU environment on each system and
+# Builds the wheel, installs it with the PyPI build of torch into a fresh environment on each system and
 # runs the solver, the workbench server, `torchfdtd doctor` and the README
 # examples there. Hosted runners have no GPU; CUDA installs are checked by hand.
 name: Install
@@ -30,7 +30,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m pip install build
       # --skip-cuda always exits 1 because a full record needs the CUDA steps, so the next step judges the record.
-      - run: python scripts/clean_install_check.py --skip-cuda --local-root "$RUNNER_TEMP/torchfdtd-clean" --output install-record.json || true
+      - run: python scripts/clean_install_check.py --skip-cuda --torch-index https://pypi.org/simple --local-root "$RUNNER_TEMP/torchfdtd-clean" --output install-record.json || true
       - name: Every CPU step and README example passed
         run: |
           python - <<'PY'

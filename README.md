@@ -46,6 +46,7 @@ Select a CUDA-enabled PyTorch build and install the `cuda-kernels` extra:
 
 ```
 python -m venv torchfdtd-env
+.\torchfdtd-env\Scripts\python.exe -m pip install --upgrade pip
 .\torchfdtd-env\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 .\torchfdtd-env\Scripts\python.exe -m pip install "torchfdtd[cuda-kernels]"
 .\torchfdtd-env\Scripts\torchfdtd.exe doctor

@@ -92,6 +92,7 @@ PowerShell:
 
 ```
 python -m venv torchfdtd-env
+.\torchfdtd-env\Scripts\python.exe -m pip install --upgrade pip
 .\torchfdtd-env\Scripts\python.exe -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 .\torchfdtd-env\Scripts\python.exe -m pip install "torchfdtd[cuda-kernels]"
 .\torchfdtd-env\Scripts\torchfdtd.exe doctor
@@ -102,6 +103,7 @@ On Linux:
 
 ```sh
 python3 -m venv torchfdtd-env
+torchfdtd-env/bin/python -m pip install --upgrade pip
 torchfdtd-env/bin/python -m pip install torch --index-url https://download.pytorch.org/whl/cu126
 torchfdtd-env/bin/python -m pip install "torchfdtd[cuda-kernels]"
 torchfdtd-env/bin/torchfdtd doctor
@@ -118,9 +120,9 @@ fused kernels as an error. Gradients on the GPU (`DifferentiableSimulation`)
 always need a working CuPy.
 
 Use `https://download.pytorch.org/whl/cpu` and drop `[cuda-kernels]` on a
-machine without an NVIDIA GPU; every simulation then runs on the CPU. The
-pip bundled with Python 3.10 (21.2.4) installs the wheel; upgrading pip is not
-required. Versioned wheels can also be taken from a
+machine without an NVIDIA GPU; every simulation then runs on the CPU. Keep
+the pip upgrade: pip 22.3 to 23.1, which Python 3.10.11 bundles, rejects wheels on
+the PyTorch index and then fails with `No matching distribution found for flit_core`. Versioned wheels can also be taken from a
 [GitHub release](https://github.com/hyoseokp/TorchFDTD/releases/latest) or built
 from a checkout (below). To install a downloaded wheel, use
 `python -m pip install "torchfdtd-1.1.7-py3-none-any.whl[cuda-kernels]"`.

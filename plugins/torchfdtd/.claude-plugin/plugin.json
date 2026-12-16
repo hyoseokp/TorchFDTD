@@ -1,6 +1,6 @@
 {
   "name": "torchfdtd",
-  "version": "1.0.0",
+  "version": "1.8.2",
   "description": "TorchFDTD electromagnetic simulation for Claude Code: a skill for setting up FDTD simulations of photonic devices and the torchfdtd MCP server.",
   "author": {
     "name": "Hyoseok Park"

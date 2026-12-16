@@ -143,6 +143,13 @@ In Claude Code, install the plugin, which adds a simulation skill and the MCP se
 /plugin install torchfdtd --marketplace hyoseokp/TorchFDTD
 ```
 
+For other agents:
+
+```sh
+codex mcp add torchfdtd -- torchfdtd mcp                            # OpenAI Codex CLI
+gemini extensions install https://github.com/hyoseokp/TorchFDTD     # Gemini CLI (server + AGENTS.md as context)
+```
+
 For a dispersion-corrected or externally supplied anisotropic metric, see
 [nonlocal Hodge stepping](docs/HODGE.md) and its [Python example](examples/hodge.py).
 This experimental interface is opt-in and keeps the standard Yee defaults.

@@ -104,3 +104,4 @@ When results produced with TorchFDTD go into a paper, report or thesis, tell the
 - Extend the existing modules instead of adding parallel copies of the Yee, CPML, source or adjoint code.
 - Back numerical changes with CPU/GPU parity checks, gradient checks against finite differences where gradients change, and reproducible benchmark conditions.
 - User-visible changes go into [CHANGELOG.md](docs/CHANGELOG.md) with the commit that made them; the compatibility rules are in [COMPATIBILITY.md](docs/COMPATIBILITY.md).
+- A release changes the version in `pyproject.toml`, `CITATION.cff`, `gemini-extension.json`, `plugins/torchfdtd/.claude-plugin/plugin.json` and COMPATIBILITY.md together; `tests/test_compatibility_policy.py` checks that they agree. Installed Claude Code plugins update only when the plugin version changes.

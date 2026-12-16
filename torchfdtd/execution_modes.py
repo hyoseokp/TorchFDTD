@@ -46,12 +46,8 @@ def execution_resources():
         from .cuda_memory import cuda_mem_info
         free, total = cuda_mem_info()
         record.update(gpu=torch.cuda.get_device_name(0), gpu_free_bytes=int(free), gpu_total_bytes=int(total))
-        try:
-            from .cuda_bootstrap import prepare_cuda_kernels
-            prepare_cuda_kernels()
-            record['cupy'] = True
-        except RuntimeError:
-            record['cupy'] = False
+        from .cuda_kernels import fused_kernels_available
+        record['cupy'] = fused_kernels_available()
     host = host_memory()
     record.update(host_total_bytes=host['total_bytes'], host_available_bytes=host['available_bytes'])
     return record

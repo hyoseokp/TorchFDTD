@@ -110,11 +110,8 @@ class StateDiagnostics:
         self.backend = 'torch' if self.torch else 'numpy'
         self.extra = getattr(grid, "extra_diagnostics", ())
         if fused and self.torch and grid.E.is_cuda and not self.extra:
-            try:
-                import cupy
-            except ImportError:
-                pass
-            else:
+            from .cuda_kernels import fused_kernels_available
+            if fused_kernels_available():
                 from .cuda_diagnostics import CudaStateDiagnostics
                 self.cuda = CudaStateDiagnostics(self)
                 self.backend = 'fused_cuda'

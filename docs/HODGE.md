@@ -398,11 +398,12 @@ couplings, source and DFT updates. The post-source pole update needs the
 new electric field and remains a separate operation.
 
 Plane field transposes use one shared tile kernel per half step in both
-layouts, except the electric transpose with a filtered pole coupling M. It
-runs as plane kernels: the first stores gbar once per edge, the second adds
-the pair terms, the third applies the transpose of M to the pole currents,
-and the last applies the curl and CPML transposes. The pair and pole kernels
-visit the active planes only. A single tile would recompute the metric on
+layouts, except with a filtered pole coupling M, where both run as plane
+kernels. The magnetic transpose stores cbar, then applies its curl, CPML and
+monitor terms. In the electric transpose the first kernel stores gbar once
+per edge, the second adds the pair terms, the third applies the transpose of
+M to the pole currents, and the last applies the curl and CPML transposes.
+The pair and pole kernels visit the active planes only. A single tile would recompute the metric on
 3.5 (FP32) or 6 (FP64) times its own cells. A tile uses
 16×6×6 threads in FP32 (up to 48,000 bytes of shared memory) or 8×4×4 in
 FP64 (up to 36,864 bytes).
@@ -417,7 +418,12 @@ current filter. The adjoint still evaluates derivatives at zero
 weight. A local diagonal update reads only each thread's own curl.
 During the backward pass, chunk replay retains the electric driving field for material
 gradients. Pole transposes can also require a three-component temporary,
-and a filtered coupling M a second one for the stored gbar.
+and a filtered coupling M a second one for the stored cbar and gbar.
+
+A domain with exchanged ghost cells needs four per side. With the staged
+FP32 layout and a filtered M, `cy.narrow_halo = True` also pauses the step
+generators at the stored curls and cotangents (`g`, `c`, `cbar`, `gbar`),
+and two ghost cells per side suffice. The caller refills them at each pause.
 
 For P = nz + 1 and e, h active node and half-plane CPML counts, a
 forward state holds 6P−3 field planes and 4(e+h) auxiliary planes

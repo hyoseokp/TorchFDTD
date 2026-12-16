@@ -9,6 +9,14 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+### Changed
+
+- The magnetic transpose of fused Hodge adjoints with filtered poles runs as two plane kernels instead of one tile kernel and reuses the memory of the electric transpose. Gradients change at rounding level.
+
+### Added
+
+- `narrow_halo` on the low-level staged FP32 Hodge backend (experimental): the step generators also pause at the stored curls and cotangents, so a domain with exchanged ghost cells needs two per side instead of four.
+
 ## 1.8.2 (2026-12-16)
 
 ### Fixed

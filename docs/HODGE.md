@@ -398,10 +398,12 @@ couplings, source and DFT updates. The post-source pole update needs the
 new electric field and remains a separate operation.
 
 Plane field transposes use one shared tile kernel per half step in both
-layouts. With a filtered pole coupling M, the electric transpose runs in two
-launches: the material transpose stores gbar once per edge, and the second
-launch reads it with the two-cell halo of M. A single tile would recompute
-the metric on 3.5 (FP32) or 6 (FP64) times its own cells. A tile uses
+layouts, except the electric transpose with a filtered pole coupling M. It
+runs as plane kernels: the first stores gbar once per edge, the second adds
+the pair terms, the third applies the transpose of M to the pole currents,
+and the last applies the curl and CPML transposes. The pair and pole kernels
+visit the active planes only. A single tile would recompute the metric on
+3.5 (FP32) or 6 (FP64) times its own cells. A tile uses
 16×6×6 threads in FP32 (up to 48,000 bytes of shared memory) or 8×4×4 in
 FP64 (up to 36,864 bytes).
 The inner tile holds three components with two halo cells per side.

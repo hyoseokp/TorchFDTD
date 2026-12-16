@@ -1,0 +1,43 @@
+# Builds the wheel, installs it into a fresh CPU environment on each system and
+# runs the solver, the workbench server, `torchfdtd doctor` and the README
+# examples there. Hosted runners have no GPU; CUDA installs are checked by hand.
+name: Install
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  clean-install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ['3.10', '3.12']
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the check reads the last commit that touched the browser assets
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install build
+      # --skip-cuda always exits 1 because a full record needs the CUDA steps, so the next step judges the record.
+      - run: python scripts/clean_install_check.py --skip-cuda --local-root "$RUNNER_TEMP/torchfdtd-clean" --output install-record.json || true
+      - name: Every CPU step and README example passed
+        run: |
+          python - <<'PY'
+          import json
+          record = json.load(open('install-record.json', encoding='utf-8'))
+          print(record['host'], record['environments']['g8-cpu']['packages'])
+          # readme_examples counts as failed here because its CUDA example was skipped; judge the CPU examples themselves.
+          assert {s['name'] for s in record['steps'] if s['status'] != 'passed'} == {'cuda_environment', 'readme_examples'}
+          assert {b['status'] for b in record['readme_examples']['blocks'] if b['mode'] == 'cpu'} == {'passed'}
+          PY

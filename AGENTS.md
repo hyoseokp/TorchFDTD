@@ -27,7 +27,7 @@ pip install "torchfdtd[mcp]"                   # adds the MCP server for agents
 torchfdtd doctor                               # checks torch, CUDA, CuPy and the fused-kernel launch
 ```
 
-Install a CUDA build of PyTorch first for GPU runs ([INSTALL.md](docs/INSTALL.md)). Without CuPy the PyTorch kernels run on the GPU; without CUDA everything runs on the CPU.
+Install a CUDA build of PyTorch first for GPU runs ([INSTALL.md](docs/INSTALL.md)). Without a working CuPy, simulations run on the GPU with the PyTorch kernels, but `DifferentiableSimulation` on the GPU raises an error; without CUDA everything runs on the CPU.
 
 ## Shortest working path
 

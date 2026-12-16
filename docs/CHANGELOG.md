@@ -25,7 +25,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Validation scope
 
-- The Verify CI and the Install workflow (Ubuntu, Windows and macOS, CPU only) passed on the release commit, and a clean CPU and CUDA install of the 1.8.2 wheel on an RTX 3060 (Windows, torch 2.10, CuPy 13.6) passed every step, including a fused CUDA forward run and the README examples. The CuPy fix was also run on Ubuntu 22.04 under WSL2 with torch 2.15 for CUDA 13 and no system CUDA toolkit. CUDA on Linux outside WSL2, other GPUs and the full release suite remain outside this release's validation.
+- The Verify CI and the Install workflow (Ubuntu, Windows and macOS, CPU only) passed on the release commit, and a clean CPU and CUDA install of the 1.8.2 wheel on an RTX 3060 (Windows, torch 2.10, CuPy 13.6) passed every step, including a fused CUDA forward run and the README examples. The CuPy fix was also run on Ubuntu 22.04 under WSL2 with torch 2.15 for CUDA 13 and no system CUDA toolkit. The electric transpose change passed the Hodge CUDA tests (251) on the RTX 3060 and was not measured on GH200. CUDA on Linux outside WSL2, other GPUs and the full release suite remain outside this release's validation.
 
 ## 1.8.1 (2026-12-15)
 

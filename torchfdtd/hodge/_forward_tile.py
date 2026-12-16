@@ -397,5 +397,4 @@ extern "C" __global__ void update_h(
     };
     apply_magnetic(b,k,j,i,P,N,NY,dt,Hx,Hy,Hz,filter);
 }
-#undef PLANE_SITE
 """

@@ -48,11 +48,11 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
     calls = []
 
     def capture(name, extent, *args):
-        if name not in ("adef", "adea", "tile_e_metric", "tile_e_transpose", "mst"):
+        if name not in ("adef", "adea", "tile_e_transpose", "mst") and not name.startswith("plane_"):
             return
         slots = dict(zip(_arguments(_SRC, name), args, strict=True))
-        if name == "tile_e_metric":
-            assert extent == (cy.nx, cy.ny, slots["B"] * 12)
+        if name in ("plane_metric", "plane_curl_transpose"):
+            assert extent == (cy.nx, cy.ny, slots["B"] * 10)
             calls.append((name, slots))
             return
         if name == "tile_e_transpose":
@@ -85,13 +85,13 @@ def test_plane_pole_launch_arguments_and_strip_exchanges(filtered):
     assert args["dWz"] is adjoint.dW[2]
     calls.clear()
     assert [label for label, _ in adjoint.part2_gen(0, weights, None, e)] == ["Hbar"]
-    # The M transpose reads gbar stored once per cell by the metric launch.
-    assert [name for name, _ in calls] == (["tile_e_metric", "tile_e_transpose"] if filtered else ["tile_e_transpose"])
-    name, args = calls[-1]
-    assert name == "tile_e_transpose" and args["Jby"] is adjoint.adj["JY"]
     if filtered:
-        metric = calls[0][1]
-        assert metric["Mbz"] is args["Mbz"] is adjoint.m[2]
-        assert metric["dOD"] is adjoint.dOD and (metric["K0"], metric["K1"]) == (2, 7)
+        # The M transpose reads gbar stored once per cell by the metric launch.
+        metric, current, curl = (args for _, args in calls)
+        assert [name for name, _ in calls] == ["plane_metric", "plane_current_transpose", "plane_curl_transpose"]
+        assert metric["Mbz"] is current["Mbz"] is curl["bz"] is adjoint.m[2]
+        assert current["Jby"] is adjoint.adj["JY"] and curl["Hbx"] is adjoint.adj["Hx"]
     else:
-        assert adjoint.m is None and args["Mbx"] is None
+        (name, args), = calls
+        assert name == "tile_e_transpose" and args["Jby"] is adjoint.adj["JY"]
+        assert adjoint.m is None

@@ -9,6 +9,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+### Changed
+
+- The electric transpose of fused Hodge adjoints with filtered poles runs as four plane kernels instead of two tile kernels, and its pair and pole terms visit the active planes only. On an RTX 3060 it takes 1.5 to 1.7 times less time in FP32 and 1.3 to 1.5 times less in FP64. Forward results are unchanged and gradients change at rounding level.
+
 ## 1.8.1 (2026-12-15)
 
 ### Added

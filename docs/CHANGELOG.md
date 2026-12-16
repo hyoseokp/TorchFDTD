@@ -9,6 +9,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+## 1.8.2 (2026-12-16)
+
 ### Fixed
 
 - CUDA runs no longer stop when CuPy imports but cannot compile a kernel, as with CuPy for CUDA 12 beside the CUDA 13 torch that `pip` installs on Linux (`CuPy failed to load libnvrtc.so.12`). The divergence check and the streamed tiles used CuPy whenever it was installed; they now use it only when it works, so resident runs fall back to the torch kernels on the GPU and streamed tiles to the CPU. Results are unchanged (ad23fa5).

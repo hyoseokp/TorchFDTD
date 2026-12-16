@@ -40,7 +40,12 @@ class _Adjoint:
             self.dW = [torch.zeros_like(w) for w in W]
         self.t = [z(P), z(P), z(P - 1)] if W is not None and cy.wm is not None else None
         # gbar of the electric metric, stored once for the M transpose of the filtered poles
-        self.m = [z(P), z(P), z(P - 1)] if self.t is not None else None
+        # and, earlier in the same step, cbar of the magnetic filter in the same memory.
+        self.m = self.c = None
+        if self.t is not None:
+            stored = torch.zeros((B * (3 * P - 1), cy.ny, N), device=cy.dev, dtype=cy.dtype)
+            views = lambda *p: [v.view(B, -1, cy.ny, N) for v in stored[:B * sum(p)].split([B * q for q in p])]
+            self.m, self.c = views(P, P, P - 1), views(P - 1, P - 1, P)
 
     def step(self, n, S, XY, G, g, e=None):
         """Transpose of forward step n, given g = C^T h (- M sum J) of that step (and its new e with poles)."""
@@ -56,14 +61,18 @@ class _Adjoint:
     def part1_gen(self, n, G, e=None):
         """Magnetic transpose and observation seed, then the post-source pole transpose."""
         cy, B, P, N, adj = self.cy, self.B, self.P, self.N, self.adj
-        cy._launch_tile(
-            "tile_h_transpose", B, float(cy.g.courant), adj["Hx"], adj["Hy"], adj["Hz"],
-            adj["Ex"], adj["Ey"], adj["Ez"], *cy.cpml_slots(adj, "h", n + 1),
-            cy.bh, cy.ah, cy.h_rows, cy.wn, cy.g.spec["k_mon"], cy.dft.shape[1], cy.dft[n], G,
-        )
+        dt, electric, magnetic = float(cy.g.courant), (adj["Ex"], adj["Ey"], adj["Ez"]), (adj["Hx"], adj["Hy"], adj["Hz"])
+        cpml = (*cy.cpml_slots(adj, "h", n + 1), cy.bh, cy.ah, cy.h_rows)
+        seed = cy.g.spec["k_mon"], cy.dft.shape[1], cy.dft[n], G
+        if self.m is not None:
+            cy._launch("plane_filter_transpose", B, P, N, dt, *magnetic, cy.wn, *self.c)
+            if cy.narrow_halo:
+                yield "cbar", self.c
+            cy._launch("plane_magnetic_transpose", B, P, N, *self.c, *electric, *cpml, *seed)
+        else:
+            cy._launch_tile("tile_h_transpose", B, dt, *magnetic, *electric, *cpml, cy.wn, *seed)
         if self.W is not None:
             PJb = (adj["PX"], adj["JX"], adj["PY"], adj["JY"], adj["PZ"], adj["JZ"])
-            electric = (adj["Ex"], adj["Ey"], adj["Ez"])
             output = self.t if self.t is not None else electric
             cy._launch_q(
                 "adea", B, P, N, float(cy.g.courant), cy.ade_coef, cy.wm,
@@ -91,6 +100,8 @@ class _Adjoint:
                        *self.gplanes, *self.m)
             if self.OD is not None:
                 cy._launch("plane_pairs_transpose", *size, dt, *electric, self.OD, *g, self.dOD, *self.m)
+            if cy.narrow_halo:
+                yield "gbar", self.m
             cy._launch_q("plane_current_transpose", *size, cy.wm, *self.m, *current)
             cy._launch("plane_curl_transpose", *size, *self.m, *magnetic, *cpml)
         else:
@@ -289,7 +300,7 @@ class RevRun(_PlaneRun):
             yield from A.part1_gen(
                 n, G, [st[k] for k in _E]
             )  # magnetic transpose and poles at e^{n+1}
-            cy.h_half(st, n, -dt, cpml=False)
+            yield from cy.h_half_gen(st, n, -dt, cpml=False)
             yield "H", (st["Hx"], st["Hy"], st["Hz"])
             if W is not None:  # poles back to J^{n+1/2}, P^n
                 cy.pole_update(st, W, dt, 1)

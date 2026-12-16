@@ -178,3 +178,50 @@ def test_tile_kernels_compiled_with_launch_bounds(monkeypatch, dtype):
     assert all(bounded.get_function(n).attributes["max_threads_per_block"] >= threads for n in _TILED_KERNELS)
     monkeypatch.setattr(hodge_cuda, "_fits", lambda function, threads: False)
     test_tile_edges_and_batch_tail((13, 9, 13), "symmetric", dtype)
+
+
+@pytest.mark.cuda
+def test_two_ghost_cells_with_narrow_halo():
+    """A periodic cell padded by two exchanged ghost cells repeats the native run and its gradients."""
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from torchfdtd.hodge._transpose import RevRun, interior_interval
+
+    nx, ny, nz = 13, 11, 40
+    grid = HodgeGrid((nx, ny, nz), .06, 30, 12, nz-12, (.53, .63), pml=8)
+    gen = torch.Generator(device="cuda").manual_seed(91)
+    rand = lambda *shape: torch.rand(shape, device="cuda", generator=gen)
+    scales = [.61 + .1*rand(1, p, ny, nx) for p in (nz+1, nz+1, nz)]
+    pairs = torch.zeros((1, nz+1, 12, ny, nx), device="cuda")
+    pairs[:, 18:23] = .003*rand(1, 5, 12, ny, nx)
+    weights = [torch.zeros_like(s) for s in scales]
+    for w in weights:
+        w[:, 18:22] = .12*rand(1, 4, ny, nx)
+    seed = rand(1, 2, 2, 2, ny, nx) - .5
+    sim = DifferentiableSimulation(grid, operator="hodge", wave=rand(grid.steps) - .5, engine="cuda")
+
+    def evaluate(ghost):
+        cy = CudaYee(sim.schedule(), grid.fit.k0, grid.fit.n0)
+        cy.set_poles(((.12, .3), (.18, .8)), (.001, -.02, .001, .003, .004, .006))
+        cy.nx, cy.ny, cy.active, cy.narrow_halo = nx + 2*ghost, ny + 2*ghost, (17, 23), ghost > 0
+        x, y = (torch.arange(-ghost, n+ghost, device="cuda") % n for n in (nx, ny))
+        pad = lambda v: v.index_select(-1, x).index_select(-2, y).contiguous()
+        names = set()
+
+        def drive(steps):
+            for name, arrays in steps:
+                names.add(name)
+                for a in arrays:
+                    a.copy_(pad(a[..., ghost:ghost+ny, ghost:ghost+nx]))
+
+        run = RevRun(cy, [pad(v) for v in scales], None, pad(pairs), [pad(v) for v in weights], "x",
+                     interior_interval(cy), "device", True)
+        drive(run.forward())
+        drive(run.backward(pad(seed)))
+        assert {"g", "c", "cbar", "gbar"} <= names if ghost else not {"c", "cbar", "gbar"} & names
+        return [v[..., ghost:ghost+ny, ghost:ghost+nx] for v in (run.acc, *run.grads) if v is not None]
+
+    expected, actual = evaluate(0), evaluate(2)
+    assert len(expected) == 8
+    for a, b in zip(expected, actual):
+        assert a.norm() > 0 and (a - b).norm() <= 2e-6 * a.norm()

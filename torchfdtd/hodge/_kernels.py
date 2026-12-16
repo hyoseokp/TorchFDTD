@@ -235,7 +235,8 @@ extern "C" __global__ void zout(int B, int P, int N, int NY, int lo, int hi, int
 _SRC += _FORWARD_TILE + _BACKWARD_TILE
 _TILED_KERNELS = ("tile_e", "tile_h", "tile_e_transpose", "tile_h_transpose")
 _RESTRICTED = ("adef", "adea", "mst", "plane_pairs_transpose", "plane_current_transpose")
-_KERNELS = _TILED_KERNELS + _RESTRICTED + ("plane_metric", "plane_curl_transpose", "hgat", "hsct", "zout")
+_KERNELS = _TILED_KERNELS + _RESTRICTED + ("plane_metric", "plane_curl_transpose", "plane_filter_transpose",
+                                             "plane_magnetic_transpose", "hgat", "hsct", "zout")
 _MOD = {}
 
 

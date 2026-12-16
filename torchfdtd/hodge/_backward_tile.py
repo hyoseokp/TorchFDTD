@@ -382,5 +382,60 @@ extern "C" __global__ void plane_curl_transpose(
     }
     Hbz[ip] += (bx[ip] - bx[ip+yp]) + (by[ip+xp] - by[ip]);
 }
+
+// The magnetic transpose in two launches: cbar = -dt N0 Hbar, then the curl,
+// incidence and monitor seed of tile_h_transpose.
+extern "C" __global__ void plane_filter_transpose(
+        int B, int P, int N, int NY, REAL dt,
+        const REAL* __restrict__ Hbx, const REAL* __restrict__ Hby, const REAL* __restrict__ Hbz,
+        const REAL* __restrict__ wn,
+        REAL* __restrict__ cx, REAL* __restrict__ cy, REAL* __restrict__ cz) {
+    PLANE_SITE;
+    const long long ip = (((long long)b*P+k)*NY+j)*N+i, iq = ip-(long long)b*NY*N;
+    if (k < P-1) {
+        cx[iq] = -dt * stencil_t<0>(ArrA{Hbx},b,k,j,i,P-1,N,NY,wn);
+        cy[iq] = -dt * stencil_t<1>(ArrA{Hby},b,k,j,i,P-1,N,NY,wn);
+    }
+    cz[ip] = -dt * stencil_t<2>(ArrA{Hbz},b,k,j,i,P,N,NY,wn);
+}
+
+extern "C" __global__ void plane_magnetic_transpose(
+        int B, int P, int N, int NY,
+        const REAL* __restrict__ cx, const REAL* __restrict__ cy, const REAL* __restrict__ cz,
+        REAL* __restrict__ Ebx, REAL* __restrict__ Eby, REAL* __restrict__ Ebz,
+        const REAL* Pbhx, const REAL* Pbhy, REAL* outPbhx, REAL* outPbhy,
+        const REAL* bh, const REAL* ah, const int* rows,
+        int km, int F, const REAL* wdft, const REAL* G) {
+    PLANE_SITE;
+    const int Q = P-1, ps = NY*N, ij = j*N+i, xm = wrap(i-1,N)-i, ym = (wrap(j-1,NY)-j)*N;
+    const long long ip = ((long long)b*P+k)*ps+ij, iq = ip-(long long)b*ps;
+    REAL sx = cz[ip] - cz[ip+ym], sy = cz[ip+xm] - cz[ip];
+    REAL dx, dy;
+    if (k > 0 && k-1 < Q-OPEN_CPML) {
+        transpose_cpml(cx[iq-ps],cy[iq-ps],k-1,Q,b,ps,ij,false,
+                       Pbhx,Pbhy,outPbhx,outPbhy,bh,ah,rows,dx,dy);
+        sx += dx;
+        sy += dy;
+    }
+    if (k < Q) {
+        transpose_cpml(cx[iq],cy[iq],k,Q,b,ps,ij,true,
+                       Pbhx,Pbhy,outPbhx,outPbhy,bh,ah,rows,dx,dy);
+        if (k < Q-OPEN_CPML) {
+            sx -= dx;
+            sy -= dy;
+        }
+        Ebz[iq] += (cx[iq+ym] - cx[iq]) + (cy[iq] - cy[iq+xm]);
+    }
+    if (k == km) {
+        for (int f = 0; f < F; ++f) {
+            const REAL wc = wdft[2*f], ws = wdft[2*f+1];
+            const long long base = ((long long)b*F+f)*4*ps+ij;
+            sx += wc * G[base] + ws * G[base+2LL*ps];
+            sy += wc * G[base+ps] + ws * G[base+3LL*ps];
+        }
+    }
+    Ebx[ip] += sx;
+    Eby[ip] += sy;
+}
 #undef PLANE_SITE
 """

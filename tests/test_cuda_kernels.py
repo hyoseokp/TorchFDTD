@@ -69,6 +69,23 @@ def test_the_default_kernels_are_fused_and_reproduce_the_torch_fields(monitor):
         np.testing.assert_allclose(got['fields'], expected['fields'], rtol=0, atol=3e-6*np.abs(expected['fields']).max())
 
 
+@pytest.mark.parametrize('kernel', ['auto', 'torch'])
+def test_a_run_completes_when_cupy_imports_but_cannot_compile(kernel, monkeypatch):
+    """CuPy for CUDA 12 beside a CUDA 13 torch imports, then finds no libnvrtc.so.12."""
+    require_cuda()
+    from torchfdtd import cuda_diagnostics, cuda_kernels
+
+    def broken(*args, **kwargs):
+        raise RuntimeError('CuPy failed to load libnvrtc.so.12')
+    monkeypatch.setattr(cuda_kernels, '_compile', broken)
+    monkeypatch.setattr(cuda_diagnostics, '_compile', broken)
+    result = Simulation(Project(region=Region(dimension='3d', size=(2, 2, 2), mesh=.1, pml_cells=4, steps=40, backend='cuda', cuda_kernel=kernel),
+                                sources=[Source(center=(-.2, 0, 0))], monitors=[Monitor(center=(.3, 0, 0))])).run()
+    assert result.summary['cuda_kernel'] == 'torch' and np.abs(result.signals).max() > 0
+    from torchfdtd.execution_modes import execution_resources
+    assert execution_resources()['cupy'] is False  # streamed tiles then run on the CPU
+
+
 @pytest.mark.parametrize('precision', ['float32', 'float64'])
 @pytest.mark.parametrize('layout', ['pml2d', 'pml3d', 'mixed', 'graded'])
 def test_fused_random_fields_and_all_cpml_states(precision, layout):

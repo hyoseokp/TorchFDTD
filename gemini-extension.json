@@ -1,0 +1,12 @@
+{
+  "name": "torchfdtd",
+  "version": "1.8.2",
+  "description": "GPU FDTD electromagnetic simulator for photonics: set up, validate and run projects through MCP tools, with PyTorch adjoint gradients for inverse design.",
+  "contextFileName": "AGENTS.md",
+  "mcpServers": {
+    "torchfdtd": {
+      "command": "torchfdtd",
+      "args": ["mcp"]
+    }
+  }
+}

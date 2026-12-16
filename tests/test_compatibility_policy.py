@@ -1,5 +1,6 @@
 """G9-04: docs/COMPATIBILITY.md names every public export and states the format
 version constants that the code carries; the changelog and the bug template exist."""
+import json
 import re
 import subprocess
 import tempfile
@@ -84,6 +85,9 @@ def test_version_strings_agree_across_pyproject_server_and_document():
     assert torchfdtd.__version__ == importlib.metadata.version('torchfdtd')
     assert f'Version of record: **{version}**' in COMPATIBILITY
     assert f'\n## {version} ' in CHANGELOG
+    assert f'\nversion: {version}\n' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
+    for manifest in ('gemini-extension.json', 'plugins/torchfdtd/.claude-plugin/plugin.json'):
+        assert json.loads((ROOT / manifest).read_text(encoding='utf-8'))['version'] == version, manifest
 
 
 def test_changelog_cites_real_commits_and_carries_the_result_impact_section():

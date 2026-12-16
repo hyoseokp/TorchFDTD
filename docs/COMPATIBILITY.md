@@ -166,9 +166,10 @@ changelog line; `S3` is documented.
 
 ## Support matrix
 
-Python 3.10 or newer; torch 2.2 or newer (2.10.0+cu126 exercised); CuPy `cupy-cuda12x`
+Python 3.10 or newer; torch 2.4 or newer (2.10.0+cu126 exercised); CuPy `cupy-cuda12x`
 13.6 for the fused CUDA kernels; gdstk 0.9.62 to 1.0.x for GDS; Windows 11 and Linux
-exercised, macOS CPU-only and untested. Minimum and maximum versions become fixed by the
+exercised; macOS on Apple silicon CPU-only, with the installation and the README
+examples exercised; macOS on Intel unsupported. Minimum and maximum versions become fixed by the
 installation tests of gate task G8-06, and this section is updated from that evidence, not
 from intent.
 

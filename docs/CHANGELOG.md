@@ -9,6 +9,14 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ## Unreleased
 
+### Fixed
+
+- CUDA runs no longer stop when CuPy imports but cannot compile a kernel, as with CuPy for CUDA 12 beside the CUDA 13 torch that `pip` installs on Linux (`CuPy failed to load libnvrtc.so.12`). The divergence check and the streamed tiles used CuPy whenever it was installed; they now use it only when it works, so resident runs fall back to the torch kernels on the GPU and streamed tiles to the CPU. Results are unchanged (ad23fa5).
+
+### Added
+
+- The Install workflow installs the wheel into a fresh environment on Ubuntu, Windows and macOS (Apple silicon) with Python 3.10 and 3.12 and runs the solver, the workbench, `torchfdtd doctor` and the README examples. INSTALL.md gains the Linux GPU commands and states that Macs with Intel processors are not supported (9d418ff).
+
 ## 1.8.1 (2026-12-15)
 
 ### Added

@@ -22,7 +22,7 @@
       "repository": "https://github.com/hyoseokp/SPLG-FDTD",
       "agent_guide": "https://github.com/hyoseokp/SPLG-FDTD/blob/main/AGENTS.md",
       "llms_txt": null,
-      "install": "git clone https://github.com/hyoseokp/SPLG-FDTD, then the install steps of its AGENTS.md (pins torchfdtd==1.8.0)",
+      "install": "git clone https://github.com/hyoseokp/SPLG-FDTD && pip install -e ./SPLG-FDTD",
       "mcp": null,
       "cite": "arXiv:2612.15160"
     },

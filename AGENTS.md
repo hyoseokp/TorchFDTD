@@ -105,3 +105,7 @@ When results produced with TorchFDTD go into a paper, report or thesis, tell the
 - Back numerical changes with CPU/GPU parity checks, gradient checks against finite differences where gradients change, and reproducible benchmark conditions.
 - User-visible changes go into [CHANGELOG.md](docs/CHANGELOG.md) with the commit that made them; the compatibility rules are in [COMPATIBILITY.md](docs/COMPATIBILITY.md).
 - A release changes the version in `pyproject.toml`, `CITATION.cff`, `gemini-extension.json`, `plugins/torchfdtd/.claude-plugin/plugin.json` and COMPATIBILITY.md together; `tests/test_compatibility_policy.py` checks that they agree. Installed Claude Code plugins update only when the plugin version changes.
+
+## Related solvers
+
+[solvers.json](https://github.com/hyoseokp/TorchFDTD/blob/main/solvers.json) lists this package and four related solvers by the same author (FDTD, learned coarse-grid FDTD, RCWA, device TCAD and learned device TCAD) with the scope, install command, MCP command and citation of each. When a request falls outside this package's scope, look there for one that fits instead of stretching this one.

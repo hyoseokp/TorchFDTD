@@ -275,10 +275,10 @@
       "change_percent": -3.3136054777846535
     }
   ],
-  "revision": "c8924702e5c9c2f221a9fa16f1e3ad679730feb1",
+  "revision": "0e643dc26d1f19b757986b861e2a51d01faa2cc0",
   "driver": "610.88",
   "cupy": "13.6.0",
-  "baseline": "fc1972eee2a6b5460ea10766c27f3e5b7ff356bd",
+  "baseline": "a7ea58c32893cec16fcb5a0d4e8f3a3ff11145eb",
   "parity_relative_l2": {
     "original__field": 0.0,
     "original__Sx": 5.80540754969725e-16,

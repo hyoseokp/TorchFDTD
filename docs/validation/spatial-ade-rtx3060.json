@@ -1,7 +1,7 @@
 {
   "driver": "610.88",
   "cupy": "13.6.0",
-  "script": "fc1972e:benchmarks/operator_timing.py",
+  "script": "a7ea58c:benchmarks/operator_timing.py",
   "runs": [
     {
       "torch": "2.10.0+cu126",
@@ -235,7 +235,7 @@
           "engine": "tensor_run"
         }
       ],
-      "revision": "3a4ff9bdf55a796c626318fdab4f083a24611754"
+      "revision": "51db62e173ef9ba1e7f4e9fdf142b29f4531e30a"
     },
     {
       "torch": "2.10.0+cu126",
@@ -494,7 +494,7 @@
           "engine": "tensor_run"
         }
       ],
-      "revision": "fc1972eee2a6b5460ea10766c27f3e5b7ff356bd"
+      "revision": "a7ea58c32893cec16fcb5a0d4e8f3a3ff11145eb"
     }
   ]
 }

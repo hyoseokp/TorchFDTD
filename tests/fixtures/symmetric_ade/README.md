@@ -3,8 +3,8 @@
 The 22 arrays in `reference.npz` were produced on the CPU in separate
 processes at both of these TorchFDTD commits.
 
-* `209d9225bc32ae1c2b3e9791fa4af3c648ccaf59` used `HodgeSimulation.run`.
-* `3a4ff9bdf55a796c626318fdab4f083a24611754` used `DifferentiableSimulation`.
+* `dd3fecc0fdf6c802256a1833ff1ee243ecb95854` used `HodgeSimulation.run`.
+* `51db62e173ef9ba1e7f4e9fdf142b29f4531e30a` used `DifferentiableSimulation`.
 
 All array bytes matched between the two runs. The archive SHA-256 is
 `f183ece4d9003ab102442cbe6ef75078631e50bf2670461152ec15f9e70ef0be`.

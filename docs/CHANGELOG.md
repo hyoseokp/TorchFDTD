@@ -21,15 +21,15 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Fixed
 
-- CUDA runs no longer stop when CuPy imports but cannot compile a kernel, as with CuPy for CUDA 12 beside the CUDA 13 torch that `pip` installs on Linux (`CuPy failed to load libnvrtc.so.12`). The divergence check and the streamed tiles used CuPy whenever it was installed; they now use it only when it works, so resident runs fall back to the torch kernels on the GPU and streamed tiles to the CPU. Results are unchanged (ad23fa5).
+- CUDA runs no longer stop when CuPy imports but cannot compile a kernel, as with CuPy for CUDA 12 beside the CUDA 13 torch that `pip` installs on Linux (`CuPy failed to load libnvrtc.so.12`). The divergence check and the streamed tiles used CuPy whenever it was installed; they now use it only when it works, so resident runs fall back to the torch kernels on the GPU and streamed tiles to the CPU. Results are unchanged (8645865).
 
 ### Added
 
-- The Install workflow installs the wheel into a fresh environment on Ubuntu, Windows and macOS (Apple silicon) with Python 3.10 and 3.12 and runs the solver, the workbench, `torchfdtd doctor` and the README examples. INSTALL.md gains the Linux GPU commands and states that Macs with Intel processors are not supported (9d418ff).
+- The Install workflow installs the wheel into a fresh environment on Ubuntu, Windows and macOS (Apple silicon) with Python 3.10 and 3.12 and runs the solver, the workbench, `torchfdtd doctor` and the README examples. INSTALL.md gains the Linux GPU commands and states that Macs with Intel processors are not supported (5277cad).
 
 ### Changed
 
-- The electric transpose of fused Hodge adjoints with filtered poles runs as four plane kernels instead of two tile kernels, and its pair and pole terms visit the active planes only. On an RTX 3060 it takes 1.5 to 1.7 times less time in FP32 and 1.3 to 1.5 times less in FP64. Forward results are unchanged and gradients change at rounding level (19e2e6d).
+- The electric transpose of fused Hodge adjoints with filtered poles runs as four plane kernels instead of two tile kernels, and its pair and pole terms visit the active planes only. On an RTX 3060 it takes 1.5 to 1.7 times less time in FP32 and 1.3 to 1.5 times less in FP64. Forward results are unchanged and gradients change at rounding level (2987fab).
 
 ### Validation scope
 
@@ -39,11 +39,11 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Added
 
-- Experimental `BandSimulation`: one sector of an annulus (r_min to radius, n-fold symmetry, angular order m) solved on the fused CUDA kernels of the Cartesian solver. The sector is mapped to a Cartesian box with the metric folded into the permittivity and a per-radius permeability; the phi seam is a Bloch boundary. Includes plane and volume phasors, ring flux and an adjoint permittivity gradient ([CYLINDRICAL.md](CYLINDRICAL.md#annular-sectors-on-the-cartesian-kernels)). The Cartesian solver and `CylindricalSimulation` are unchanged (3e37601, 15e8308).
+- Experimental `BandSimulation`: one sector of an annulus (r_min to radius, n-fold symmetry, angular order m) solved on the fused CUDA kernels of the Cartesian solver. The sector is mapped to a Cartesian box with the metric folded into the permittivity and a per-radius permeability; the phi seam is a Bloch boundary. Includes plane and volume phasors, ring flux and an adjoint permittivity gradient ([CYLINDRICAL.md](CYLINDRICAL.md#annular-sectors-on-the-cartesian-kernels)). The Cartesian solver and `CylindricalSimulation` are unchanged (28c98c9, b8389ea).
 
 ### Fixed
 
-- Hodge tile kernels whose registers exceed a whole tile block on the device are compiled again with launch bounds. The FP32 electric transposes needed 114 registers per thread on sm_90 (GH200) and failed with `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES`; they now use 96. Devices where the kernels already fit, such as the RTX 3060, run the unchanged code (20952d7).
+- Hodge tile kernels whose registers exceed a whole tile block on the device are compiled again with launch bounds. The FP32 electric transposes needed 114 registers per thread on sm_90 (GH200) and failed with `CUDA_ERROR_LAUNCH_OUT_OF_RESOURCES`; they now use 96. Devices where the kernels already fit, such as the RTX 3060, run the unchanged code (81e3fd7).
 
 ### Validation scope
 
@@ -72,7 +72,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - All three operators use the [resident project loop](HODGE.md) for injection, diagnostics, ADEs, CPML, traces and frequency planes. Nonlocal CUDA updates use the resident curl and a shared 25-point filter.
 - Nonlocal filters reflect on symmetric and antisymmetric faces and truncate at physical PEC walls. External material hashes are cached while the coefficient tensors remain unchanged.
 - The experimental tensor CPML now uses the project end treatment. The symmetric reproduction profile retains its PEC closure. The Yee default is unchanged.
-- Guard the lowest active octant plane and repeated backward passes, add optional mirror ghosts and share CPML coefficients with BoundaryDescription (720b608, f0e4344, cd7ea53).
+- Guard the lowest active octant plane and repeated backward passes, add optional mirror ghosts and share CPML coefficients with BoundaryDescription (b0ff76b, 4a55793, 56fa178).
 - Hodge tensor grids default to the grading of a default project PML face; `HodgeGrid(pml_profile="symmetric")` keeps the paper profile for reproduction.
 
 ### Deprecated

@@ -1,7 +1,7 @@
 # Spatial Lorentz timing on RTX 3060
 
-The spatial ADE changes were tested at `fc1972e` against the earlier
-resident integration at `3a4ff9b`. The [measurements](spatial-ade-rtx3060.json)
+The spatial ADE changes were tested at `a7ea58c` against the earlier
+resident integration at `51db62e`. The [measurements](spatial-ade-rtx3060.json)
 contain all seven samples per row and the peak allocated PyTorch bytes above
 the pre-run baseline. Times below are medians in milliseconds per step.
 These are FP32 measurements on one GeForce RTX 3060 with 12 GiB, driver
@@ -48,10 +48,10 @@ field update at this mesh size.
 
 ## Reproduction
 
-Use [the timing script at fc1972e](https://github.com/hyoseokp/TorchFDTD/blob/fc1972e/benchmarks/operator_timing.py)
+Use [the timing script at a7ea58c](https://github.com/hyoseokp/TorchFDTD/blob/a7ea58c/benchmarks/operator_timing.py)
 for both revisions. Start a fresh process from the checkout under test,
 set `PYTHONPATH` to its root and invoke the script by absolute path with
-`--output results.json`. Add `--without-fused-weights` for `3a4ff9b`.
+`--output results.json`. Add `--without-fused-weights` for `51db62e`.
 On Windows set `TEMP` and `TMP` to an ASCII-only scratch path and
 `CUPY_CACHE_DIR` to an ASCII-only kernel cache.
 

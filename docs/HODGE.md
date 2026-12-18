@@ -91,7 +91,7 @@ the sample and the empty box with the same operator and settings.
 ### Yee regression check
 
 The [RTX 3060 measurements](validation/resident-operators-rtx3060.json)
-compare this resident loop to `209d922` with the dielectric and dispersive
+compare this resident loop to `dd3fecc` with the dielectric and dispersive
 spheres in `python -m benchmarks.monitor_outputs --repeats 9`. Each version
 ran two blocks in reverse order on the second pass, with one warm-up per
 setting per block. These are medians of 18 samples in ms, FP32, 96³ cells,
@@ -287,7 +287,7 @@ the complete output and seven input gradients at symmetric CPML, and
 both precisions of a project ADE case before consolidation. Run
 `python -m benchmarks.operator_timing --output timing.json` on an idle
 CUDA device to measure setup-independent bulk and lens-size field loops.
-For pre-tile comparisons use the script at `fc1972e`. Add
+For pre-tile comparisons use the script at `a7ea58c`. Add
 `--without-fused-weights` when testing earlier revisions without the
 spatial fusion option. The 234 × 234 × 110 lens-size case uses synthetic S, O and
 two oscillator weights, with the extent of a 10 µm diameter, 3.84 µm

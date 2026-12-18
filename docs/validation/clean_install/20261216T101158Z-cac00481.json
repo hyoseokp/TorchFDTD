@@ -2,7 +2,7 @@
   "kind": "clean_install_record",
   "schema_version": 1,
   "recorded_at": "2026-12-16T10:11:58+00:00",
-  "source_commit": "cac004817d990c429dae36239c6287b11d1f7315",
+  "source_commit": "53c8b84f4526f14371f2f06769dc3a456238c47a",
   "dirty_paths": [],
   "packaging_inputs_sha256": "7d85826f3bfe6042905e58c4826890fe05a2b9d0a469ad28461b92e45ede512e",
   "host": {

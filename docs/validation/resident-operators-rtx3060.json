@@ -5,7 +5,7 @@
   "precision": "float32",
   "grid": [96, 96, 96],
   "steps": 800,
-  "baseline": "209d922",
+  "baseline": "dd3fecc",
   "cases": "benchmarks.monitor_outputs.scene",
   "timing": "benchmarks.monitor_outputs.measure",
   "order": [

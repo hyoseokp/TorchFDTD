@@ -6,15 +6,15 @@ weights the staggered plane loop took 5.73% less time on the uniform
 grid and 3.31% less time at lens size.
 
 [Raw measurements and per-array differences](tiles-rtx3060.json) cover
-`c892470`. The [C2 baseline](spatial-ade-rtx3060.md) was `fc1972e`.
-The subsequent C2 commit `2c7b9ea` added documentation only. Both used
+`0e643dc`. The [C2 baseline](spatial-ade-rtx3060.md) was `a7ea58c`.
+The subsequent C2 commit `716af00` added documentation only. Both used
 one GeForce RTX 3060 with 12 GiB, driver 610.88, PyTorch 2.10.0+cu126
 and CuPy 13.6.0. Each revision ran in a fresh process without a competing
 compute workload.
 
 ## Step times
 
-The [earlier all-tile version](https://github.com/hyoseokp/TorchFDTD/blob/041c5c4/docs/validation/tiles-rtx3060.md)
+The [earlier all-tile version](https://github.com/hyoseokp/TorchFDTD/blob/afb6994/docs/validation/tiles-rtx3060.md)
 increased the weighted plane time by 43.9% on the uniform grid and 44.0%
 on the lens. The [new plan rule](../HODGE.md#storage-and-parallelism)
 uses one reusable curl workspace for FP32 planes with a nonlocal filter

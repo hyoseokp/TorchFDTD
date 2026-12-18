@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "description": "Five related open-source solvers by the same author. Pick the one whose scope fits the problem; each repository's AGENTS.md has the full scope, checks and citation. The same file is kept in every repository.",
+  "solvers": [
+    {
+      "id": "torchfdtd",
+      "physics": "Maxwell's equations in the time domain (FDTD), 2D and 3D, differentiable",
+      "use_for": ["waveguides, couplers, rings, photonic crystals", "finite metalenses and metasurfaces", "scatterers, far fields, mode ports, S-parameters", "inverse design with a discrete adjoint"],
+      "not_for": ["semiconductor transport"],
+      "repository": "https://github.com/hyoseokp/TorchFDTD",
+      "agent_guide": "https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md",
+      "llms_txt": "https://hyoseokp.github.io/TorchFDTD/llms.txt",
+      "install": "pip install \"torchfdtd[mcp]\"",
+      "mcp": {"command": "torchfdtd", "args": ["mcp"]},
+      "cite": "arXiv:2609.30039"
+    },
+    {
+      "id": "splg-fdtd",
+      "physics": "Maxwell's equations on a coarse 60 nm FDTD grid with a learned, structure-preserving metric (runs on TorchFDTD)",
+      "use_for": ["laterally periodic, lossless dielectric volumes in 20 nm voxels", "fast inverse design of volumetric meta-optics"],
+      "not_for": ["metals and absorbing media", "indices above 3.5", "fewer than 3.5 coarse cells per wavelength in the medium (check with python -m splg.applicability)"],
+      "repository": "https://github.com/hyoseokp/SPLG-FDTD",
+      "agent_guide": "https://github.com/hyoseokp/SPLG-FDTD/blob/main/AGENTS.md",
+      "llms_txt": null,
+      "install": "git clone https://github.com/hyoseokp/SPLG-FDTD, then the install steps of its AGENTS.md (pins torchfdtd==1.8.0)",
+      "mcp": null,
+      "cite": "arXiv:2612.15160"
+    },
+    {
+      "id": "spectra-rcwa",
+      "physics": "Periodic layered structures by RCWA (Fourier modal method), eigendecomposition-free, differentiable",
+      "use_for": ["diffraction efficiencies of gratings and metasurface unit cells", "thin films and patterned stacks", "many wavelengths and angles in one GPU batch"],
+      "not_for": ["non-periodic devices (use torchfdtd)"],
+      "repository": "https://github.com/hyoseokp/SPECTRA-RCWA",
+      "agent_guide": "https://github.com/hyoseokp/SPECTRA-RCWA/blob/main/AGENTS.md",
+      "llms_txt": "https://github.com/hyoseokp/SPECTRA-RCWA/blob/main/agents/llms.txt",
+      "install": "pip install \"spectra-rcwa[mcp]\"",
+      "mcp": {"command": "spectra-rcwa", "args": ["mcp"]},
+      "cite": "CITATION.cff in the repository"
+    },
+    {
+      "id": "torchtcad",
+      "physics": "Semiconductor device simulation: drift-diffusion, 1D to 3D, DC, AC and C-V, adjoints",
+      "use_for": ["MOS capacitors, FinFET and GAA devices", "device inverse design"],
+      "not_for": ["optics"],
+      "repository": "https://github.com/hyoseokp/TorchTCAD",
+      "agent_guide": "https://github.com/hyoseokp/TorchTCAD/blob/main/AGENTS.md",
+      "llms_txt": "https://github.com/hyoseokp/TorchTCAD/blob/main/llms.txt",
+      "install": "pip install \"torchtcad[mcp]\"",
+      "mcp": {"command": "torchtcad", "args": ["mcp"]},
+      "cite": "torchtcad cite"
+    },
+    {
+      "id": "splgtcad",
+      "physics": "Learned, structure-preserving coarse-grid operators for silicon GAA transport (runs on TorchTCAD)",
+      "use_for": ["fast solves and inverse design inside the bounded nanosheet and three-sheet GAA families"],
+      "not_for": ["other materials, temperatures or device families (use torchtcad)"],
+      "repository": "https://github.com/hyoseokp/SPLGTCAD",
+      "agent_guide": "https://github.com/hyoseokp/SPLGTCAD/blob/main/AGENTS.md",
+      "llms_txt": "https://github.com/hyoseokp/SPLGTCAD/blob/main/llms.txt",
+      "install": "pip install \"splgtcad[mcp]\"",
+      "mcp": {"command": "splgtcad", "args": ["mcp"]},
+      "cite": "splgtcad cite"
+    }
+  ]
+}

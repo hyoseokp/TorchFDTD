@@ -942,9 +942,11 @@ class Simulation:
         host_required = stats.get('host_estimated_mb' if use_cuda else 'estimated_memory_mb')
         if use_cuda:
             from .cuda_memory import cuda_mem_info
-            free, _ = cuda_mem_info()
-            if stats['estimated_memory_mb']*2**20 > free*.75:
-                raise ValueError('Insufficient free GPU memory. Increase mesh spacing or reduce the domain.')
+            required = stats['estimated_memory_mb']*2**20
+            if required > cuda_mem_info()[0]*.75:
+                torch.cuda.empty_cache()                      # the arrays of earlier runs stay in Torch's cache and count as used
+                if required > cuda_mem_info()[0]*.75:
+                    raise ValueError('Insufficient free GPU memory. Increase mesh spacing or reduce the domain.')
         if available is not None and host_required is not None and host_required*2**20 > available*.8:
             raise ValueError('Insufficient available host memory. Increase mesh spacing or reduce the domain.')
         dtype = torch.float64 if r.precision == 'float64' else torch.float32

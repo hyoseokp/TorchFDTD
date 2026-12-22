@@ -132,3 +132,20 @@ def test_admission_counts_memory_held_by_another_process():
     finally:
         holder.stdin.close()
         holder.wait(timeout=120)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(),reason='CUDA unavailable')
+@pytest.mark.parametrize('enough',[True,False])
+def test_a_run_releases_the_arrays_of_earlier_runs_before_it_is_refused(monkeypatch,enough):
+    import torchfdtd.cuda_memory as cm
+    from torchfdtd import Simulation
+    from test_differentiable import project
+    p=project(steps=10,precision='float32');p.region.backend='cuda'
+    query,release,releases=cm.cuda_mem_info,torch.cuda.empty_cache,[]
+    monkeypatch.setattr(torch.cuda,'empty_cache',lambda:releases.append(release()))
+    monkeypatch.setattr(cm,'cuda_mem_info',lambda device=None:query(device) if enough and releases else (1,2**30))
+    if enough:
+        assert len(Simulation(p).run().times)==10
+    else:
+        with pytest.raises(ValueError,match='Insufficient free GPU memory'):Simulation(p).run()
+    assert len(releases)==1

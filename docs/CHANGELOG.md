@@ -30,8 +30,8 @@ Commits that only record validation evidence or documentation ("Record ...",
 ### Validation scope
 
 - On a GH200 (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container, CuPy 13.3), 1,395 of the 1,406 CUDA tests passed, one was skipped and ten failed. Seven of these fail there with 1.8.2 as well: two on the fused material correction, two on the tuning of adjoint execution and three on the streamed policy benchmark. One asks for a platform record of this GPU, and one passes when no other process uses the GPU. The last one showed the rounding of the Poynting vectors that is fixed above.
-- With the final code, the 229 tests of the multi-step kernels, frequency planes and field checks passed on the GH200 and on an RTX 5880 Ada (Windows, torch 2.10, CuPy 13.6), and runs of random scenes on the GH200 were bit for bit those of the per-step kernels.
-- The speeds were measured on the GH200. The Verify CI passed on the release commit, and a clean CPU and CUDA install of the 1.9.0 wheel on the RTX 5880 passed every step, including a fused CUDA forward run and the README examples. The full suite on other GPUs and CUDA on x86-64 Linux remain outside this release's validation.
+- With the final code, the 229 tests of the multi-step kernels, frequency planes and field checks passed on the GH200 and on an RTX 5880 Ada (Windows, Python 3.14, torch 2.10, CuPy 14.2), and runs of random scenes on the GH200 were bit for bit those of the per-step kernels.
+- The speeds were measured on the GH200. The Verify CI and the Install workflow (Ubuntu, Windows and macOS, CPU only) passed on the release commit, and a clean CPU and CUDA install of the 1.9.0 wheel on the RTX 5880 (torch 2.10, CuPy 13.6) passed every step, including a fused CUDA forward run and the README examples. The full suite on other GPUs and CUDA on x86-64 Linux remain outside this release's validation.
 
 ## 1.8.2 (2026-12-16)
 

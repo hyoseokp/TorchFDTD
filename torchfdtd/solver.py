@@ -846,7 +846,8 @@ class Simulation:
     def plan_hash(self):
         return self.plan.plan_hash
 
-    def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False):
+    def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False,
+            steps_per_launch='auto'):
         """Return a Result, or a compact MonitorResult with monitors_only=True.
 
         The compact path skips display frames and final E/H copies. It supports
@@ -854,7 +855,12 @@ class Simulation:
         Fixed-step fused CUDA diagnostics can report failure at the end of a
         batch of checks. A field limit or decay shutoff keeps checks immediate.
         fused_ade=True opts into the experimental real CUDA material correction.
+        steps_per_launch is the number of time steps one CUDA kernel launch advances: 'auto', or 1 to 4.
+        The result is the same bit for bit. 'auto' takes several steps where the scene supports it and the
+        run is long enough to repay compiling the kernel.
         """
+        from .cuda_multistep import validate_steps
+        validate_steps(steps_per_launch)
         if not isinstance(fused_ade, bool):
             raise TypeError('fused_ade must be a boolean.')
         if not isinstance(monitors_only, bool):
@@ -862,8 +868,8 @@ class Simulation:
         self._check_project()
         if self.execution != "resident":
             if (monitors_only or fused_ade or cuda_graph is not True
-                    or type(cuda_graph_steps) is not int or cuda_graph_steps != 1):
-                raise ValueError("monitors_only, fused_ade, cuda_graph and cuda_graph_steps overrides require resident execution.")
+                    or type(cuda_graph_steps) is not int or cuda_graph_steps != 1 or steps_per_launch not in ('auto', 1)):
+                raise ValueError("monitors_only, fused_ade, cuda_graph, cuda_graph_steps and steps_per_launch overrides require resident execution.")
             # Each tiled subproblem acquires ENGINE_LOCK for its own resident
             # solve. The composite job must never hold that lock.
             from .execution_modes import _forward_resources, _run_forward_job
@@ -883,7 +889,7 @@ class Simulation:
             self._bind_project()
             old_dtype = torch.get_default_dtype()
             try:
-                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade)
+                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch)
                 if progress is not None:
                     self._check_project()
                 return result
@@ -892,16 +898,16 @@ class Simulation:
                 fdtd.backend.float = np.float64
                 torch.set_default_dtype(old_dtype)
 
-    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade):
+    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch):
         if self._material == "tensor":
-            if monitors_only or fused_ade:
-                raise ValueError('monitors_only and fused_ade do not support tensor materials.')
+            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1):
+                raise ValueError('monitors_only, fused_ade and steps_per_launch do not support tensor materials.')
             from .tensor_native import run_tensor
             return run_tensor(self.project, progress, cancel)
         from .endpoint_native import uses_endpoint, run_endpoint
         if uses_endpoint(self.project.region) and not self._filtered:
-            if monitors_only or fused_ade:
-                raise ValueError('monitors_only and fused_ade do not support endpoint storage.')
+            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1):
+                raise ValueError('monitors_only, fused_ade and steps_per_launch do not support endpoint storage.')
             return run_endpoint(self.project,progress,cancel)
         from .cuda_graph import CudaStepGraphs, observation_schedule, validate_graph_steps
         p, r = self.project, self.project.region
@@ -998,7 +1004,6 @@ class Simulation:
         prepare_tfsf(g,p,eps,ownership)
         from .run_control import StateDiagnostics, DecayDecision, source_end_time
         control = r.run_control
-        diagnostics = StateDiagnostics(g) if control.auto_shutoff or control.divergence_check else None
         source_end = source_end_time(p, live_oneway=self._filtered)
         decision = DecayDecision(control, source_end, g.time_step)
         if control.auto_shutoff and not math.isfinite(source_end):
@@ -1017,10 +1022,9 @@ class Simulation:
                 profile = torch.tensor(profile, device='cuda', dtype=g.E.dtype) if use_cuda else profile.astype(g.E.dtype)
             values = torch.tensor(values, device='cuda', dtype=dtype) if use_cuda else values.astype(g.E.real.dtype)
             sources[field[0]].append((values, *field_location(field, loc), profile))
-        monitors = [field_location(m.component, index_at(m.center, r, m.component))
-                    for m in p.monitors if m.enabled and m.kind=='point']
+        points = [(m.component, index_at(m.center, r, m.component)) for m in p.monitors if m.enabled and m.kind=='point']
+        monitors = [field_location(*point) for point in points]
         frequency_monitors=[FrequencyPlane(g,p.resolved_monitor(m)) for m in p.monitors if m.enabled and m.kind=='field']
-        frequency_updates=FrequencyUpdates(frequency_monitors)
         plan.verify_planes(frequency_monitors)
         if use_cuda:
             counter = g.step_counter if self._filtered else torch.zeros(1, device='cuda', dtype=torch.long)
@@ -1053,9 +1057,16 @@ class Simulation:
                     traces[counter[0]] = values
             counter.add_(1) if use_cuda else np.add(counter, 1, out=counter)
 
+        multistep = None
+        if use_cuda or steps_per_launch not in ('auto', 1):
+            from .cuda_multistep import prepare_run
+            multistep = prepare_run(g, steps_per_launch, r.steps, sources, points, frequency_monitors, counter, traces,
+                                    graph=cuda_graph)
+        frequency_updates = FrequencyUpdates(frequency_monitors if multistep is None else ())
+        diagnostics = StateDiagnostics(g, stepper=multistep) if control.auto_shutoff or control.divergence_check else None
         graph = None
         setup_warnings = []
-        if use_cuda and cuda_graph:
+        if use_cuda and cuda_graph and multistep is None:
             # Capture a complete native Yee + CPML step, including tensor-time
             # sources and monitor recording. Coefficients stay fixed on device.
             states = [g.E, g.H, counter, traces]
@@ -1088,31 +1099,53 @@ class Simulation:
         if not monitors_only:
             eps_plane = np.array(plane(eps[...,component] if eps.ndim == 4 else eps))
         interval = max(r.snapshot_interval, math.ceil(r.steps/100))
-        frames, frame_steps = [], []
+        frames, frame_steps, device_frames = [], [], []
+        def keep_frames(last=r.steps):
+            """Check and store the frames up to step `last` that are still on the device."""
+            ready = [item for item in device_frames if item[0] <= last]
+            if not ready:
+                return
+            del device_frames[:len(ready)]
+            fields = [field for _, field in ready]
+            for (step, _), field in zip(ready, host(torch.stack(fields)) if use_cuda else map(host, fields)):
+                if not np.isfinite(field).all():
+                    raise FloatingPointError('Fields diverged. Check mesh, sources and precision.')
+                frames.append({'real': np.real, 'imag': np.imag, 'magnitude': np.abs, 'phase': np.angle}[r.complex_display](field))
+                frame_steps.append(step)
         if use_cuda:
             torch.cuda.synchronize()
         setup_seconds = time.perf_counter()-started
         compute_start = time.perf_counter()
         completed = 0
+        frames_read = compute_start
         termination_reason = 'max_steps'
         diagnostic_seconds = 0.
         barriers = set() if monitors_only else set(range(interval, r.steps+1, interval))
         deferred = None
-        if (monitors_only and diagnostics is not None and diagnostics.cuda is not None
+        # Without a reader during the run, checks and frames are read back in batches instead of stopping the device.
+        # Runs that return fields read them at least every second, so that a diverged run ends early.
+        if (progress is None and diagnostics is not None and diagnostics.cuda is not None
                 and not control.auto_shutoff and control.field_limit is None and cancel is None):
             from .cuda_diagnostics import DeferredChecks
-            deferred = DeferredChecks(diagnostics.cuda, decision, math.ceil(r.steps/control.check_interval))
+            deferred = DeferredChecks(diagnostics.cuda, decision, math.ceil(r.steps/control.check_interval),
+                                      math.inf if monitors_only else 1.)
         if diagnostics is not None:
             barriers.update(range(control.check_interval, r.steps+1, control.check_interval))
         width = graph.width if graph is not None else 1
         graph_replays = 0
+        schedule = observation_schedule(r.steps, width, barriers) if multistep is None else multistep.schedule(r.steps, barriers)
         with torch.no_grad():
-            for target, advance in observation_schedule(r.steps, width, barriers):
+            for target, advance in schedule:
                 if cancel is not None and cancel.is_set():
                     termination_reason = 'cancelled'
                     break
-                graph.replay(advance) if graph is not None else step()
-                graph_replays += graph is not None
+                if multistep is not None:
+                    multistep.advance(advance)
+                elif graph is not None:
+                    graph.replay(advance)
+                    graph_replays += 1
+                else:
+                    step()
                 completed = target
                 stop = False
                 if diagnostics is not None and (completed % control.check_interval == 0 or completed == r.steps):
@@ -1123,6 +1156,7 @@ class Simulation:
                         else:
                             deferred.record(completed, final=completed == r.steps)
                     except FloatingPointError as exc:
+                        keep_frames(getattr(exc, 'step', completed)-1)
                         if deferred is not None:
                             raise
                         raise FloatingPointError(f'{exc} (diagnostic step {completed})') from exc
@@ -1130,19 +1164,24 @@ class Simulation:
                 if stop:
                     termination_reason = 'decayed'
                 if not monitors_only and (completed % interval == 0 or completed == r.steps or stop):
-                    field = host(plane((g.E if r.field[0] == 'E' else g.H)[..., component]))
-                    if not np.isfinite(field).all():
-                        raise FloatingPointError('Fields diverged. Check mesh, sources and precision.')
-                    field = {'real': np.real, 'imag': np.imag, 'magnitude': np.abs, 'phase': np.angle}[r.complex_display](field)
-                    frames.append(field)
-                    frame_steps.append(completed)
+                    field = plane((g.E if r.field[0] == 'E' else g.H)[..., component] if multistep is None
+                                  else multistep.view(r.field[0], component))
+                    device_frames.append((completed, field.clone() if use_cuda else field))
+                    if (progress or not use_cuda or time.perf_counter()-frames_read > 1.
+                            or len(device_frames)*field.numel()*field.element_size() > 2**24):
+                        keep_frames()
+                        frames_read = time.perf_counter()
                     if progress:
-                        progress({'step': completed, 'total': r.steps, 'frame': field.tolist(),
+                        progress({'step': completed, 'total': r.steps, 'frame': frames[-1].tolist(),
                                   'elapsed': time.perf_counter()-compute_start,
                                   'termination_reason': termination_reason if stop else None,
                                   'diagnostics': decision.history[-1] if decision.history else None})
                 if stop:
                     break
+            keep_frames()
+            if multistep is not None:
+                multistep.finish()
+                width, graph_replays = multistep.width, multistep.replays
         if use_cuda:
             torch.cuda.synchronize()
         seconds = time.perf_counter()-compute_start
@@ -1159,8 +1198,10 @@ class Simulation:
                 raise FloatingPointError('Non-finite fields detected.')
             peak = float(np.max(np.abs(e)))
         stats.update(plan_hash=plan.plan_hash, backend='cuda' if use_cuda else 'cpu', precision=r.precision,
-                     gpu=torch.cuda.get_device_name() if use_cuda else None, cuda_graph=graph is not None,
+                     gpu=torch.cuda.get_device_name() if use_cuda else None,
+                     cuda_graph=graph is not None or multistep is not None and cuda_graph,
                      cuda_graph_steps=width, cuda_graph_replays=graph_replays,
+                     steps_per_launch=multistep.T if multistep is not None else 1,
                      cuda_kernel=cuda_kernel if use_cuda else None,
                      cuda_monitor_kernel=resolve_cuda_kernel(r, 'cuda_monitor_kernel') if use_cuda else None,
                      steps=completed, requested_steps=r.steps, cancelled=termination_reason=='cancelled',

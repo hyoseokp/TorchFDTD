@@ -90,7 +90,7 @@ class DecayDecision:
 
 
 class StateDiagnostics:
-    def __init__(self, grid, *, fused=True):
+    def __init__(self, grid, *, fused=True, stepper=None):
         self.grid = grid
         self.torch = grid.is_torch
         r = grid.region
@@ -113,7 +113,7 @@ class StateDiagnostics:
             from .cuda_kernels import fused_kernels_available
             if fused_kernels_available():
                 from .cuda_diagnostics import CudaStateDiagnostics
-                self.cuda = CudaStateDiagnostics(self)
+                self.cuda = CudaStateDiagnostics(self, stepper)
                 self.backend = 'fused_cuda'
 
     def real64(self, array):

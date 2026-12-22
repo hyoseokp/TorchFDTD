@@ -115,16 +115,23 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'pace': False, 'chunk': 13}),
     ((40, 48, 48), 'ppp', 'float32', 4, {'chunk': 1}),       # blocks that start next to the wall
     ((40, 48, 48), 'ooo', 'float32', 4, {'chunk': 1}),
+    ((40, 48, 48), 'ppp', 'float32', 4, {'levels': 2}),      # a material bit per component
+    ((40, 48, 48), 'oop', 'float32', 3, {'levels': 2, 'chunk': 13}),
+    ((24, 48, 48), 'ppp', 'float64', 2, {'levels': 2}),
+    ((90, 72, 1), 'pp', 'float32', 4, {'levels': 2}),
+    ((37, 47, 53), 'ppo', 'float32', 4, {'levels': 2}),      # and a table where the fast axis is padded
+    ((20, 24, 24), 'ooo', 'float32', 4, {}),                 # rows of six runs, which are not in one warp
+    ((40, 48, 48), 'ppp', 'float32', 4, {'shared': 99*1024}),                    # the shared memory of a GeForce RTX 30 or 40
 ])
 def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls, precision, steps, options):
     cuda_backend(precision)
     from torchfdtd.cuda_kernels import FusedYeeCUDA
     options = dict(options)
-    grey = options.pop('grey', False)
+    grey, levels = options.pop('grey', False), options.pop('levels', 4)
     grid = YeeGrid(region_of(shape, walls, precision, options.pop('pml', 6), options.pop('mesh', .1)))
     random = torch.Generator('cuda').manual_seed(3)
     values = torch.rand(grid.inverse_permittivity.shape, device='cuda', dtype=grid.E.dtype, generator=random)
-    grid.inverse_permittivity.copy_(.2+.8*(values if grey else (3*values).round()/3))
+    grid.inverse_permittivity.copy_(.2+.8*(values if grey else ((levels-1)*values).round()/(levels-1)))
     codes = material_codes(grid.inverse_permittivity)
     assert (codes is None) == grey
     try:
@@ -132,6 +139,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
     except Unsupported as exc:
         assert 'shared memory' in str(exc)
         pytest.skip(f'this GPU has too little shared memory: {exc}')
+    assert kernel.two == (levels == 2 and kernel.width == kernel.nf)
     order = (0, 3, 1, 2) if shape[2] > 1 else (0, 3, 2, 1)
     for name, field in (('E', grid.E), ('H', grid.H)):
         field.normal_(generator=random)
@@ -238,6 +246,12 @@ def assert_same(project, steps, *, expected=None, **options):
     return result
 
 
+def assert_same_monitors(a, b):
+    assert np.array_equal(a.signals, b.signals)
+    for x, y in zip(a.frequency_fields, b.frequency_fields, strict=True):
+        assert np.array_equal(x['fields'], y['fields']) and np.array_equal(x['flux'], y['flux'])
+
+
 @gpu
 @pytest.mark.parametrize('steps, project', [
     (3, lambda: planes(scene())),
@@ -326,7 +340,23 @@ def test_smaller_rings_give_the_same_spectra(monkeypatch):
     for limit in sorted(set(sizes)):
         monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', lambda device, size: limit)
         assert _result_digest(Simulation(project).run(steps_per_launch=4)) == _result_digest(reference)
-    assert {s for every, s in slots if every == 1} == {4, 8, 16} and {s for every, s in slots if every == 5} == {1, 2, 4, 8, 16}
+    assert {s for every, s in slots if every == 1} == {4, 8, 16, 32, 64} and {s for every, s in slots if every == 5} == {1, 2, 4, 8, 16, 32, 64}
+
+
+@gpu
+@pytest.mark.parametrize('graph', [True, False])
+@pytest.mark.parametrize('steps, every, walls, precision', [(4, 4, 'oop', 'float32'), (4, 8, 'ppp', 'float32'), (3, 6, 'opo', 'float32'), (2, 2, 'poo', 'float64')])
+def test_samples_of_last_steps_are_copied_after_the_pass(monkeypatch, steps, every, walls, precision, graph):
+    """Planes that only sample the last steps of passes leave the kernel of the passes alone."""
+    pytest.importorskip('cupy')
+    project = stacks(planes(scene(walls=walls, precision=precision, steps=203)), count=3, exact='x')
+    for monitor in project.monitors[-7:]:
+        monitor.time_downsample = every
+    copies, gather = [], cuda_multistep.PlaneSpectra.gather
+    monkeypatch.setattr(cuda_multistep.PlaneSpectra, 'gather', lambda self, *args: copies.append(self.every) or gather(self, *args))
+    a, b = (Simulation(project).run(steps_per_launch=n, monitors_only=True, cuda_graph=graph) for n in (1, steps))
+    assert b.summary['steps_per_launch'] == steps and set(copies) == {every}
+    assert_same_monitors(a, b)
 
 
 @gpu
@@ -369,9 +399,11 @@ def test_host_events_and_compact_results():
     assert [step for step, _ in events] == reference.frame_steps.tolist() and _result_digest(result) == _result_digest(reference)
     assert assert_same(project, 3, cuda_graph=False).summary['cuda_graph_steps'] == 1
     a, b = (Simulation(project).run(steps_per_launch=n, monitors_only=True) for n in (1, 3))
-    assert np.array_equal(a.signals, b.signals) and a.summary['diagnostics'] == b.summary['diagnostics']
-    for x, y in zip(a.frequency_fields, b.frequency_fields):
-        assert np.array_equal(x['fields'], y['fields']) and np.array_equal(x['flux'], y['flux'])
+    assert_same_monitors(a, b)
+    # Without fields to return, the state is checked at the end of the pass that contains the step of a check.
+    a, b = a.summary['diagnostics'], b.summary['diagnostics']
+    assert [record['step'] for record in b] == [min(-(-record['step']//3)*3, 163) for record in a]
+    assert {**a[-1], 'relative_norm': 0} == {**b[-1], 'relative_norm': 0}               # relative to the largest checked state
     # Decay is judged on the same steps, and a cancelled run keeps its completed steps.
     from test_run_control import decay_project
     decayed = assert_same(decay_project('cuda', 'fused'), 3)

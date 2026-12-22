@@ -6,9 +6,10 @@ the memory bandwidth. One launch of the kernel below reads the fields of step n 
 
 The cross-section (y, z) is cut into overlapping tiles. A block owns one tile and marches it along x. At position i,
 level t = 1..T computes E of step n+t on plane p = i-t+1 and then H on plane q = p-1; the planes of level t-1 that this
-needs are still in the registers of the block. A thread owns a run of consecutive cells along the fast tile axis, and
-shared memory only carries the two field components that the neighbouring threads need. The outer T cells of a tile are
-computed from incomplete data: every cell is stored by the one tile that holds it at least T cells from a cut edge.
+needs are still in the registers of the block. A thread owns a run of consecutive cells along the fast tile axis. The
+two field components that its neighbours need go through shared memory, or by shuffles along the fast axis, where the
+neighbours are in the same warp. The outer T cells of a tile are computed from incomplete data: every cell is stored by
+the one tile that holds it at least T cells from a cut edge.
 
 Every value is computed by the expressions of the per-step kernels in the same order. Inside a run the fast axis is
 padded to a multiple of four cells and cut into strips of about 16 cells: the fields lie as F[strip][x][component][y][z].
@@ -35,7 +36,7 @@ TERMS = {axis: [term for term in CURL_TERMS if term[0] == axis] for axis in rang
 MAX_STEPS = 4
 TABLE_BYTES = 3072                 # material table: a kernel argument, all of which take 4096 bytes at most before CUDA 12.1
 EVENTS = 32                        # source terms, and separately recorded points, of one kernel
-SLOTS = 16                         # samples of a plane that wait for one launch of its DFT at most
+SLOTS = 64                         # samples of a plane that wait for one launch of its DFT at most
 PLANES = 134, 100, 67, 50, 40, 32, 24, 17, 12, 8, 6, 4      # block lengths; the neighbouring blocks of a large grid share more of the L2 cache if they are short
 COMPILE_SECONDS = .2               # allowed per tile region and time step for compiling a kernel
 _elapsed = {}                      # estimated seconds of the runs so far under 'auto', by what their kernel text depends on
@@ -127,7 +128,7 @@ class YeePass:
     boxes:   [PlaneSpectra], whose cells are recorded on the steps that they sample, each into its own ring
     """
     def __init__(self, grid, steps, *, sources=None, points=(), boxes=(), chunk=None, threads=None, interior=None,
-                 frame=None, pace=None):
+                 frame=None, pace=None, shared=None):
         import cupy
         flat = grid.E.shape[2] == 1
         interior, frame = interior or ((1, 4) if flat else (32, 4)), frame or ((64, 2) if flat else (16, 2))
@@ -160,13 +161,14 @@ class YeePass:
         cache = cupy.cuda.runtime.getDeviceProperties(self.device)['l2CacheSize']
         self.pace = cache < 2**18*self.attributes['MultiProcessorCount'] if pace is None else pace
         self.running = self.attributes['MultiProcessorCount']*(4 if flat else 1)         # blocks that run at the same time
+        self.limit = shared or self.attributes['MaxSharedMemoryPerBlockOptin']           # bytes for a block
         self.parts = {}                                       # kernels for shorter passes
+        self.palette, self.two = True, False                  # until allocate() knows the medium
         self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame))
         if chunk:
             self.divide(chunk)
-        limit = self.attributes['MaxSharedMemoryPerBlockOptin']
-        if self.shared > limit:
-            raise Unsupported(f'{steps} steps per launch in {limit//1024} KiB of shared memory')
+        if self.shared > self.limit:
+            raise Unsupported(f'{steps} steps per launch in {self.limit//1024} KiB of shared memory')
 
     def _plan(self, steps, sizes):
         """Lay out the tiles for passes of up to `steps` steps."""
@@ -178,7 +180,10 @@ class YeePass:
         # Without a trial: the least work for the busiest SM, whose blocks compute about 2T more positions than they have planes.
         self.divide(min((planes for planes in self.options() if planes <= PLANES[0]),
                         key=lambda planes: math.ceil(self.tiles*math.ceil(self.shape[0]/planes)/self.running)*(planes+2*steps)))
-        self.shared = (max(_RegionSource(self, region).words for region in self.regions)+8)*self.dtype.itemsize
+        for self.early in (True, False):                      # E for the neighbours is shared one position before its use where it fits
+            self.shared = (max(_RegionSource(self, region).words for region in self.regions)+8)*self.dtype.itemsize
+            if self.shared <= self.limit:
+                break
 
     def shorten(self, steps):
         """Compile a kernel for passes of `steps` < T steps on the same arrays, which launch() then uses for them."""
@@ -310,17 +315,29 @@ class YeePass:
             target.copy_(values)
 
     def _materials(self, codes):
-        """E gain = Courant number x inverse permittivity: one byte per cell and a table, or the full array."""
+        """E gain = Courant number x inverse permittivity: one byte per cell and a table, or the full array.
+
+        The byte is a row of the table, or one bit per component where no component has more than two values."""
         g, courant = self.grid, torch.tensor(self.grid.courant_number, dtype=self.dtype, device=self.tensor_device)
-        nx = self.shape[0]
-        self.palette = codes is not None
+        nx, real = self.shape[0], 'f8' if self.real == 'double' else 'f4'
+        self.palette, self.two = codes is not None, False
         if self.palette:
             index, values = codes
-            rows = table_rows(self.dtype)
-            table = np.zeros(1, [('row', 'f8' if self.real == 'double' else 'f4', (rows, 4))])
-            table['row'][0, :len(values), :3] = (courant*values).cpu().numpy()
+            rows, gains = table_rows(self.dtype), courant*values
             packed = torch.full((self.strips, nx, self.ns, self.strip), rows-1, dtype=torch.uint8, device=self.tensor_device)      # the padding cells
             self.fill(packed, index.view(nx, self.ns, self.nf))
+            levels = [torch.unique(gains[:, c]) for c in range(3)]
+            self.two = self.width == self.nf and all(len(level) <= 2 for level in levels)
+            if self.two:                                      # bit c of a cell: component c has the higher of its two values
+                bits = sum((gains[:, c] == level[-1]).to(torch.uint8) << c for c, level in enumerate(levels))
+                for strip in packed.view(-1, self.ns, self.strip).split(256):
+                    strip.copy_(bits[strip.long()])
+                table = np.zeros(1, [('low', real, 4), ('high', real, 4)])
+                for c, level in enumerate(levels):
+                    table['low'][0, c], table['high'][0, c] = level[0].item(), level[-1].item()
+            else:
+                table = np.zeros(1, [('row', real, (rows, 4))])
+                table['row'][0, :len(values), :3] = gains.cpu().numpy()
             self._argument('codes', packed, 'unsigned char')
             self.parameters.append('const Table table')
             self.fixed['table'] = table
@@ -444,7 +461,7 @@ class YeePass:
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
     NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
-             'palette', 'magnetic', 'parameters', 'tables', 'points', 'groups', 'driven')
+             'palette', 'two', 'early', 'magnetic', 'parameters', 'tables', 'points', 'groups', 'driven')
 
     def __hash__(self):
         return hash(repr(self))
@@ -461,7 +478,10 @@ def _kernel_text(k):
         tables.append(_table(name+'_tile', [(t.origin, t.first, t.end, int(t.wall)) for t in tiles]))
     for region in k.regions:
         bodies += [f'if ({"" if region.slow_wall else "!"}us[3] && {"" if region.fast_wall else "!"}uf[3]) {{', *_RegionSource(k, region).lines(), 'return; }']
-    head = [*_loads(k.real), f'struct Table {{ {k.real}4 row[{TABLE_BYTES//(16 if k.real == "float" else 32)}]; }};',
+    rows = TABLE_BYTES//(16 if k.real == 'float' else 32)
+    head = [*_loads(k.real), *(f'__device__ __forceinline__ {k.real} from_{name}({k.real} v{more}) {{ return __shfl_{call}sync(0xffffffffu, v, {lane}); }}'
+                               for name, more, call, lane in (('next', '', 'down_', '1'), ('last', '', 'up_', '1'), ('lane', ', int lane', '', 'lane'))),
+            f'struct Table {{ {k.real}4 {"low, high" if k.two else f"row[{rows}]"}; }};',
             f'extern __shared__ {k.real}4 shared_memory[];', f'#define S (({k.real}*)shared_memory)', *tables,
             f'__device__ __forceinline__ int around(int x) {{ return x < 0 ? x+{nx} : (x >= {nx} ? x-{nx} : x); }}',
             f'extern "C" __global__ void __launch_bounds__({k.threads}) yee_update('+', '.join(k.parameters)
@@ -486,7 +506,7 @@ def _loads(real):
     if real == 'double':
         out.append('__device__ __forceinline__ double4 load(const double4* p) { const double2 a = load((const double2*)p), b = load((const double2*)p+1); '
                    'return make_double4(a.x, a.y, b.x, b.y); }')
-    return out
+    return out+['__device__ __forceinline__ unsigned int load(const unsigned short* p) { unsigned short v; asm volatile("ld.global.u16 %0, [%1];" : "=h"(v) : "l"(p)); return v; }']
 
 
 class _RegionSource:
@@ -506,6 +526,8 @@ class _RegionSource:
         self.side_pml = [axis for axis in self.pml if axis]
         self.vector = 4 if W == 4 and k.width % 4 == 0 else 2 if W >= 2 and k.width % 2 == 0 else 1
         self.ahead = k.real == 'float'                        # registers for one more plane of H, and a later store of E
+        self.sooner = self.ahead and W == self.vector == 2 and k.palette       # and for one more plane of all that enters
+        self.shuffle = 32 % self.runs == 0                    # the runs of a row are in one warp
         # The slow neighbour needs the two components tangential to that axis, the fast neighbour likewise.
         self.cross = {k.slow: tuple(c for c in range(3) if c != k.slow), k.fast: tuple(c for c in range(3) if c != k.fast)}
         self._shared_layout()
@@ -516,9 +538,10 @@ class _RegionSource:
         pad = 4*self.runs
         self.slow_words = 2*W if k.ns > 1 else 0
         self.slow_at = pad
-        fast_at = self.slow_at+4*used*self.slow_words+pad
+        sets = 2+T if k.early else 4
+        fast_at = self.slow_at+sets*used*self.slow_words+pad
         self.fast_at = fast_at+fast_at % 2+2
-        end = self.fast_at+4*used*2+2
+        end = self.fast_at+(0 if self.shuffle else sets*used*2+2)
         self.table_at, self.table_rows = end+-end % 4, TABLE_BYTES//(16 if k.real == 'float' else 32)
         self.delay_at = self.table_at+4*self.table_rows
         self.busy_at = self.delay_at+(4*(T-1)*used*W if 0 in k.pml else 0)
@@ -527,8 +550,9 @@ class _RegionSource:
     # Shared memory places
 
     def place(self, level, electric):
-        """Arrays with the H or the E that a level reads. The level before it writes them, so two sets take turns."""
-        return level % 2+2*electric
+        """Arrays with the H or the E that a level reads. The level before it writes them, so two sets take turns. With
+        `early`, E of every level waits there from one position to the next."""
+        return 1+level if electric and self.k.early else level % 2+2*electric
 
     def slow_slot(self, level, offset, j):
         kind = self.real4 if self.W > 1 else self.real2
@@ -610,6 +634,9 @@ class _RegionSource:
             out += [self.declare(f'{name}{lane}_') for name in ('h_', 'e_', *['hh']*self.ahead)]
             out += [f'{self.real4} g{axis}{lane} = {self.zero};' for axis in self.side_pml]
             out += [f'{self.real4} u{axis}{t}{lane} = {self.zero};' for axis in self.side_pml for t in range(1, T)]
+        if self.sooner:
+            out += [self.declare(f'ee{lane}_') for lane in self.lanes]+[f'{self.real4} gg{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
+            out.append('unsigned int next_code = 0;')
         if self.k.palette:
             out.append('unsigned int code = 0, '+', '.join(f'code{t} = 0' for t in range(T))+';')
         else:
@@ -657,27 +684,46 @@ class _RegionSource:
             for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
                 out.append(f'if (({self.held(box, 1, "s")} & 1u) && ({self.held(box, 2, "f0")} & {2**self.W-1}u)) {self.words[bit//32]} |= 1u << {bit % 32};')
             out.append('}')
+        # Those that touch every position at every step have a loop of their own.
+        self.dense_boxes, self.dense_sources = [], [(family, m, row, m+self.bits[f'source{family}']) for family in 'EH' for m, row in enumerate(k.tables[f'source{family}'])
+                              if row[0] == 0 and row[1] == k.shape[0]]
+        for j, group in enumerate(k.groups):                  # boxes that hold the same rows and cells share an address
+            alike = {}
+            for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
+                if group.every == 1 and box.held[0] is None:
+                    alike.setdefault((box.held, box.strides), []).append((bit, box))
+            self.dense_boxes += [(j, boxes) for boxes in alike.values()]
         return out+self.event_planes()
 
     def event_planes(self):
         """The ranges along x in which sources and recorders lie, and a bit for each range that concerns this block."""
         k, ranges = self.k, {}
+        dense = {('driven', bit) for _, _, _, bit in self.dense_sources}
+        recorders = {(self.words[bit//32], bit % 32) for _, boxes in self.dense_boxes for bit, _ in boxes}
         for name, word in (('source', 'driven'), ('point', 'recorded')):
             for family in 'EH':
                 for m, row in enumerate(k.tables[name+family]):
-                    ranges.setdefault((row[0], row[1] if name == 'source' else row[0]+1), []).append((word, m+self.bits[name+family]))
+                    if (word, m+self.bits[name+family]) in dense:
+                        continue
+                    ranges.setdefault((row[0], row[1] if name == 'source' else row[0]+1, name == 'source'), []).append((word, m+self.bits[name+family]))
         for j, group in enumerate(k.groups):
             for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
                 if group.sparse:
                     break
+                if (self.words[bit//32], bit % 32) in recorders:
+                    continue
                 x = box.held[0]
-                ranges.setdefault((min(x), max(x)+1) if isinstance(x, tuple) else (0, k.shape[0]), []).append((self.words[bit//32], bit % 32))
+                ranges.setdefault((min(x), max(x)+1, False) if isinstance(x, tuple) else (0, k.shape[0], False), []).append((self.words[bit//32], bit % 32))
         if len(ranges) > 32:
-            ranges = {(0, k.shape[0]): sum(ranges.values(), [])}
+            ranges = {(0, k.shape[0], True): sum(ranges.values(), [])}
         self.ranges, out = list(ranges), ['unsigned int events = 0;'] if ranges else []
         for n, marks in enumerate(ranges.values()):
             masks = {word: sum(1 << bit for other, bit in marks if other == word) for word, _ in marks}
             out.append(f'if (__syncthreads_or({" | ".join(f"({word} & {mask}u)" for word, mask in masks.items())})) events |= {1 << n}u;')
+        for name, marks in (('recording', recorders), ('driving', dense)):
+            if dense or recorders:
+                masks = {word: sum(1 << bit for other, bit in marks if other == word) for word, _ in sorted(marks)}
+                out.append(f'const bool {name} = {f"""__syncthreads_or({" | ".join(f"({word} & {mask}u)" for word, mask in masks.items())})""" if marks else "false"};')
         self.sparse = [j for j, group in enumerate(k.groups) if group.sparse]
         for j in self.sparse:
             bits = range(self.bits[f'group{j}'], self.bits[f'group{j}']+len(k.groups[j].boxes))
@@ -739,10 +785,10 @@ class _RegionSource:
                        f'else if ({d}[6] == 1) {name}{lane}_1 += value; else {name}{lane}_2 += value; }}')
         return out+['}']
 
-    def record(self):
+    def record(self, steady=False):
         """Store the recorded points and boxes of the planes at position i: E of level t on plane i-t+1, H on plane i-t.
 
-        One test per position serves all levels, because most runs store nothing."""
+        One test per position serves all levels, because most runs store nothing. steady: in a full pass."""
         k, T, out = self.k, self.T, []
         for family, name, back in (('E', 'en', 0), ('H', 'hn', 1)):
             points = f'point{family}'
@@ -750,7 +796,7 @@ class _RegionSource:
                 count, d, bit = len(k.tables[points]), f'{points}[m]', self.bits[points]
                 out.append(f'if (recorded & {((1 << count)-1) << bit}u) for (int m = 0; m < {count}; ++m) if (recorded >> (m+{bit}) & 1u) {{')
                 for t in range(1, T+1):
-                    out.append(f'if (p{t}-{back} == {d}[0] && {t} <= steps) {{ {self.real}* to = traces+(long long)(step0+{t-1})*{len(k.points)}+{d}[4];')
+                    out.append(f'if (p{t}-{back} == {d}[0]{"" if steady else f" && {t} <= steps"}) {{ {self.real}* to = traces+(long long)(step0+{t-1})*{len(k.points)}+{d}[4];')
                     out += [f'if (f0+{lane} == {d}[2]) *to = {d}[3] == 0 ? {name}{t}{lane}_0 : ({d}[3] == 1 ? {name}{t}{lane}_1 : {name}{t}{lane}_2);' for lane in self.lanes]+['}']
                 out.append('}')
         for j, group in enumerate(k.groups):
@@ -763,12 +809,61 @@ class _RegionSource:
                 out += self.record_boxes(j, group, 't', lambda box, lane: f'{box.family}{lane}_{box.component}')
             else:
                 for t in range(1, T+1):
-                    tests = [f'(step0+{t-1}) % {group.every} == 0']*(group.every > 1)+[f'{t} <= steps']
-                    out += [f'if ({" && ".join(tests)}) {{ const int p = p{t};',
+                    tests = [f'(step0+{t-1}) % {group.every} == 0']*(group.every > 1)+[f'{t} <= steps']*(not steady)
+                    out += [f'if ({" && ".join(tests) or "true"}) {{ const int p = p{t};',
                             *self.record_boxes(j, group, t-1, lambda box, lane: f'{box.family.lower()}n{t}{lane}_{box.component}'), '}']
             out.append('}')
         tests = self.words+['recorded']*bool(k.points)
         return [f'if ({" | ".join(tests)}) {{', *out, '}'] if tests else []
+
+    # Sources and recorders that touch every position: the parts that do not change along x are found before the loop.
+
+    def dense_setup(self):
+        out = []
+        for family, m, row, bit in self.dense_sources:
+            values = [f'wave{family}{m}_{t}' for t in range(1, self.T+1)]
+            out += [f'{self.real} '+', '.join(f'{v} = 0' for v in values)+';', f'if (driven >> {bit} & 1u) {{']
+            out += [f'{v} = wave[{row[7]}+step0+{t}];' for t, v in enumerate(values)]+['}']
+        for n, (j, boxes) in enumerate(self.dense_boxes):
+            out.append(f'const unsigned int us{n} = {self.held(boxes[0][1], 1, "s")}, uf{n} = {self.held(boxes[0][1], 2, "f0")};')
+        return out
+
+    def inject_dense(self, family, name, level):
+        out = []
+        for kind, m, row, bit in self.dense_sources:
+            if kind == family:
+                out += [f'if (driven >> {bit} & 1u) {{']
+                out += [f'if (f0+{lane} >= {row[4]} && f0+{lane} < {row[5]}) {name}{lane}_{row[6]} += wave{family}{m}_{level};' for lane in self.lanes]+['}']
+        return out
+
+    def record_dense(self):
+        """All levels at position i of the boxes that are recorded at every step on all planes: every plane lies in this block."""
+        k, T, W, out = self.k, self.T, self.W, []
+        for n, (j, boxes) in enumerate(self.dense_boxes):
+            group, (a, b, c), bit = k.groups[j], boxes[0][1].strides, boxes[0][0]
+            whole = boxes[0][1].held[2] is None and c == 1 and self.vector == W > 1
+            out.append(f'if ({self.words[bit//32]} >> {bit % 32} & 1u) {{ {self.real}* const at = ring{j}+((long long)i*{a}+(int)(us{n} >> 4)*{b});')
+            out += [f'{self.real}* const at{t} = at+(long long)((unsigned int)(step0+{t-1}) & {group.slots-1}u)*{group.stride};' for t in range(1, T+1)]
+            stores = [(t, box, box.start-(t-(box.family == 'E'))*a) for t in range(1, T+1) for _, box in boxes]
+            value = lambda t, box, lane: f'{box.family.lower()}n{t}{lane}_{box.component}'
+            if whole:
+                out.append(f'const int m = (int)(uf{n} >> 4);')
+                out += [f'*({self.real}{W}*)(at{t}+(m+{offset})) = make_{self.real}{W}({", ".join(value(t, box, lane) for lane in self.lanes)});' for t, box, offset in stores]
+            else:
+                left, pairs = list(boxes), []
+                while left:
+                    _, box = left.pop(0)
+                    pairs.append((box, self.beside(box, left)))
+                for lane in self.lanes:
+                    out.append(f'if (uf{n} >> {lane} & 1u) {{ const int m = ((int)(uf{n} >> 4)+__popc(uf{n} & {2**lane-1}u))*{c};')
+                    for t in range(1, T+1):
+                        for box, other in pairs:
+                            offset = box.start-(t-(box.family == 'E'))*a
+                            out.append(f'*({self.real2}*)(at{t}+(m+{offset})) = make_{self.real2}({value(t, box, lane)}, {value(t, other, lane)});' if other else
+                                       f'at{t}[m+{offset}] = {value(t, box, lane)};')
+                    out.append('}')
+            out.append('}')
+        return out
 
     def record_boxes(self, j, group, level, value):
         """Store E of plane p and H of plane p-1 into the boxes of a group. level: counted from 0, value(box, lane): what to store."""
@@ -780,25 +875,38 @@ class _RegionSource:
             out.append(f'{{ const int x = {x}; if (x >= x0 && x < x1) {{')
             words = list(dict.fromkeys(self.held(box, 0, 'x') for _, box in boxes))
             out += [f'const unsigned int ux{m} = {word};' for m, word in enumerate(words)]
-            for bit, box in boxes:
+            while boxes:
+                bit, box = boxes.pop(0)
+                other = self.beside(box, boxes)
                 ux = f'ux{words.index(self.held(box, 0, "x"))}'
                 a, b, c = box.strides
                 out += [f'if (({self.words[bit//32]} >> {bit % 32} & 1u) && ({ux} & 1u)) {{', f'const unsigned int us = {self.held(box, 1, "s")}, uf = {self.held(box, 2, "f0")};',
                         f'{self.real}* to = slot+({box.start}+(int)({ux} >> 4)*{a}+(int)(us >> 4)*{b}+(int)(uf >> 4)*{c});']
                 if box.held[2] is None and c == 1 and self.vector == self.W > 1:
                     out.append(f'*({self.real}{self.W}*)to = make_{self.real}{self.W}({", ".join(value(box, lane) for lane in self.lanes)});')
+                elif other:
+                    out += [f'if (uf >> {lane} & 1u) {{ *({self.real2}*)to = make_{self.real2}({value(box, lane)}, {value(other, lane)}); to += {c}; }}' for lane in self.lanes]
                 else:
                     out += [f'if (uf >> {lane} & 1u) {{ *to = {value(box, lane)}; to += {c}; }}' for lane in self.lanes]
                 out.append('}')
             out.append('} }')
         return out
 
+    @staticmethod
+    def beside(box, boxes):
+        """Take the box out of `boxes` whose values lie beside those of `box`, the same cells of another component, and return it."""
+        other = next((item for item in boxes if item[1].start == box.start+1), None)
+        if other:
+            boxes.remove(other)
+            return other[1]
+
     # Memory traffic
 
     def enter(self, x, steady):
         """Plane x of H, E, the material and the CPML memory of the tile axes (H terms: plane x-1) into the entering registers.
 
-        In FP32, H is loaded one plane earlier: most of the wait for the memory then passes during the arithmetic."""
+        In FP32, H is loaded one plane earlier: most of the wait for the memory then passes during the arithmetic. Runs of
+        two cells leave the registers to load all of it one plane earlier."""
         k, W, v = self.k, self.W, self.vector
         place = (lambda e: f'({e})') if steady or not k.periodic[0] else (lambda e: f'around({e})')
 
@@ -813,6 +921,14 @@ class _RegionSource:
                     lines.append(f'{{ const {kind} v = load((const {kind}*)(a+{c*k.step+j})); '
                                  + ' '.join(f'{name}{j+m}_{c} = v{"."+"xyzw"[m] if v > 1 else ""};' for m in range(v))+' }')
             return lines+['}']
+        if self.sooner:
+            out = [f'h_{lane}_{c} = hh{lane}_{c}; e_{lane}_{c} = ee{lane}_{c};' for lane in self.lanes for c in range(3)]
+            out += [f'g{axis}{lane} = gg{axis}{lane};' for axis in self.side_pml for lane in self.lanes]+['code = next_code;']
+            later = place(f'{x}+1')
+            memory = [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = load(psi{axis}i+{self.memory_at(axis, later, lane)});'
+                      for axis in self.side_pml for lane in self.lanes]
+            code = f'next_code = load((const unsigned short*)(codes+{later}*{k.step}+cell));'
+            return out+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1')+plane('Ei', 'ee', f'{x}+1')+[code])+inside(f'{x}+1', memory, k.shape[0])
         if self.ahead:
             out = [f'h_{lane}_{c} = hh{lane}_{c};' for lane in self.lanes for c in range(3)]+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
         else:
@@ -848,6 +964,8 @@ class _RegionSource:
                 out.append(f'{self.slow_slot(level, "", 0)} = make_{self.real2}({words[0]}, {words[1]});')
             else:
                 out += [f'{self.slow_slot(level, "", j)} = make_{self.real4}({", ".join(words[4*j:4*j+4])});' for j in range(W//2)]
+        if self.shuffle:
+            return out
         a, b = self.cross[k.fast]
         end = W-1 if last else 0
         return out+[f'{self.fast_slot(level, "")} = make_{self.real2}({name}{end}_{a}, {name}{end}_{b});']
@@ -868,7 +986,12 @@ class _RegionSource:
                 loads.append(f'const {self.real2} v{tag}0 = {self.slow_slot(level, offset, 0)};')
             else:
                 loads += [f'const {self.real4} v{tag}{j} = {self.slow_slot(level, offset, j)};' for j in range(W//2)]
-        loads.append(f'const {self.real2} v{tag}f = {self.fast_slot(level, self.next_f if forward else self.last_f)};')
+        offset, end = (self.next_f, 0) if forward else (self.last_f, W-1)
+        if self.shuffle:
+            move = {'+1': 'from_next(%s)', '-1': 'from_last(%s)'}.get(offset, f'from_lane(%s, tid{offset} & 31)')
+            loads.append(f'const {self.real2} v{tag}f = make_{self.real2}({", ".join(move % f"{here}{end}_{c}" for c in self.cross[k.fast])});')
+        else:
+            loads.append(f'const {self.real2} v{tag}f = {self.fast_slot(level, offset)};')
 
         def neighbour(axis, lane, component):
             if axis == 0:
@@ -893,6 +1016,8 @@ class _RegionSource:
                 difference = (f'{neighbour(axis, lane, component)} - {value}' if forward else f'{value} - {neighbour(axis, lane, component)}')
                 inside = f'{position} < {n-1}' if forward else f'{position} > 0'
                 guarded = not k.periodic[axis] and (not steady if axis == 0 else self.wall[axis])
+                if axis == k.fast and k.width == n:           # only the last (first) cell of a run can lie at the wall
+                    guarded = guarded and lane == (W-1 if forward else 0)
                 metric = k.metric.get((forward, axis))
                 if metric and axis == 0 and not steady:       # also computed on planes beyond the ends of the grid
                     inside += f' && {position} >= 0' if forward else f' && {position} < {n}'
@@ -932,8 +1057,10 @@ class _RegionSource:
         scaled = f'{name}*{scale}' if self.k.pml[axis][3] else name
         return f'{{ const {self.real} memory = {old}*{b} + {c}*{name}; n{axis}{t}{lane}.{word} = {kept}; {name} = {scaled} + memory; }}'
 
-    def iteration(self, steady):
-        """All levels at position i. `steady`: no wall, CPML or wrap along x, no source, nothing to record, and a full pass."""
+    def iteration(self, steady, dense=False, record=False):
+        """All levels at position i. `steady`: no wall, CPML or wrap along x, no source, nothing to record, and a full pass.
+
+        dense: with the sources and recorders that touch every position. record: with all recorders."""
         k, T, real = self.k, self.T, self.real
         nx, out = k.shape[0], []
         axes = self.side_pml if steady else self.pml
@@ -950,10 +1077,8 @@ class _RegionSource:
             out += [f'k0{lane}_{c} = k{lane}_{c};' for lane in self.lanes for c in range(3)]
         for t in range(1, T+1):
             out += [f'// level {t}', '__syncthreads();']
-            if self.ahead and t == 2:                         # the next plane arrives while the other levels are computed
+            if self.ahead and not self.sooner and t == 2:     # the next plane arrives while the other levels are computed
                 out += self.enter('i+1', steady)
-            if self.ahead and t == T:                         # E as this level left it at i-1: its registers still hold it
-                out += self.store_fields('Eo', f'ep{T}', wrap(f'i-{T}'))
             out += [self.declare(f'en{t}{lane}_') for lane in self.lanes]+[self.declare(f'hn{t}{lane}_') for lane in self.lanes]
             out += [f'{self.real4} n{axis}{t}{lane} = {self.zero};' for axis in axes for lane in self.lanes]
             out.append(f'const int p{t} = i-{t-1};')
@@ -974,7 +1099,15 @@ class _RegionSource:
             electric, curl_h = self.curl(t, False, steady)
             magnetic, curl_e = self.curl(t, True, steady)
             out += electric
-            if k.palette:
+            if k.early:                                       # for the next position
+                level = t-1 or T
+                out += self.share(self.place(level, True), f'ep{level}', False)
+            if self.ahead and t == T:                         # E as this level left it at i-1: its registers still hold it
+                out += self.store_fields('Eo', f'ep{T}', wrap(f'i-{T}'))
+            if k.two:
+                out += [f'const {self.real4} gain{lane} = make_{self.real4}('+', '.join(f'(code{t-1} & {1 << 8*lane+c}u) ? table.high.{w} : table.low.{w}' for c, w in enumerate('xyz'))+', 0);'
+                        for lane in self.lanes]
+            elif k.palette:
                 out += [f'const {self.real4} gain{lane} = rows[code{t-1} >> {8*lane} & 255u];' for lane in self.lanes]
             out += magnetic+curl_h
             for lane in self.lanes:
@@ -983,18 +1116,20 @@ class _RegionSource:
                     gain = f'gain{lane}.{"xyz"[c]}' if k.palette else f'k{t-1}{lane}_{c}'
                     new = f'{old} + {gain}*c{lane}_{c}'
                     out.append(f'en{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
-            out += [] if steady else self.inject('E', f'en{t}', t, 'xp')
+            out += self.inject_dense('E', f'en{t}', t) if dense else [] if steady else self.inject('E', f'en{t}', t, 'xp')
             out += ['{', *curl_e]
             for lane in self.lanes:
                 for c in range(3):
                     old = f'hp{t-1}{lane}_{c}'
                     new = f'{old} - cm*c{lane}_{c}'
                     out.append(f'hn{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
-            out += [] if steady else self.inject('H', f'hn{t}', t, 'xq')+(self.record() if t == T else [])
+            out += self.inject_dense('H', f'hn{t}', t) if dense else [] if steady else self.inject('H', f'hn{t}', t, 'xq')
+            if t == T:
+                out += self.record_dense() if dense else self.record(steady) if record or not steady else []
             out.append('}')
             if t == 1:
                 out += [f'hp0{lane}_{c} = h_{lane}_{c};' for lane in self.lanes for c in range(3)]
-                if not self.ahead:
+                if self.sooner or not self.ahead:
                     out += self.enter('i+1', steady)
             if t == T:
                 if not self.ahead:
@@ -1016,7 +1151,8 @@ class _RegionSource:
             if (t-following) % 2 == 0:
                 out.append('__syncthreads();')            # the last of an odd number of levels: both use the same set
             out += self.share(self.place(following, False), f'hn{t}' if t < T else 'h_', True)
-            out += self.share(self.place(following, True), f'ep{following}', False)
+            if not k.early:
+                out += self.share(self.place(following, True), f'ep{following}', False)
         for t in range(T-1, 0, -1):
             out += [f'code{t} = code{t-1};'] if k.palette else [f'k{t}{lane}_{c} = k{t-1}{lane}_{c};' for lane in self.lanes for c in range(3)]
         return out
@@ -1033,25 +1169,49 @@ class _RegionSource:
                    + ' '.join(f'hp0{lane}_{c} = a[{c*k.step+lane}];' for lane in self.lanes for c in range(3))+' }')
         if self.ahead:
             out += [f'hh{lane}_{c} = Hi[{"around(i0)" if periodic else "i0"}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in range(3)]
-        out += self.enter('i0', False)
-        out += self.share(self.place(1, False), 'h_', True)+self.share(self.place(1, True), 'ep1', False)
+        if self.sooner:
+            at = 'around(i0)' if periodic else 'i0'
+            out += [f'ee{lane}_{c} = Ei[{at}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in range(3)]
+            out += [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = psi{axis}i[{self.memory_at(axis, at, lane)}];' for axis in self.side_pml for lane in self.lanes]
+            out.append(f'next_code = *(const unsigned short*)(codes+{at}*{k.step}+cell);')
+        out += self.enter('i0', False)+self.share(self.place(1, False), 'h_', True)
+        for t in range(1, T+1):                               # E = 0
+            out += self.share(self.place(t, True), f'ep{t}', False)
         if k.pace:
             out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*(gridDim.x+{2*len(k.fast_tiles)}); int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
-        if k.palette:                                         # constant memory serves the rows that a warp reads one after the other
+        if k.palette and not k.two:                           # constant memory serves the rows that a warp reads one after the other
             out += [f'{self.real4}* const rows = ({self.real4}*)(S+{self.table_at});',
                     f'for (int n = tid; n < {self.table_rows}; n += {self.used}) rows[n] = table.row[n];']
         out += self.busy_planes()
         begin, last = max(low+T-1, T), nx-max(high, self.ahead)-1
-        out += ['for (int i = i0; i < i1; ++i) {', f'int stop = i < {begin} || steps < {T} ? i : (i1 < {last} ? i1 : {last});']
-        for n, (first, end) in enumerate(self.ranges):        # the general loop while a level computes these planes
-            out.append(f'if (events & {1 << n}u) stop = i < {first} ? (stop < {first} ? stop : {first}) : (i < {end+T} ? i : stop);')
+        dense = bool(self.dense_sources or self.dense_boxes)
+        # Every position runs in the first loop that can take it: up to `stop` no level computes a plane with a wall, CPML or
+        # a source, up to `quiet` none that is recorded either.
+        out += ['for (int i = i0; i < i1;) {', f'int stop = i < {begin} || steps < {T} ? i : (i1 < {last} ? i1 : {last});']
+
+        def limit(name, source):
+            return [f'if (events & {1 << n}u) {name} = i < {first} ? ({name} < {first} ? {name} : {first}) : (i < {end+T} ? i : {name});'
+                    for n, (first, end, driven) in enumerate(self.ranges) if driven == source]
+        out += limit('stop', True)+['int quiet = stop;']+limit('quiet', False)
         if self.sparse:
-            out += ['if (thinned && i < stop) {', 'int next = i-i0; unsigned int bits = busy[next >> 5] >> (next & 31);',
+            out += ['if (thinned && i < quiet) {', 'int next = i-i0; unsigned int bits = busy[next >> 5] >> (next & 31);',
                     'if (!bits) for (next = (next | 31)+1; next < i1-i0 && !(bits = busy[next >> 5]); next += 32);',
-                    'next += i0+(bits ? __ffs(bits)-1 : 0);', 'if (next < stop) stop = next;', '}']
-        out += ['if (i < stop) {', '#pragma unroll 1', 'for (; i < stop; ++i) {', *self.iteration(True), '}',
-                *(['if (tid == 0) progress[me] = 0;'] if k.pace else []), 'if (i == i1) break;', '}', *self.iteration(False), '}']
-        return out
+                    'next += i0+(bits ? __ffs(bits)-1 : 0);', 'if (next < quiet) quiet = next;', '}']
+
+        def loop(test, end, before=(), **options):
+            return [f'if ({test}) {{', *before, '#pragma unroll 1', f'for (; i < {end}; ++i) {{', *self.iteration(True, **options), '}',
+                    *(['if (tid == 0) progress[me] = 0;'] if k.pace else []), 'continue;', '}']
+        if dense:                                             # its recorders only while every level computes planes of this block
+            out += loop(f'(recording || driving) && i < quiet && (!recording || (i >= x0+{T} && i < x1))', 'end',
+                        ['const int end = recording && quiet > x1 ? x1 : quiet;', *self.dense_setup()], dense=True)
+        out += loop(f'i < quiet{" && !recording && !driving" if dense else ""}', 'quiet')
+        if k.points or k.groups:                              # up to `loud` some level computes a plane of these recorders
+            loud = ['int loud = i+1;', *(f'if ((events & {1 << n}u) && i >= {first} && loud < {end+T}) loud = {end+T};'
+                                         for n, (first, end, driven) in enumerate(self.ranges) if not driven)]
+            if dense:
+                loud.append(f'if (recording) loud = i < x0+{T} ? (loud > x0+{T} ? loud : x0+{T}) : i >= x1 ? i1 : loud;')
+            out += loop(f'i < stop{" && !driving" if dense else ""}', 'loud', [*loud, 'if (loud > stop) loud = stop;'], record=True)
+        return out+[*self.iteration(False), '++i;', '}']
 
 
 def table_rows(dtype):
@@ -1118,8 +1278,10 @@ class PlaneSpectra:
         self.monitors = list(monitors)
         self.every, self.shape = self.monitors[0].monitor.time_downsample, tuple(self.monitors[0].grid.E.shape[:3])
         self.since = 0                                        # the first step whose sample is not added yet
+        self.last = False                                     # whether only last steps of passes are sampled: they are copied from the bank
         axis = np.repeat(range(3), self.shape)
-        held = torch.stack([self._held(index) for m in self.monitors for index, _ in m.maps]).cpu().numpy()
+        self.maps = [self._corners(m.maps) for m in self.monitors]
+        held = torch.stack([self._held(index) for maps in self.maps for index, _ in maps]).cpu().numpy()
         parts = [(name, 'xyz'.index(m.monitor.normal)) for m in self.monitors for name in m.components]
         for alike in (True, False):
             # The planes of a stack share a box per component: they only differ along their normal. Where the planes
@@ -1130,18 +1292,39 @@ class PlaneSpectra:
                 boxes[key] = boxes.get(key, False) | cells
             if len(boxes) <= 16:
                 break
-        self.stride = 0
-        for key, cells in boxes.items():
-            (name, normal, _), size, strides = key, 1, [0, 0, 0]
-            cells = [np.flatnonzero(cells[axis == a]) for a in range(3)]
-            for a in sorted(range(3), key=lambda a: (a == normal, -a)):       # the points of a plane are neighbours
-                strides[a], size = size, size*len(cells[a])
-            boxes[key] = SimpleNamespace(family=name[0], component='xyz'.index(name[1].lower()), start=self.stride, strides=strides, cells=cells)
-            self.stride += -(-size//4)*4                      # whole rows are stored as vectors
+        self.stride, single = 0, {}
+        for key, held in boxes.items():
+            name, normal, _ = key
+            cells = [np.flatnonzero(held[axis == a]) for a in range(3)]
+            # Two components with the same cells lie side by side where no run of cells is stored at once: a thread stores both.
+            other = single.pop((name[0], held.tobytes()), None) if normal == 2 else None
+            if other:
+                start, strides = other.start+1, other.strides
+            else:
+                size, strides = 1+(normal == 2), [0, 0, 0]
+                for a in sorted(range(3), key=lambda a: (a == normal, -a)):   # the points of a plane are neighbours
+                    strides[a], size = size, size*len(cells[a])
+                start, self.stride = self.stride, self.stride-(-size//4)*4    # whole rows are stored as vectors
+            boxes[key] = SimpleNamespace(family=name[0], component='xyz'.index(name[1].lower()), start=start, strides=strides, cells=cells)
+            if normal == 2 and not other:
+                single[name[0], held.tobytes()] = boxes[key]
         self.boxes, boxed = list(boxes.values()), iter(keys)
-        self.places = [[boxes[next(boxed)] for _ in m.maps] for m in self.monitors]        # the box of every component
+        self.places = [[boxes[next(boxed)] for _ in maps] for maps in self.maps]           # the box of every component
         if self.stride >= 2**31:
             raise Unsupported('more than 2^31 recorded values per step')
+
+    @staticmethod
+    def _corners(maps):
+        """The interpolation corners (index, weight) of every component without those that weigh nothing at any point."""
+        used = [torch.nonzero((weight != 0).any(dim=1))[:, 0] for _, weight in maps]
+        most = max(1, *(len(corners) for corners in used))
+        out = []
+        for (index, weight), corners in zip(maps, used):      # a component with fewer corners repeats its first one without weight
+            pad = corners.new_zeros(most-len(corners))+(corners[0] if len(corners) else 0)
+            weight = weight[torch.cat([corners, pad])]
+            weight[len(corners):] = 0
+            out.append((index[torch.cat([corners, pad])], weight))
+        return out
 
     def _cells(self, index):
         cell = index//3
@@ -1178,16 +1361,18 @@ class PlaneSpectra:
         import cupy
         self.cp, self.device = cupy, kernel.device
         first = self.monitors[0]
+        if self.last:
+            self.ring = kernel._zeros(self.slots, self.stride)
         rows, groups, self.owners = [], {}, []
-        for m, places in zip(self.monitors, self.places):
+        for m, maps, places in zip(self.monitors, self.maps, self.places):
             key = m.frequency.tobytes(), m.grid.time_step
             if key not in groups:
                 groups[key] = m.omega, m.half_phase, torch.zeros((2, len(m.frequency), self.slots, 2), device=counter.device, dtype=first.value.real.dtype)
-            index = torch.cat([self._offsets(box, index) for box, (index, _) in zip(places, m.maps)]).to(torch.int32).contiguous()
-            weight = torch.cat([w for _, w in m.maps]).contiguous()
+            index = torch.cat([self._offsets(box, index) for box, (index, _) in zip(places, maps)]).to(torch.int32).contiguous()
+            weight = torch.cat([w for _, w in maps]).contiguous()
             arrays = [index, weight, m.value, *m.windows, groups[key][2]]
             self.owners += arrays
-            corners, points = m.maps[0][0].shape
+            corners, points = maps[0][0].shape
             rows.append([*(a.data_ptr() for a in arrays), points, len(m.frequency), corners, len(m.components), sum(c[0] == 'E' for c in m.components)])
         blocks = plane_blocks([(j, m.value[0].numel(), len(m.frequency)) for j, m in enumerate(self.monitors)])
         phases = [[w.data_ptr(), h.data_ptr(), phase.data_ptr(), phase.shape[1]] for w, h, phase in groups.values()]
@@ -1195,9 +1380,21 @@ class PlaneSpectra:
         self.frequencies, self.groups, self.blocks = max(row[3] for row in phases), len(phases), len(blocks)
         tables = [torch.tensor(v, device=counter.device, dtype=torch.int64) for v in (rows, blocks, phases)]
         self.owners += tables
-        source = SPECTRA.replace('REAL', kernel.real).replace('SPECTRAL_', 'double' if first.value.dtype == torch.complex128 else 'float').replace('SLOTS', str(self.slots))
+        source = SPECTRA.replace('REAL', kernel.real).replace('SPECTRAL_', 'double' if first.value.dtype == torch.complex128 else 'float').replace('SLOTS', str(self.slots)).replace('BATCH', str(min(8, self.slots)))
+        if self.last:
+            axes, cells = (0, kernel.slow, kernel.fast), [c for box in self.boxes for c in box.cells]
+            at = np.cumsum([0, *map(len, cells)]).tolist()
+            self.copied = [[int(box.family == 'H'), box.component, box.start, *(box.strides[a] for a in axes), *(len(box.cells[a]) for a in axes), *(at[3*j+a] for a in axes)]
+                           for j, box in enumerate(self.boxes)]
+            self.positions = [torch.tensor(np.asarray(v), device=counter.device, dtype=torch.int32).contiguous() for v in (self.copied, np.concatenate(cells))]
+            self.owners += self.positions
+            source += COPY.replace('REAL', kernel.real).replace('NX', str(kernel.shape[0])).replace('SLOW', str(kernel.ns)).replace('STRIP', str(kernel.strip)).replace('SLOTS', str(self.slots))
         with cupy.cuda.Device(self.device), self._stream():
             self.accumulate, self.module = _compile(source, self.device, cupy.cuda.Device(self.device).compute_capability, 'accumulate_planes')
+            if self.last:
+                self.copy = self.module.get_function('copy_planes')
+                self.banks = [tuple(_direct_cuda_view(cupy, kernel.fields[name][bank]) for name in 'EH') for bank in (0, 1)]
+                self.positions = [cupy.from_dlpack(t) for t in self.positions]
             self.phase = self.module.get_function('spectral_phases')
             self.table, self.block_table, self.phase_table, self.counter = (cupy.from_dlpack(t) for t in (*tables, counter))
             self.values = _direct_cuda_view(cupy, self.ring)
@@ -1215,6 +1412,12 @@ class PlaneSpectra:
     def samples(self, start, end):
         """Number of sampled steps among start .. end-1."""
         return -(-end//self.every)+(-start//self.every)
+
+    def gather(self, bank, shift):
+        """Copy the sample of step counter+shift from a bank."""
+        with self.cp.cuda.Device(self.device), self._stream():
+            self.copy((max(-(-row[6]*row[7]//256) for row in self.copied), len(self.copied)), (256,),
+                      (*self.banks[bank], self.counter, *self.positions, self.values, np.int64(self.stride), np.int32(self.every), np.int32(shift)))
 
     def launch(self, shift, count):
         """Add the samples of the steps counter+shift .. counter+shift+count-1, at most `slots`."""
@@ -1244,9 +1447,16 @@ extern "C" __global__ void spectral_phases(const long long* groups, const long l
     phase[nf*SLOTS].re = er*half[2*f]-ei*half[2*f+1];
     phase[nf*SLOTS].im = er*half[2*f+1]+ei*half[2*f];
 }
+// The compiler neither moves nor splits these.
+__device__ __forceinline__ void load(const float* p, float& a, float& b) { asm volatile("ld.global.v2.f32 {%0, %1}, [%2];" : "=f"(a), "=f"(b) : "l"(p)); }
+__device__ __forceinline__ void load(const float* p, float& a, float& b, float& c, float& d) { asm volatile("ld.global.v4.f32 {%0, %1, %2, %3}, [%4];" : "=f"(a), "=f"(b), "=f"(c), "=f"(d) : "l"(p)); }
+__device__ __forceinline__ void load(const double* p, double& a, double& b) { asm volatile("ld.global.v2.f64 {%0, %1}, [%2];" : "=d"(a), "=d"(b) : "l"(p)); }
+__device__ __forceinline__ void load(const double* p, double& a, double& b, double& c, double& d) { load(p, a, b); load(p+2, c, d); }
+__device__ __forceinline__ void store(float* p, float a, float b) { asm volatile("st.global.v2.f32 [%0], {%1, %2};" :: "l"(p), "f"(a), "f"(b)); }
+__device__ __forceinline__ void store(double* p, double a, double b) { asm volatile("st.global.v2.f64 [%0], {%1, %2};" :: "l"(p), "d"(a), "d"(b)); }
 // A thread interpolates the waiting samples of one value of a plane and adds them to a range of its frequencies.
-// The ring holds step n in slot n/every % SLOTS.
-extern "C" __global__ void accumulate_planes(const long long* table, const long long* blocks, const long long* counter,
+// The ring holds step n in slot n/every % SLOTS. Whole batches of samples need no test per sample.
+extern "C" __global__ void __launch_bounds__(256, 2) accumulate_planes(const long long* table, const long long* blocks, const long long* counter,
                                              const real* __restrict__ ring, long long stride, int every, int shift, int count) {
     const long long* block = blocks+4*blockIdx.x;
     const long long* row = table+11*block[0];
@@ -1258,29 +1468,68 @@ extern "C" __global__ void accumulate_planes(const long long* table, const long 
     const int* index = (const int*)row[0]+c*corners*n+p;
     const real* weight = (const real*)row[1]+c*corners*n+p;
     const real* window = (const real*)row[3+magnetic]+first*every;
+    const int start = (int)block[2], end = (int)block[3];
+    const long long step = 2*n*nc;                            // from one frequency to the next
+    spectral* out = (spectral*)row[2]+start*step+2*i;
+    const spectral* phase = (const spectral*)row[5]+2*(magnetic*nf+start)*SLOTS;
+    spectral re1 = 0, im1 = 0, re2 = 0, im2 = 0;              // of the next two frequencies
+    load(out, re1, im1);
+    if (start+1 < end) load(out+step, re2, im2);
     real value[SLOTS];
 #pragma unroll
     for (int k = 0; k < SLOTS; ++k) value[k] = 0;
-    for (int j = 0; j < corners; ++j) {
-        const long long at = index[j*n];
-        const real w = weight[j*n];
 #pragma unroll
-        for (int k = 0; k < SLOTS; ++k) if (k < samples) value[k] += ring[((first+k) & (SLOTS-1))*stride+at]*w;
-    }
+    for (int b = 0; b < SLOTS; b += BATCH) {
+        if (b < samples) {                                    // slots beyond the last sample are read but not used
+            for (int j = 0; j < corners; ++j) {
+                const long long at = index[j*n];
+                const real w = weight[j*n];
 #pragma unroll
-    for (int k = 0; k < SLOTS; ++k) if (k < samples) value[k] = value[k]*window[k*every];
-    const int start = (int)block[2], end = (int)block[3];
-    spectral* out = (spectral*)row[2]+2*(start*n*nc+i);
-    const Phase* phase = (const Phase*)row[5]+(magnetic*nf+start)*SLOTS;
-    for (int f = start; f < end; ++f, out += 2*n*nc, phase += SLOTS) {
-        spectral re = out[0], im = out[1];
+                for (int k = b; k < b+BATCH; ++k) value[k] += ring[((first+k) & (SLOTS-1))*stride+at]*w;
+            }
 #pragma unroll
-        for (int k = 0; k < SLOTS; ++k) if (k < samples) {
-            const Phase turn = phase[k];
-            re += turn.re*value[k];
-            im += turn.im*value[k];
+            for (int k = b; k < b+BATCH; ++k) if (k < samples) value[k] = value[k]*window[k*every];
         }
-        out[0] = re; out[1] = im;
+    }
+    for (int f = start; f < end; ++f, out += step, phase += 2*SLOTS) {
+        spectral re = re1, im = im1, a, b, c, d;
+        re1 = re2; im1 = im2;
+        if (f+2 < end) load(out+2*step, re2, im2);
+#pragma unroll
+        for (int j = 0; j < SLOTS; j += BATCH) {
+            if (BATCH > 1 && j+BATCH <= samples) {
+#pragma unroll
+                for (int k = j; k < j+BATCH; k += 2) {
+                    load(phase+2*k, a, b, c, d);
+                    re += a*value[k]; im += b*value[k];
+                    re += c*value[k+1]; im += d*value[k+1];
+                }
+            } else if (j < samples) {
+#pragma unroll
+                for (int k = j; k < j+BATCH; ++k) if (k < samples) { load(phase+2*k, a, b); re += a*value[k]; im += b*value[k]; }
+            }
+        }
+        store(out, re, im);
+    }
+}
+'''
+
+COPY = r'''
+// Copy the recorded cells of the state after step counter+shift from a bank: a block per 256 lines along the fast axis, a row of blocks per box.
+extern "C" __global__ void copy_planes(const REAL* __restrict__ E, const REAL* __restrict__ H, const long long* counter, const int* __restrict__ boxes, const int* __restrict__ cells,
+                                       REAL* __restrict__ ring, long long stride, int every, int shift) {
+    const int* box = boxes+12*blockIdx.y;                     // H or E, component, start; strides, numbers and places of the positions along x, the slow and the fast axis
+    const int line = blockIdx.x*256+threadIdx.x, ix = line/box[7], is = line%box[7], n = box[8];
+    if (ix >= box[6]) return;
+    const REAL* field = (box[0] ? H : E)+((long long)(3*cells[box[9]+ix]+box[1])*SLOW+cells[box[10]+is])*STRIP;
+    REAL* to = ring+((counter[0]+shift)/every & (SLOTS-1))*stride+box[2]+(long long)ix*box[3]+(long long)is*box[4];
+    const int* at = cells+box[11];
+    for (int j = 0; j < n; j += 8) {
+        REAL value[8];
+#pragma unroll
+        for (int k = 0; k < 8; ++k) if (j+k < n) value[k] = field[(long long)(at[j+k]/STRIP)*(NX*3*SLOW*STRIP)+at[j+k]%STRIP];
+#pragma unroll
+        for (int k = 0; k < 8; ++k) if (j+k < n) to[(long long)(j+k)*box[5]] = value[k];
     }
 }
 '''
@@ -1291,8 +1540,9 @@ class MultistepRun:
 
     The grid arrays E and H are valid after finish(); before that plane() gives the current fields on a plane.
     """
-    def __init__(self, kernel, spectra, counter, traces, *, graph=True):
-        self.kernel, self.spectra, self.counter = kernel, spectra, counter
+    def __init__(self, kernel, spectra, counter, traces, *, graph=True, soft=False):
+        """soft: the host may stop the run at the end of a pass that contains a barrier."""
+        self.kernel, self.spectra, self.counter, self.soft = kernel, spectra, counter, soft
         grid = self.grid = kernel.grid
         self.T = kernel.T
         # Without padding the grid arrays are one of the two banks. They are zero, which holds in either memory order.
@@ -1323,22 +1573,34 @@ class MultistepRun:
         rows = [k.pml[axis][2] if axis in k.pml else 0 for axis in range(3)]
         required = (real*6*cells*(1 if self.shared_bank else 2)+(2*cells if palette else 3*real*cells)
                     + 8*real*(rows[0]*k.plane+(nx+1)*(rows[k.slow]*k.width+rows[k.fast]*k.ns))+32*2**20)
-        corners = [weight.numel() for spectra in self.spectra for m in spectra.monitors for _, weight in m.maps]
+        corners = [weight.numel() for spectra in self.spectra for maps in spectra.maps for _, weight in maps]
         required += (4+real)*sum(corners)+64*max(corners, default=0)              # their index tables, and to make one of them
-        for slots in (SLOTS, 8, 4, 2, 1):
-            for spectra in self.spectra:
-                spectra.slots = max(slots, 2**math.ceil(math.log2(math.ceil(k.T/spectra.every))))       # at least the samples of a pass
+        least = {spectra: 2**math.ceil(math.log2(math.ceil(k.T/spectra.every))) for spectra in self.spectra}       # the samples of a pass
+        for spectra in self.spectra:                          # the registers of two blocks hold half as many doubles
+            spectra.slots = max(SLOTS >> (spectra.monitors[0].value.dtype == torch.complex128), least[spectra])
+        while True:
             size = required+real*sum(spectra.slots*spectra.stride for spectra in self.spectra)
             if size <= cuda_budget_limit(k.tensor_device, size):
                 return
-        raise Unsupported(f'this grid within the free GPU memory: it needs {size/2**30:.2f} GiB more')
+            longer = [spectra for spectra in self.spectra if spectra.slots > least[spectra]]
+            if not longer:
+                raise Unsupported(f'this grid within the free GPU memory: it needs {size/2**30:.2f} GiB more')
+            max(longer, key=lambda spectra: spectra.slots*spectra.stride).slots //= 2          # halve the largest ring
+
+    def stops(self, steps, barriers=()):
+        """The numbers of completed steps at which the host stops the run: the barriers, or the ends of their passes."""
+        ends = {*barriers, steps}
+        if not all(0 < end <= steps for end in ends):
+            raise ValueError('Observation barriers must lie within the run.')
+        if self.soft:
+            single = int(any(spectra.last for spectra in self.spectra))       # every multiple of T is the last step of a pass
+            ends = {min(end+(single-end) % self.T, steps) for end in ends} | ({1} if single else set())
+        return sorted(ends)
 
     def schedule(self, steps, barriers=()):
         """(completed steps, steps to advance), stopping at every host barrier."""
         completed = 0
-        for end in sorted(set(barriers) | {steps}):
-            if not 0 < end <= steps:
-                raise ValueError('Observation barriers must lie within the run.')
+        for end in self.stops(steps, barriers):
             while completed < end:
                 advance = min(self.width, end-completed)
                 completed += advance
@@ -1350,6 +1612,9 @@ class MultistepRun:
             steps = min(self.T, count-done)
             self.kernel.launch(steps, done)
             done += steps
+            for spectra in self.spectra:
+                if spectra.last and (self.began+done-1) % spectra.every == 0:
+                    spectra.gather(self.kernel.parity, done-1)
             for spectra, start in since.items():
                 # The next pass may record one sample more than fits, wherever the multiples of `every` lie.
                 if done == count or math.ceil((done+min(self.T, count-done)-start)/spectra.every) > spectra.slots:
@@ -1366,10 +1631,11 @@ class MultistepRun:
 
     def advance(self, count):
         self._add(count)
+        self.began = self.completed
         self.completed += count
         if self.graphs is None:
             return self._launch(count)
-        key = count, self.kernel.parity
+        key = count, self.kernel.parity, *(self.began % spectra.every for spectra in self.spectra if spectra.last)
         if key not in self.graphs:
             self.stream.wait_stream(torch.cuda.current_stream())
             graph = torch.cuda.CUDAGraph()
@@ -1434,11 +1700,11 @@ def _check_support(grid, monitors):
             raise Unsupported(reason)
 
 
-def prepare_run(grid, request, steps, sources, points, monitors, counter, traces, *, barriers=(), graph=True):
+def prepare_run(grid, request, steps, sources, points, monitors, counter, traces, *, barriers=(), graph=True, soft=False):
     """The MultistepRun of a resident run, or None where the per-step kernels stay.
 
     sources: {'E': [...], 'H': [...]} of (values, field, location, Bloch profile), points: [(component name, cell)].
-    barriers: the numbers of completed steps at which the host stops the run.
+    barriers: the numbers of completed steps at which the host stops the run, or with `soft` up to T-1 steps later.
     """
     if request == 1:
         return None
@@ -1462,14 +1728,16 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
         # More steps per launch were faster on every tested GPU in FP32. In FP64 their registers do not fit any more.
         counts = (request,) if request != 'auto' else (2,) if grid.E.dtype == torch.float64 else range(MAX_STEPS, 1, -1)
         for count in counts:
+            for group in spectra:
+                group.last = soft and group.every % count == 0
             try:
-                kernel = YeePass(grid, count, sources=terms, points=places, boxes=spectra)
+                kernel = YeePass(grid, count, sources=terms, points=places, boxes=[group for group in spectra if not group.last])
                 break
             except Unsupported as exc:
                 reason = str(exc)                             # not the exception, which would keep the grid alive
         else:
             raise Unsupported(reason)
-        run = MultistepRun(kernel, spectra, counter, traces, graph=graph)
+        run = MultistepRun(kernel, spectra, counter, traces, graph=graph, soft=soft)
         long = steps >= 250*count                             # a shorter run does not repay the search
         if (kind, count) in _blocks:
             planes, seconds = _blocks[kind, count]
@@ -1482,7 +1750,7 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
             if long:
                 _blocks[kind, count] = kernel.chunk, seconds
         if long:
-            _shorten(kernel, steps, barriers, seconds)
+            _shorten(kernel, steps, run.stops(steps, barriers), seconds)
         return run
     except Unsupported as reason:
         if request != 'auto':

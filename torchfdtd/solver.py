@@ -1076,7 +1076,7 @@ class Simulation:
         if use_cuda or steps_per_launch not in ('auto', 1):
             from .cuda_multistep import prepare_run
             multistep = prepare_run(g, steps_per_launch, r.steps, sources, points, frequency_monitors, counter, traces,
-                                    barriers=barriers, graph=cuda_graph)
+                                    barriers=barriers, graph=cuda_graph, soft=monitors_only and not control.auto_shutoff)
         frequency_updates = FrequencyUpdates(frequency_monitors if multistep is None else ())
         diagnostics = StateDiagnostics(g, stepper=multistep) if control.auto_shutoff or control.divergence_check else None
         graph = None
@@ -1131,7 +1131,7 @@ class Simulation:
             torch.cuda.synchronize()
         setup_seconds = time.perf_counter()-started
         compute_start = time.perf_counter()
-        completed = 0
+        completed = checks = 0
         frames_read = compute_start
         queued = []
         termination_reason = 'max_steps'
@@ -1161,7 +1161,8 @@ class Simulation:
                     step(completed)
                 completed = target
                 stop = False
-                if diagnostics is not None and (completed % control.check_interval == 0 or completed == r.steps):
+                if diagnostics is not None and (completed//control.check_interval > checks or completed == r.steps):
+                    checks = completed//control.check_interval
                     diagnostic_start = time.perf_counter()
                     try:
                         if deferred is None:

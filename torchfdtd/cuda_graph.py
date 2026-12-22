@@ -43,7 +43,9 @@ class CudaStepGraphs:
         torch.cuda.current_stream().wait_stream(stream)
         torch.cuda.synchronize()
         # The graphs allocate from their own pools and cannot reuse the cached temporaries of the steps above.
-        torch.cuda.empty_cache()
+        # Releasing them takes several ms, up to 0.4 s on a shared GPU, which a small cache is not worth.
+        if torch.cuda.memory_reserved()-torch.cuda.memory_allocated() > 2**26:
+            torch.cuda.empty_cache()
         self.graphs = {}
         for count in sorted({1, self.width}):
             # Capture on the side stream directly: torch.cuda.graph() would also run gc.collect() and

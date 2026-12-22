@@ -21,6 +21,11 @@ fields are real and the grid is within the fused index range (3 x cells below
 2^31), and the PyTorch kernels otherwise. The result summary names the kernels
 that ran. `"auto"` is not written to project JSON.
 
+A resident run on the fused kernels can advance up to four time steps in one
+launch, with the same result bit for bit. It does so on its own when the run is
+long enough to repay compiling the kernel
+([Several time steps per CUDA launch](CUDA_MULTISTEP.md)).
+
 The switch is disabled, with a tooltip, when `/api/health` reports no CUDA
 device. `/api/health` also reports `cupy`, the GPU name, `gpu_free_bytes`,
 `gpu_total_bytes`, `host_total_bytes` and `host_available_bytes`.
@@ -220,11 +225,14 @@ temporaries held by the pools of up to two captured CUDA graphs (a run with
 `cuda_graph_steps` above 1 captures a second graph with its own pool). A plane
 monitor on the fused monitor kernel costs its accumulator, the eight-corner
 interpolation tables (an int64 index and a real weight per corner, point and
-component), one sample buffer and two windows of one real per step; the Torch
-monitor kernel keeps the bound of four accumulators and 192 bytes of tables per
-point and component. Every soft or one-way source term adds its waveform, one
-real per step. FIXED is 64 MiB for the graph pools, the diagnostics tables and
-allocator rounding.
+component), its list of thread blocks (at most one real per point and component)
+and two windows of one real per step; the Torch monitor kernel keeps the bound of
+four accumulators and 192 bytes of tables per point and component. Every soft or
+one-way source term adds its waveform, one real per step. FIXED is 64 MiB for the
+graph pools, the diagnostics tables and allocator rounding. A run that advances
+several time steps per launch holds a second copy of E and H, its own CPML memory
+and material codes outside this bound and is admitted separately
+([memory](CUDA_MULTISTEP.md#memory)).
 
 A CUDA run also holds host memory, which `estimate()` reports as
 `host_estimated_mb` and `Simulation` and Auto admit against 80% of the

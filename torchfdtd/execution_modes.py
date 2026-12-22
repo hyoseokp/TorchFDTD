@@ -587,7 +587,7 @@ def run_streamed_job(project, resolution, *, progress=None, cancel=None):
     eps_plane = _display_plane(np.take(volume, plane_index, axis=axis), r, axis)
     tile_cuda = options.device == 'cuda'
     stats.update(backend=resolution['backend'], precision=r.precision, gpu=resolution.get('gpu') if tile_cuda else None,
-                 cuda_graph=False, cuda_graph_steps=0, cuda_graph_replays=0,
+                 cuda_graph=False, cuda_graph_steps=0, cuda_graph_replays=0, steps_per_launch=1,
                  cuda_kernel='fused' if tile_cuda else None, cuda_monitor_kernel=None,
                  steps=completed, requested_steps=r.steps, cancelled=termination == 'cancelled',
                  termination_reason=termination, auto_shutoff=False, diagnostics=[], diagnostic_seconds=0.,

@@ -443,20 +443,25 @@ class YeeGrid(fdtd.Grid):
                         rho=((interface-location) if side==0 else (location-interface))/length
                         sigma=face.sigma_scale*40*region.reference_step/length*rho**face.polynomial
                     kappa, alpha, decay, coupling = _cpml_profile(face, rho, sigma, self.courant_number)
-                    coeff_shape = [1, 1, 1]
-                    coeff_shape[axis] = hi-lo
+                    coeff_shape = [3, 1, 1, 1]
+                    coeff_shape[axis+1] = hi-lo
                     shape = list(target_shape)
                     shape[axis] = hi-lo
                     psi = self._zeros(tuple(shape))
                     self.memory_states.append(psi)
                     segments.append({'slice': _slice(axis, slice(lo-active_start, hi-active_start)),
                                      'shape':tuple(shape),
-                                     'psi': psi, 'b': self._coefficient(decay.reshape(coeff_shape)),
-                                     'c': self._coefficient(coupling.reshape(coeff_shape)),
-                                     'inv_k': self._coefficient((1/kappa).reshape(coeff_shape)),
+                                     'psi': psi, 'profile': np.stack((decay, coupling, 1/kappa)).reshape(coeff_shape),
                                      # Host-side profile kept for the resolved plan (torchfdtd.plan).
                                      'side': side, 'kappa': kappa, 'sigma': sigma, 'alpha': alpha})
                 self.cpml[forward, axis, component] = segments
+        segments = [segment for segments in self.cpml.values() for segment in segments]
+        if segments:                                          # b, c and 1/kappa of all of them in one transfer
+            packed = self._coefficient(np.concatenate([segment['profile'].ravel() for segment in segments]))
+            for segment in segments:
+                profile = segment['profile']
+                segment['b'], segment['c'], segment['inv_k'] = packed[:profile.size].reshape(profile.shape)
+                packed = packed[profile.size:]
 
     def _zeros(self, shape):
         return torch.zeros(shape, device=self.E.device, dtype=self.E.dtype) if self.is_torch else np.zeros(shape, dtype=self.E.dtype)

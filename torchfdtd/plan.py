@@ -274,6 +274,10 @@ class SimulationPlan:
         from .subpixel import prepare_interfaces
         interface = prepare_interfaces(self._project)
         epsilon, counts, ownership = voxelize(self._project, with_ownership=True, interface_plan=interface)
+        if interface is None:                                 # new full-size arrays, frozen without a copy
+            epsilon, ownership = epsilon.view(), ownership.view()
+            epsilon.flags.writeable = ownership.flags.writeable = False
+            return SampledMaterial(epsilon, dict(counts), ownership, interface)
         return SampledMaterial(_frozen(epsilon), dict(counts), _frozen(ownership), interface)
 
     @property
@@ -323,15 +327,18 @@ class SimulationPlan:
         actual_segments = {k: list(v) for k, v in grid.cpml.items() if v}
         if set(actual_segments) != set(expected) or any(len(actual_segments[k]) != len(expected[k]) for k in expected):
             raise PlanInvalidated('Grid CPML segment layout differs from the plan.')
+        checks, values = [], []
         for key, segments in expected.items():
             for planned, actual in zip(segments, actual_segments[key]):
-                for name in ('b', 'c'):
-                    value = host(actual[name]).reshape(-1)
-                    if not np.array_equal(value, getattr(planned, name).astype(value.dtype)):
-                        raise PlanInvalidated(f'Grid CPML coefficient {name} differs from the plan on axis {key[1]}.')
-                inv_k = host(actual['inv_k']).reshape(-1)
-                if not np.array_equal(inv_k, (1/planned.kappa).astype(inv_k.dtype)):
-                    raise PlanInvalidated(f'Grid CPML kappa differs from the plan on axis {key[1]}.')
+                for name, text, value in (('b', 'coefficient b', planned.b), ('c', 'coefficient c', planned.c), ('inv_k', 'kappa', 1/planned.kappa)):
+                    checks.append((value, f'Grid CPML {text} differs from the plan on axis {key[1]}.'))
+                    values.append(actual[name].reshape(-1))
+        if values and hasattr(values[0], 'detach'):           # one copy to the host for all of them
+            import torch
+            values = np.split(host(torch.cat(values)), np.cumsum([len(value) for value in values])[:-1])
+        for value, (planned, message) in zip(values, checks):
+            if not np.array_equal(value, planned.astype(value.dtype)):
+                raise PlanInvalidated(message)
         absorber = self.boundaries.absorber
         if (absorber is None) != (getattr(grid, 'absorber', None) is None):
             raise PlanInvalidated('Grid absorber faces differ from the plan.')

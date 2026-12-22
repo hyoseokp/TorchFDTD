@@ -68,7 +68,7 @@ The winner has the lowest measured median for that workload. This is empirical s
 
 Tensor design supports `device`, `memory_fraction`, `cuda_graph` and `cuda_graph_steps` options. Unlike process execution, objectives may be local Python functions. It rejects resume, a supplied process runner, complex fields and auto shutoff. Geometry proposals must preserve common cohort topology. It is still black-box differential evolution, not gradient-based topology optimization.
 
-`cuda_graph_steps=8` optionally unrolls eight unchanged steps per graph launch. It is supported by single simulations, tensor batches, cohort tuning and tensor design. The default is one. Tuning reports record this option, and the selected cohort should be reused with the same graph setting. Snapshots, diagnostics and progress callbacks remain exact barriers. Cancellation is polled between replays. Extra capture cost and memory can make this slower. See [algorithm and measured limitations](CUDA_SPECTRA.md#optional-multi-step-graph-replay).
+`cuda_graph_steps=8` optionally unrolls eight unchanged steps per graph launch. It is supported by single simulations, tensor batches, cohort tuning and tensor design. The default is one. Tuning reports record this option, and the selected cohort should be reused with the same graph setting. Snapshots, diagnostics and progress callbacks remain exact barriers. Cancellation is polled between replays. Extra capture cost and memory can make this slower. See [algorithm and measured limitations](CUDA_SPECTRA.md#optional-multi-step-graph-replay). A cohort advances one time step per kernel launch. [Several steps per launch](CUDA_MULTISTEP.md) are available to single simulations, including the cases of a process batch.
 
 ## Results, failure and timing
 

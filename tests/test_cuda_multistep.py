@@ -1,4 +1,6 @@
 """Several time steps per CUDA launch must give the output of the per-step kernels bit for bit."""
+import gc
+import math
 import threading
 
 import fdtd
@@ -6,7 +8,7 @@ import numpy as np
 import pytest
 import torch
 
-from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, cuda_multistep
+from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, TimeSignal, cuda_multistep
 from torchfdtd.boundaries import YeeGrid
 from torchfdtd.cuda_multistep import Unsupported, YeePass, material_codes, prepare_run, tile_plan
 from torchfdtd.tuning import _result_digest
@@ -17,37 +19,32 @@ KINDS = {'p': 'pml', 'o': 'periodic', 'e': 'pec'}
 
 
 @pytest.mark.parametrize('steps', [2, 3, 4])
-@pytest.mark.parametrize('shape', [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (9, 33)])
+@pytest.mark.parametrize('shape', [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (9, 33)])
 @pytest.mark.parametrize('walls', [((0, 0), (0, 0)), ((9, 8), (0, 0)), ((0, 0), (1, 1)), ((13, 12), (9, 8)), ((1, 9), (8, 1))])
 def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, walls):
     walls = tuple((0, 0) if n == 1 else w for n, w in zip(shape, walls))
     periodic = tuple(w == (0, 0) for w in walls)
     if not periodic[1]:
         shape = shape[0], -(-shape[1]//4)*4                  # YeePass pads the runs of cells
-    try:
-        regions = tile_plan(steps, shape, periodic, walls)
-    except Unsupported:
-        assert steps == 4 and shape[1] % 2                   # rows of eight cells leave nothing between two halos
-        return
+    layout = dict(threads=32, interior=(1, 4), frame=(64, 2)) if shape[0] == 1 else {}
+    slow, fast, regions = tile_plan(steps, shape, periodic, walls, **layout)
     stored = np.zeros(shape, dtype=int)
-    for region in regions:
-        assert region.rows*region.cells <= 256*region.run and region.cells % region.run == 0
-        for axis, (tiles, size) in enumerate(((region.slow, region.rows), (region.fast, region.cells))):
-            for origin, first, end in tiles:
-                whole = size == shape[axis]
-                assert first < end
-                if not whole:
-                    assert first-origin >= steps or origin == 0 and not periodic[axis]
-                    assert origin+size-end >= steps or origin+size == shape[axis] and not periodic[axis]
-                    assert periodic[axis] or 0 <= origin and origin+size <= shape[axis]
-        for _, s0, s1 in region.slow:
-            for _, f0, f1 in region.fast:
-                rows, cells = np.arange(s0, s1) % shape[0], np.arange(f0, f1) % shape[1]
-                stored[np.ix_(rows, cells)] += 1
-                for axis, index, wall in ((0, rows, region.slow_wall), (1, cells, region.fast_wall)):
-                    low, high = walls[axis]
-                    touches = (index < low) | (index >= shape[axis]-high)
-                    assert wall or not touches.any()
+    for axis, tiles in enumerate((slow, fast)):
+        n, (low, high) = shape[axis], walls[axis]
+        for tile in tiles:
+            last = tile.origin+tile.size
+            assert tile.first < tile.end
+            if tile.size < n:
+                assert tile.first-tile.origin >= steps or tile.origin == 0 and not periodic[axis]
+                assert last-tile.end >= steps or last == n and not periodic[axis]
+            assert periodic[axis] or 0 <= tile.origin and last <= n
+            assert tile.wall or periodic[axis] or tile.origin >= low and last <= n-high
+    for s in slow:
+        for f in fast:
+            stored[np.ix_(np.arange(s.first, s.end) % shape[0], np.arange(f.first, f.end) % shape[1])] += 1
+            region, = [r for r in regions if (r.slow_wall, r.fast_wall) == (s.wall, f.wall)]
+            assert (region.rows, region.cells) == (s.size, f.size) and region.cells % region.run == 0
+            assert region.rows*region.cells <= layout.get('threads', 256)*region.run
     assert (stored == 1).all()
 
 
@@ -58,6 +55,16 @@ def test_argument_checks():
     with pytest.raises(ValueError, match='does not support CPU runs'):
         Simulation(small()).run(steps_per_launch=2)
     assert Simulation(small()).run().summary['steps_per_launch'] == 1
+
+
+@pytest.mark.parametrize('dtype, most', [(torch.float32, 191), (torch.float64, 95)])
+def test_material_codes_up_to_the_size_of_the_table(dtype, most):
+    values = 1+torch.arange(3*most, dtype=dtype).reshape(-1, 3)/1000
+    cells = values[torch.arange(4000) % most].reshape(10, 20, 20, 3)
+    codes, table = material_codes(cells)
+    assert len(table) == most and torch.equal(table[codes.long()], cells.reshape(-1, 3))
+    cells[3, 4, 5] = 2.
+    assert material_codes(cells) is None
 
 
 @pytest.fixture
@@ -102,6 +109,12 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((24, 48, 48), 'oop', 'float64', 2, {}),
     ((90, 71, 1), 'pp', 'float32', 4, {}),
     ((64, 130, 1), 'oe', 'float64', 3, {'grey': True}),
+    ((40, 70, 1), 'po', 'float32', 4, {}),                   # runs of two and of one cell
+    ((37, 71, 1), 'oo', 'float32', 3, {'chunk': 9}),
+    ((40, 48, 48), 'ppp', 'float32', 4, {'pace': True, 'chunk': 13}),
+    ((40, 48, 48), 'ppp', 'float32', 4, {'pace': False, 'chunk': 13}),
+    ((40, 48, 48), 'ppp', 'float32', 4, {'chunk': 1}),       # blocks that start next to the wall
+    ((40, 48, 48), 'ooo', 'float32', 4, {'chunk': 1}),
 ])
 def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls, precision, steps, options):
     cuda_backend(precision)
@@ -111,7 +124,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
     grid = YeeGrid(region_of(shape, walls, precision, options.pop('pml', 6), options.pop('mesh', .1)))
     random = torch.Generator('cuda').manual_seed(3)
     values = torch.rand(grid.inverse_permittivity.shape, device='cuda', dtype=grid.E.dtype, generator=random)
-    grid.inverse_permittivity.copy_(.2+.8*(values if grey else (4*values).round()/4))
+    grid.inverse_permittivity.copy_(.2+.8*(values if grey else (3*values).round()/3))
     codes = material_codes(grid.inverse_permittivity)
     assert (codes is None) == grey
     try:
@@ -131,7 +144,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
                     if (component == axis) == (name == 'H'):
                         lower[3] = component
                         field[tuple(lower)] = 0
-        kernel.view(name).copy_(field.permute(*order))
+        kernel.fill(kernel.view(name), field.permute(*order))
     reference = FusedYeeCUDA(grid)
     plan = [steps, steps, 1, steps, steps-1, steps]          # full passes and passes of fewer steps
     for _ in range(sum(plan)):
@@ -141,7 +154,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
         kernel.launch(count)
     for name, field in (('E', grid.E), ('H', grid.H)):
         assert torch.isfinite(field).all() and field.abs().max() > 0
-        assert torch.equal(kernel.view(name).contiguous(), field.permute(*order).contiguous())
+        assert all(torch.equal(values, cells) for values, cells in kernel.matched(kernel.view(name), field.permute(*order)))
     for banks in kernel.memory.values():
         assert torch.isfinite(banks[kernel.parity]).all()
 
@@ -167,6 +180,15 @@ def scene(dimension='3d', precision='float32', walls='ppp', *, source='point', *
     return p
 
 
+def uneven(*shape):
+    """Region fields of a mesh whose cell widths differ by up to 20 %."""
+    nodes = []
+    for phase, cells in enumerate(shape):
+        edges = np.concatenate([[0], np.cumsum(.1*(1+.2*np.sin(np.arange(cells)/3+phase)**2))])
+        nodes.append(tuple((edges-edges[-1]/2).tolist()))
+    return {'mesh_type': 'explicit', 'mesh_coordinates': tuple(nodes), 'size': tuple(v[-1]-v[0] for v in nodes)}
+
+
 def planes(p, **options):
     p.monitors += [FieldMonitor(id='x-plane', normal='x', center=(.7, 0, 0), size=(0, 1.03, 1),
                                 spectrum=SpectrumSettings(sampling='frequency', frequency_points=5, apodization='none')),
@@ -175,10 +197,40 @@ def planes(p, **options):
     return p
 
 
-def assert_same(project, steps, **options):
+def mixed(p):
+    """What has kernel code of its own: kappa above 1, other CPML depths and walls at the two ends, H sources, two DFT precisions."""
+    for face, values in {'x_min': {'layers': 3}, 'x_max': {'layers': 9}, 'y_min': {'layers': 8}, 'y_max': {}, 'z_max': {'layers': 11}}.items():
+        for name, value in {'kappa': 5., 'alpha': .1, **values}.items():
+            setattr(getattr(p.region.boundaries, face), name, value)
+    p.region.boundaries.z_min.kind = 'pec'
+    p.sources = [Source(component=component, center=(.2*k-.6, .1*k, -.1*k), wavelength=1, pulse_cycles=1) for k, component in enumerate(('Hx', 'Hy', 'Hz', 'Ex'))]
+    p.monitors.append(FieldMonitor(id='z-plane', normal='z', center=(0, 0, .3), size=(1, 1, 0), dft_precision='float64',
+                                   spectrum=SpectrumSettings(sampling='frequency', frequency_points=3, apodization='none')))
+    return p
+
+
+def stacks(p, count=11, exact=()):
+    """Thinned stacks of planes along every axis on each fifth step, one plane on each second, flux planes on all steps."""
+    def plane(name, normal, position, size, points=3, **options):
+        axis = 'xyz'.index(normal)
+        p.monitors.append(FieldMonitor(id=name, normal=normal, center=tuple(position*(a == axis) for a in range(3)), size=tuple(v*(a != axis) for a, v in enumerate(size)),
+                                       spectrum=SpectrumSettings(sampling='frequency', frequency_points=points, apodization='none'), record_poynting=(),
+                                       dft_precision='float64' if name[0] in exact else 'field', **options))
+    for normal, downsample in (('x', 3), ('y', 2), ('z', 3)):
+        for j in range(count):
+            plane(f'{normal}{j}', normal, .23*j-1.21, (2.9, 2.7, 2.5), downsample=downsample, time_downsample=5)
+    size = [v if getattr(p.region.boundaries, axis+'_min').kind == 'periodic' else v-1.2 for axis, v in zip('xyz', p.region.actual_size)]
+    plane('flux below', 'z', -1.13, size, record_fields=())
+    plane('flux above', 'z', 1.17, size, record_fields=())
+    plane('second', 'y', .4, size, points=50, record_fields=('Ex', 'Ez', 'Hy'), record_flux=False, downsample=2, time_downsample=2)
+    return p
+
+
+def assert_same(project, steps, *, expected=None, **options):
     reference = Simulation(project).run(steps_per_launch=1, **options)
     result = Simulation(project).run(steps_per_launch=steps, **options)
-    assert (reference.summary['steps_per_launch'], result.summary['steps_per_launch']) == (1, steps)
+    assert reference.summary['steps_per_launch'] == 1
+    assert result.summary['steps_per_launch'] == (expected or (4 if steps == 'auto' else steps))
     assert _result_digest(result) == _result_digest(reference)
     for key in ('diagnostics', 'field_peak', 'steps', 'termination_reason'):
         assert result.summary[key] == reference.summary[key]
@@ -193,7 +245,9 @@ def assert_same(project, steps, **options):
     (2, lambda: planes(scene(precision='float64', walls='oop'))),
     (3, lambda: planes(scene(walls='poo', source='+'), dft_precision='float64')),
     (4, lambda: planes(scene(walls='oop'), time_downsample=3)),
-    (2, lambda: planes(scene(walls='pep', mesh_type='graded', mesh_auto_refine=False, mesh_max=.2))),
+    (2, lambda: planes(scene(walls='pep', **uneven(40, 41, 42)))),
+    (4, lambda: planes(scene(walls='opo', **uneven(39, 40, 44)))),
+    (4, lambda: mixed(planes(scene()))),
     (4, lambda: planes(scene('2d'))),
     (3, lambda: scene('2d', 'float64', 'po', source='-')),
 ])
@@ -204,6 +258,108 @@ def test_runs_are_bitwise_equal(steps, project):
 
 
 @gpu
+@pytest.mark.parametrize('steps, project, graph', [
+    (2, lambda: stacks(scene(walls='ooo')), True),
+    (3, lambda: stacks(scene(walls='oop')), True),
+    (3, lambda: stacks(scene(walls='ppp', size=(3.9, 4.1, 4.3))), False),
+    (4, lambda: stacks(scene(walls='ppp'), exact='xf'), True),                  # some spectra in double precision
+    (4, lambda: stacks(scene(walls='oop', steps=701, snapshot_interval=211)), True),
+    (4, lambda: stacks(scene(walls='opo', **uneven(39, 40, 44)), exact='z'), True),      # cells without a period
+    (2, lambda: stacks(scene(walls='opo', precision='float64')), True),
+])
+def test_any_number_of_planes_with_different_steps(steps, project, graph):
+    pytest.importorskip('cupy')
+    project = project()
+    assert sum(m.kind == 'field' for m in project.monitors) > 32
+    result = assert_same(project, steps, cuda_graph=graph)
+    assert all(np.abs(plane['fields']).max() > 0 for plane in result.frequency_fields if plane['fields'].size)
+
+
+@gpu
+def test_sources_and_points_on_more_planes_than_a_kernel_distinguishes():
+    pytest.importorskip('cupy')
+    project = scene(walls='oop')
+    project.sources = [Source(component=c, center=(.21*k-1.7, .1*k-.8, .5-.07*k), wavelength=1, pulse_cycles=1) for k, c in enumerate(('Ex', 'Hy', 'Ez', 'Hx')*4)]
+    project.monitors += [Monitor(id=f'p{k}', component='EHEH'[k % 4]+'xyz'[k % 3], center=(.13*k-1.6, .3-.05*k, .06*k-.7)) for k in range(24)]
+    assert_same(project, 4)
+
+
+@gpu
+@pytest.mark.parametrize('steps, interval, rest', [(4, 50, [2]), (4, 47, [3]), (3, 50, [2]), (4, 48, [])])
+def test_left_over_steps_have_a_kernel_of_their_own(monkeypatch, steps, interval, rest):
+    pytest.importorskip('cupy')
+    made, shorten = [], YeePass.shorten
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    monkeypatch.setattr(YeePass, 'shorten', lambda self, count: made.append(count) or shorten(self, count))
+    project = planes(scene(walls='oop', steps=1005, snapshot_interval=1005))
+    project.region.run_control.check_interval = interval
+    assert_same(project, steps)
+    assert made == rest
+
+
+@gpu
+def test_planes_of_many_sizes_share_their_boxes(monkeypatch):
+    pytest.importorskip('cupy')
+    project, made = scene(walls='oop'), []
+    for j in range(21):
+        project.monitors.append(FieldMonitor(id=f'size{j}', normal='z', center=(.05*j-.5, 0, .1*j-1), size=(.4+.11*j, 2.6-.1*j, 0), record_poynting=(), record_fields=(),
+                                             time_downsample=1+j % 2, spectrum=SpectrumSettings(sampling='frequency', frequency_points=3, apodization='none')))
+    start = cuda_multistep.PlaneSpectra.__init__
+    monkeypatch.setattr(cuda_multistep.PlaneSpectra, '__init__', lambda self, monitors: (start(self, monitors), made.append(self)) and None)
+    assert_same(project, 4)
+    assert [(spectra.every, len(spectra.monitors), len(spectra.boxes)) for spectra in made] == [(1, 11, 4), (2, 10, 4)]
+
+
+@gpu
+def test_smaller_rings_give_the_same_spectra(monkeypatch):
+    """The samples that wait for one launch are halved until they fit the free memory."""
+    pytest.importorskip('cupy')
+    from torchfdtd import cuda_memory
+    project = stacks(scene(walls='oop'), count=2)
+    reference, sizes = Simulation(project).run(steps_per_launch=1), []
+    monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', lambda device, size: sizes.append(size) or 0)
+    with pytest.raises(ValueError, match='free GPU memory'):
+        Simulation(project).run(steps_per_launch=4)
+    assert sizes == sorted(sizes, reverse=True) and sizes[0] > sizes[-1]
+    launch, slots = cuda_multistep.PlaneSpectra.launch, []
+    monkeypatch.setattr(cuda_multistep.PlaneSpectra, 'launch', lambda self, *args: slots.append((self.every, self.slots)) or launch(self, *args))
+    for limit in sorted(set(sizes)):
+        monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', lambda device, size: limit)
+        assert _result_digest(Simulation(project).run(steps_per_launch=4)) == _result_digest(reference)
+    assert {s for every, s in slots if every == 1} == {4, 8, 16} and {s for every, s in slots if every == 5} == {1, 2, 4, 8, 16}
+
+
+@gpu
+def test_metrics_of_x_are_read_inside_the_grid(cuda_backend):
+    """The passes compute some planes beyond the ends of the grid, which have no metric."""
+    cuda_backend('float32')
+    for walls in ('ppp', 'opp'):
+        region = region_of((40, 48, 48), walls).model_copy(update=uneven(40, 48, 48))
+        text = YeePass(YeeGrid(region), 4).allocate().source
+        before, inside, after = text.partition('#pragma unroll 1')
+        assert inside and 'metric10[xq]' in after
+        general = after[after.rindex('// level 1'):]
+        for name, limits in (('metric10[xq]', 'xq < 39 && xq >= 0 ? '), ('metric00[xp-1]', 'xp > 0 && xp < 40 ? ')):
+            assert general.count(name) and all(limits in line for line in general.splitlines() if name in line)
+
+
+@gpu
+def test_equal_runs_share_their_kernel_text():
+    """The cached text is that of this scene: moved sources, other walls and other steps write their own."""
+    pytest.importorskip('cupy')
+    project = scene('2d')
+    assert_same(project, 3)
+    written = cuda_multistep._kernel_text.cache_info().misses
+    assert_same(project, 3)
+    assert cuda_multistep._kernel_text.cache_info().misses == written
+    project.sources[0].center = (-.7, .2, 0)
+    assert_same(project, 3)
+    assert_same(scene('2d', walls='pe'), 3)
+    assert_same(project, 2)
+    assert cuda_multistep._kernel_text.cache_info().misses == written+3
+
+
+@gpu
 def test_host_events_and_compact_results():
     pytest.importorskip('cupy')
     project = planes(scene(walls='oop'))
@@ -211,7 +367,7 @@ def test_host_events_and_compact_results():
     result = Simulation(project).run(steps_per_launch=3, progress=lambda state: events.append((state['step'], state['diagnostics'])))
     reference = Simulation(project).run(steps_per_launch=1)
     assert [step for step, _ in events] == reference.frame_steps.tolist() and _result_digest(result) == _result_digest(reference)
-    assert_same(project, 3, cuda_graph=False)
+    assert assert_same(project, 3, cuda_graph=False).summary['cuda_graph_steps'] == 1
     a, b = (Simulation(project).run(steps_per_launch=n, monitors_only=True) for n in (1, 3))
     assert np.array_equal(a.signals, b.signals) and a.summary['diagnostics'] == b.summary['diagnostics']
     for x, y in zip(a.frequency_fields, b.frequency_fields):
@@ -240,7 +396,7 @@ def test_state_checks_read_the_current_bank(cuda_backend, precision):
     for bank in (0, 1):
         run.kernel.parity = bank
         for name, field in fields.items():
-            run.kernel.view(name).copy_(field.permute(0, 3, 1, 2))
+            run.kernel.fill(run.kernel.view(name), field.permute(0, 3, 1, 2))
         energy, peak = checks.measure()
         assert peak == max(float(field.abs().max()) for field in fields.values())
         for memory in run.kernel.memory.values():
@@ -259,6 +415,49 @@ def test_state_checks_read_the_current_bank(cuda_backend, precision):
 
 
 @gpu
+@pytest.mark.parametrize('shape, walls', [((40, 44, 47), 'oop'), ((40, 47, 53), 'poo'), ((40, 50, 1), 'op')])
+def test_planes_of_the_current_fields(cuda_backend, shape, walls):
+    cuda_backend('float32')
+    grid = YeeGrid(region_of(shape, walls))
+    run = prepare_run(grid, 2, 1, {'E': [], 'H': []}, [], [], torch.zeros(1, dtype=torch.long, device='cuda'), None)
+    for bank in (0, 1):
+        run.kernel.parity = bank
+        field = torch.randn(grid.E.shape, device='cuda')
+        run.kernel.fill(run.kernel.view('E'), field.permute(0, 3, run.kernel.slow, run.kernel.fast))
+        for axis, n in enumerate(shape):
+            for index in {0, n//2, n-1}:
+                for component in range(3):
+                    assert torch.equal(run.plane('E', component, axis, index), field[..., component].select(axis, index))
+        run.finish()
+        assert torch.equal(grid.E, field)
+
+
+@gpu
+@pytest.mark.parametrize('steps', [1, 4])
+def test_diverged_runs_name_the_step_and_end_early(monkeypatch, steps):
+    """A failed check is reported before the frames after it, and the host never runs far ahead of the device."""
+    pytest.importorskip('cupy')
+    project = scene('2d', size=(25.6, 25.6, 4))
+    r, dt = project.region, project.region.time_step
+    r.steps, r.snapshot_interval = 1000, 10
+    project.sources = [Source(center=(0, 0, 0), amplitude=100, pulse='sampled',
+                              signal=TimeSignal(time_s=[0, 348*dt, 349*dt, 1005*dt], amplitude=[0, 0, 1e38, 1e38], phase_rad=[1.57]*4))]
+    queued, record = [], torch.cuda.Stream.record_event
+
+    def recorded(stream, event=None):
+        if event is None:
+            assert len(queued) < 3 or queued[-3].query()
+            queued.append(record(stream))
+            return queued[-1]
+        return record(stream, event)
+    monkeypatch.setattr(torch.cuda.Stream, 'record_event', recorded)
+    monkeypatch.setattr(torch.cuda.Stream, 'wait_stream', lambda stream, other: stream.wait_event(record(other)))     # for graph captures
+    with pytest.raises(FloatingPointError, match='diagnostic step 350'):
+        Simulation(project).run(steps_per_launch=steps)
+    assert len(queued) > 30
+
+
+@gpu
 def test_field_limit_names_the_step():
     pytest.importorskip('cupy')
     project = scene(walls='oop')
@@ -271,6 +470,7 @@ def test_field_limit_names_the_step():
 def test_unsupported_scenes_keep_the_per_step_kernels(monkeypatch):
     pytest.importorskip('cupy')
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: math.inf)
     project = scene('2d')
     assert Simulation(project).run().summary['steps_per_launch'] == 4
     for reason, change in (
@@ -278,6 +478,10 @@ def test_unsupported_scenes_keep_the_per_step_kernels(monkeypatch):
                                         setattr(p.region.boundaries.y_max, 'kind', 'bloch'), setattr(p.region, 'bloch_phase', (0, .3, 0)))),
             ('dispersive materials', lambda p: (p.materials.append(Material(name='metal', model='drude', epsilon_inf=2.3)),
                                                 setattr(p.structures[0], 'material', 'metal'))),
+            ('subpixel interfaces', lambda p: setattr(p.region, 'interface_method', 'subpixel')),
+            ('TFSF sources', lambda p: setattr(p, 'sources', [Source(kind='tfsf', size=(1.8, 1.8, 0), wavelength=1, pulse_cycles=1)])),
+            ('the Torch monitor kernels', lambda p: (planes(p), setattr(p.region, 'cuda_monitor_kernel', 'torch'))),
+            ('more than 32 source terms or 32 recorded points', lambda p: p.monitors.extend(Monitor(id=f'point {k}', component='Ez', center=(.05*k-1, 0, 0)) for k in range(33))),
             ('the Torch kernels', lambda p: setattr(p.region, 'cuda_kernel', 'torch'))):
         project = scene('2d')
         change(project)
@@ -293,14 +497,74 @@ def test_automatic_choice_counts_equal_runs(monkeypatch):
     """A short run does not repay compiling the kernel; enough equal runs together do."""
     pytest.importorskip('cupy')
     monkeypatch.setattr(cuda_multistep, '_elapsed', {})
+    monkeypatch.setattr(cuda_multistep, '_slower', set())
+    trials = []
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: trials.append(1) or math.inf)
     project = scene('2d')
     first = Simulation(project).run()
     assert first.summary['steps_per_launch'] == 1
     elapsed, = cuda_multistep._elapsed.values()
-    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', elapsed/2)
-    results = [first]+[Simulation(project).run() for _ in range(9)]
-    assert results[1].summary['steps_per_launch'] == 1 and results[-1].summary['steps_per_launch'] > 1
-    assert len({_result_digest(result) for result in results}) == 1
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 2.5*elapsed/2/8)       # repaid by three runs
+    moved = project.model_copy(deep=True)
+    moved.sources[0].center = (-.7, .2, 0)
+    results = [first, Simulation(project).run(), Simulation(moved).run(), Simulation(project).run()]
+    assert [result.summary['steps_per_launch'] for result in results] == [1, 1, 1, 4] and trials == [1]
+    # Grids whose per-step kernels are faster keep them, without another trial.
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: trials.append(1) or 0.)
+    results += [Simulation(project).run() for _ in range(2)]
+    assert [result.summary['steps_per_launch'] for result in results[4:]] == [1, 1] and trials == [1, 1]
+    assert len({_result_digest(result) for result in [*results[:2], *results[3:]]}) == 1
+
+
+@gpu
+@pytest.mark.parametrize('project', [lambda: planes(scene(steps=1005)), lambda: scene('2d', walls='po', steps=1005)])
+def test_trial_passes_leave_no_trace(monkeypatch, project):
+    pytest.importorskip('cupy')
+    monkeypatch.setattr(cuda_multistep, '_blocks', {})
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    project = project()
+    assert_same(project, 4)
+    (_, count), = cuda_multistep._blocks
+    assert count == 4
+    # The automatic choice also times the per-step kernels on the arrays of the run.
+    cuda_multistep._blocks.clear()
+    measured, choose = [], cuda_multistep._step_seconds
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *args: measured.append(choose(*args)) or math.inf)
+    assert_same(project, 'auto')
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *args: measured.append(choose(*args)) or 0.)
+    cuda_multistep._blocks.clear()
+    assert_same(project, 'auto', expected=1)
+    assert len(measured) == 2 and all(0 < seconds < 1 for seconds in measured)
+
+
+@gpu
+def test_runs_release_their_memory(monkeypatch):
+    """Without the cyclic garbage collector, also where a number of steps is refused or the kernel is not used."""
+    pytest.importorskip('cupy')
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    monkeypatch.setattr(cuda_multistep, '_slower', set())
+    plan = cuda_multistep.tile_plan
+
+    def three_at_most(steps, *args, **options):
+        if steps > 3:
+            raise Unsupported('four steps')
+        return plan(steps, *args, **options)
+    monkeypatch.setattr(cuda_multistep, 'tile_plan', three_at_most)
+    odd = planes(scene(walls='ooo', size=(4, 6.4, 5.3)))
+    Simulation(odd).run(steps_per_launch=1)
+    gc.collect()
+    gc.disable()
+    try:
+        held = torch.cuda.memory_allocated()
+        for steps, seconds, expected in ((3, None, 3), ('auto', math.inf, 3), ('auto', 0., 1)):
+            monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: seconds)
+            assert Simulation(odd).run(steps_per_launch=steps).summary['steps_per_launch'] == expected
+            assert torch.cuda.memory_allocated() <= held+2**20
+        with pytest.raises(ValueError, match='four steps'):
+            Simulation(odd).run(steps_per_launch=4)
+        assert torch.cuda.memory_allocated() <= held+2**20
+    finally:
+        gc.enable()
 
 
 @gpu

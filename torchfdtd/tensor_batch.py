@@ -200,10 +200,10 @@ def _run(cases,projects,objective,output_dir,keep_results,memory_fraction,cuda_g
     from .tfsf import TfsfInjection
     tfsf=TfsfInjection(grids,counter,fused=True)
     frequency_updates=FrequencyUpdates(m for group in planes for m in group)
-    def step():
+    def step(index=None):
         update.update_E();io.inject('E');tfsf.inject('E')
         update.update_H();io.inject('H');tfsf.inject('H')
-        frequency_updates.update(counter)
+        frequency_updates.update(counter,index)
         io.record()
     states=[counter,*traces]
     for g in grids:states.extend((g.E,g.H,*g.memory_states,*g.faces['E'],*g.faces['H']))
@@ -254,7 +254,7 @@ def _run(cases,projects,objective,output_dir,keep_results,memory_fraction,cuda_g
     with torch.no_grad():
         for target,advance in observation_schedule(first.steps,width,barriers):
             if cancel is not None and cancel.is_set():cancelled=True;break
-            graph.replay(advance) if graph is not None else step()
+            graph.replay(advance) if graph is not None else step(completed)
             graph_replays+=graph is not None
             completed=target
             for i in events.get(completed,()):

@@ -68,8 +68,8 @@ for every pull request and every push to main.
 Not supported: Macs with Intel processors. PyTorch publishes no wheel newer than
 2.2.2 for them, and TorchFDTD needs 2.4.
 
-Not tried: torch builds between 2.4.1 and 2.10.0 or between 2.10.0 and 2.14.0,
-CUDA on Linux outside WSL2, AMD and Apple GPUs (runs there use the CPU).
+Not tried: other torch builds between 2.4.1 and 2.10.0 or between 2.10.0 and 2.14.0,
+CUDA on x86-64 Linux outside WSL2, AMD and Apple GPUs (runs there use the CPU).
 
 ## Install from PyPI
 
@@ -118,6 +118,13 @@ brings CUDA 13, whose libraries CuPy for CUDA 12 cannot use. Simulations then ru
 on the GPU with the slower torch kernels, and `torchfdtd doctor` reports the
 fused kernels as an error. Gradients on the GPU (`DifferentiableSimulation`)
 always need a working CuPy.
+
+NVIDIA's PyTorch containers set `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`. FP32 matrix
+products are then accurate to about three digits, and with them the spectra of
+differentiable runs, near-to-far transforms and detector responses. The field
+updates and frequency monitors do not use such products. Set the variable to 0
+before Python starts; for Apptainer, on the host:
+`export APPTAINERENV_TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0`.
 
 Use `https://download.pytorch.org/whl/cpu` and drop `[cuda-kernels]` on a
 machine without an NVIDIA GPU; every simulation then runs on the CPU. Keep

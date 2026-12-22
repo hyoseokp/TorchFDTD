@@ -40,6 +40,8 @@ print(power["frequency_hz"], power["flux"])
   shutoff, a field limit, or a cancellation token keeps checks immediate.
   `summary["diagnostic_readbacks"]` counts batches copied to the host, not
   individual checks. The final field check still runs if diagnostics are off.
+  A full run without a progress callback batches its checks and display frames
+  in the same way and reads them back at least once per second.
 
 ## Experimental material correction
 

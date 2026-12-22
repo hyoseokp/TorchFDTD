@@ -108,8 +108,9 @@ def monitor_memory(project):
     size=point_trace_memory(project)
     r=project.region;real=8 if r.precision=='float64' else 4
     # The shared CUDA DFT (explicit backend="cuda") keeps no step temporaries: the accumulator,
-    # the eight-corner interpolation tables, one sample buffer and the two windows. The Torch
-    # update is bounded by four accumulators and 192 bytes of tables per point and component.
+    # the eight-corner interpolation tables, its list of thread blocks (at most one real per point
+    # and component) and the two windows. The Torch update is bounded by four accumulators and 192
+    # bytes of tables per point and component.
     from .cuda_kernels import resolve_cuda_kernel
     fused=r.backend=='cuda' and not r.complex_fields and resolve_cuda_kernel(r,'cuda_monitor_kernel')=='fused'
     for n,nf,nc,sample in plane_sizes(project):
@@ -191,6 +192,11 @@ class FrequencyPlane:
         return plane_result(self.monitor,self.plan,self.frequency,self.components,values,self.grid.region.dimension)
 
 
+def _real_product(a,b):
+    """Real part of a*conj(b). NumPy rounds products of complex arrays differently at different memory addresses on some CPUs."""
+    return a.real*b.real+a.imag*b.imag
+
+
 def plane_result(monitor,plan,frequency,components,values,dimension):
     """Plane record from accumulated (frequency, point, component) DFT values."""
     values=np.asarray(values).astype(np.complex128)
@@ -198,7 +204,7 @@ def plane_result(monitor,plan,frequency,components,values,dimension):
     density={}
     for axis in set(monitor.record_poynting)|({monitor.normal} if monitor.record_flux else set()):
         i='xyz'.index(axis);b='xyz'[(i+1)%3];c='xyz'[(i+2)%3]
-        density[axis]=.5*np.real(by_component['E'+b]*by_component['H'+c].conj()-by_component['E'+c]*by_component['H'+b].conj())
+        density[axis]=.5*(_real_product(by_component['E'+b],by_component['H'+c])-_real_product(by_component['E'+c],by_component['H'+b]))
     flux=density[monitor.normal]@plan['weights'] if monitor.record_flux else None
     fields=values[..., [components.index(c) for c in monitor.record_fields]]
     poynting=np.stack([density[c] for c in monitor.record_poynting],axis=-1) if monitor.record_poynting else np.empty((*values.shape[:2],0))
@@ -231,10 +237,11 @@ class FrequencyUpdates:
             for m in selected:groups.setdefault((m.grid.E.dtype,m.value.dtype,m.grid.E.device),[]).append(m)
             self.fused=[FusedFrequencyPlanes(group) for group in groups.values()]
 
-    def update(self, counter):
+    def update(self, counter, step=None):
+        """step: the value of the counter where the host knows it."""
         for monitor in self.reference:
             monitor.update(counter)
-        for fused in self.fused:fused.update(counter)
+        for fused in self.fused:fused.update(counter, step)
 
 
 def normalize_flux(sample,reference,*,subtract_incident=False,min_reference_fraction=.01):

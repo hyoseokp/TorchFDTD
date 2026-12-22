@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 import torch
 
-from torchfdtd import FieldMonitor, SpectrumSettings, Simulation, run_tensor_batch
+from torchfdtd import FieldMonitor, SpectrumSettings, Simulation, cuda_monitors, run_tensor_batch
 from torchfdtd.boundaries import YeeGrid
 from torchfdtd.field_monitors import FrequencyPlane
 from torchfdtd.cuda_monitors import FusedFrequencyPlanes
@@ -134,3 +134,51 @@ def test_fused_phase_matches_absolute_time_law_without_recurrence_drift(precisio
                 torch.testing.assert_close(h,expected*half,rtol=tol,atol=tol)
     finally:
         fdtd.set_backend('numpy');fdtd.backend.float=np.float64;torch.set_default_dtype(old)
+
+
+@pytest.mark.parametrize('precision', ['float32', 'float64'])
+def test_planes_only_launch_on_the_steps_that_they_sample(precision, monkeypatch):
+    pytest.importorskip('cupy')
+    p = cases(1, precision, '3d')[0]
+    for every in (1, 3, 7):
+        p.monitors.extend(m.model_copy(update={'id': f'{m.id}-{every}', 'time_downsample': every}) for m in field_planes())
+    p.monitors[-1].spectrum.frequency_points = 50
+    p.region.cuda_monitor_kernel = 'torch'
+    reference = Simulation(p).run(steps_per_launch=1)
+    p.region.cuda_monitor_kernel = 'fused'
+    launched, start = [], FusedFrequencyPlanes.__init__
+
+    def watched(self, *args, **options):
+        start(self, *args, **options)
+        kernel = self.accumulate_kernel
+        self.accumulate_kernel = lambda grid, block, rest: launched.append(grid[0]) or kernel(grid, block, rest)
+    monkeypatch.setattr(FusedFrequencyPlanes, '__init__', watched)
+    eager = Simulation(p).run(steps_per_launch=1, cuda_graph=False)
+    assert len(launched) == 160+54+23
+    batch = run_tensor_batch([p, p], cuda_graph=False)
+    batch.raise_for_errors()
+    assert len(launched) == 2*(160+54+23)
+    # A graph launches all planes on every step. The division of the work does not matter either.
+    results = [*(item.load() for item in batch.items), Simulation(p).run(steps_per_launch=1, cuda_graph=True)]
+    blocks, count = cuda_monitors.plane_blocks, len(launched)
+    monkeypatch.setattr(cuda_monitors, 'plane_blocks', lambda sizes: blocks(sizes, least=1))
+    results.append(Simulation(p).run(steps_per_launch=1, cuda_graph=False))
+    assert max(launched[count:]) < max(launched[:160])
+    tolerance = 3e-6 if precision == 'float32' else 3e-14
+    for expected, got, *others in zip(reference.frequency_fields, eager.frequency_fields, *(r.frequency_fields for r in results)):
+        scale = np.max(abs(expected['fields']))
+        assert scale > 0
+        np.testing.assert_allclose(got['fields']/scale, expected['fields']/scale, rtol=tolerance, atol=tolerance)
+        for other in others:
+            np.testing.assert_array_equal(other['fields'], got['fields'])
+
+
+def test_blocks_cover_every_sample_and_frequency_once():
+    for sizes in ([(0, 3000, 7)], [(4, 100, 410), (2, 700, 3), (9, 256, 16)], [(1, 256*600, 35)]):
+        rows = cuda_monitors.plane_blocks(sizes)
+        for monitor, samples, frequencies in sizes:
+            seen = np.zeros((frequencies, samples), int)
+            for _, sample, first, end in (row for row in rows if row[0] == monitor):
+                seen[first:end, sample:sample+256] += 1
+            assert (seen == 1).all()
+    assert len(rows) == 600

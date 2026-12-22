@@ -607,7 +607,8 @@ class SlabDecomposition:
                 shape[a] = stop-first
                 rows = _slice(a, slice(first-lo, stop-lo))
                 local.append(dict(segment, slice=_slice(a, slice(first-self.offset, stop-self.offset)),
-                                  shape=tuple(shape), **{key: segment[key][rows] for key in ('b', 'c', 'inv_k')},
+                                  shape=tuple(shape), profile=segment['profile'][(slice(None), *rows)],
+                                  **{key: segment[key][rows] for key in ('b', 'c', 'inv_k')},
                                   **{key: segment[key][first-lo:stop-lo] for key in ('kappa', 'sigma', 'alpha')}))
             description.cpml[forward, axis, component] = local
 

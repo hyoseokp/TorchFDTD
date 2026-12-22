@@ -56,17 +56,23 @@ def voxelize(p: Project, *, with_ownership=False, interface_plan=None):
         plan=interface_plan if interface_plan is not None else prepare_interfaces(p)
         return (plan.epsilon,plan.counts,plan.ownership) if with_ownership else (plan.epsilon,plan.counts)
     if p.region.material_sampling == 'yee':
-        parts = [_voxelize_at(p, field_axes(p.region, component), with_ownership) for component in ('Ex','Ey','Ez')]
         # Every component shares one extended array. Half-cell axes have no
         # upper PMC sample, so their padding row is inert edge replication.
         from .boundaries import material_shape
         target = material_shape(p.region)
-        def padded(array):
-            width = [(0, t-n) for n, t in zip(array.shape, target)]
-            return np.pad(array, width, mode='edge') if any(w for _, w in width) else array
-        eps = np.stack([padded(part[0]) for part in parts], axis=-1)
-        counts = {key:max(part[1].get(key,0) for part in parts) for key in parts[0][1]}
-        return (eps,counts,np.stack([padded(part[2]) for part in parts],axis=-1)) if with_ownership else (eps,counts)
+        eps, ownership = _background(p, (*target, 3), with_ownership)
+        counts = {}
+        for c, component in enumerate(('Ex','Ey','Ez')):
+            axes = field_axes(p.region, component)
+            inner = (*(slice(len(coords)) for coords in axes), c)
+            part = _voxelize_at(p, axes, with_ownership, (eps[inner], ownership[inner] if with_ownership else None))
+            counts = {key:max(counts.get(key,0),count) for key,count in part[1].items()}
+            for axis, n in enumerate(map(len, axes)):
+                for array in (eps, ownership) if n < target[axis] else ():
+                    if array is not None:
+                        rows = np.moveaxis(array[..., c], axis, 0)
+                        rows[n:] = rows[n-1]
+        return (eps,counts,ownership) if with_ownership else (eps,counts)
     r = p.region
     from .boundaries import pmc_faces
     upper = pmc_faces(r)[1]
@@ -77,14 +83,18 @@ def voxelize(p: Project, *, with_ownership=False, interface_plan=None):
     return _voxelize_at(p, axes, with_ownership)
 
 
-def _voxelize_at(p, axes, with_ownership):
-    from .geometry import contains,object_bounds
+def _background(p, shape, with_ownership):
     r = p.region
-    shape = tuple(len(axis) for axis in axes)
-    eps = np.full(shape, r.background_index**2, dtype=np.float64 if r.precision == 'float64' else np.float32)
+    return (np.full(shape, r.background_index**2, dtype=np.float64 if r.precision == 'float64' else np.float32),
+            np.full(shape, -1, dtype=np.int32) if with_ownership else None)
+
+
+def _voxelize_at(p, axes, with_ownership, out=None):
+    """out: the arrays of _background to fill instead of new ones."""
+    from .geometry import contains,object_bounds
+    eps, ownership = out or _background(p, tuple(len(axis) for axis in axes), with_ownership)
     active = {obj.material for obj in p.structures if obj.enabled}
     materials = {m.name: (i, m.instantaneous_epsilon) for i, m in enumerate(p.materials) if m.name in active}
-    ownership = np.full(shape, -1, dtype=np.int32) if with_ownership else None
     counts = {}
     # Lower mesh order wins. At equal order, the later tree object wins.
     for obj in sorted(p.structures, key=lambda s: -s.mesh_order):
@@ -982,7 +992,7 @@ class Simulation:
                 dst[:] = g._coefficient(1 / eps[loc + (comp,)])
             eps = eps[tuple(slice(n) for n in r.shape)]
         if use_cuda:
-            g.inverse_permittivity[:] = torch.as_tensor(1/(eps if eps.ndim == 4 else eps[..., None]), device='cuda', dtype=dtype)
+            g.inverse_permittivity[:] = torch.tensor(eps if eps.ndim == 4 else eps[..., None], device='cuda').reciprocal_()
         else:
             g.inverse_permittivity[:] = 1/(eps if eps.ndim == 4 else eps[..., None])
         configure_materials(g, p, ownership)
@@ -1041,14 +1051,14 @@ class Simulation:
                 field[loc] += value if profile is None else value*profile
             tfsf.inject(family)
 
-        def step():
+        def step(index=None):
             g.update_E()
             inject('E')
             for advance in g.after_source_ade:
                 advance(g.E)
             g.update_H()
             inject('H')
-            frequency_updates.update(counter)
+            frequency_updates.update(counter, index)
             if monitors:
                 values = [field[loc] for field, loc in monitors]
                 if use_cuda:
@@ -1057,11 +1067,16 @@ class Simulation:
                     traces[counter[0]] = values
             counter.add_(1) if use_cuda else np.add(counter, 1, out=counter)
 
+        # Completed steps at which the host reads the state of a run.
+        interval = max(r.snapshot_interval, math.ceil(r.steps/100))
+        barriers = set() if monitors_only else set(range(interval, r.steps+1, interval))
+        if control.auto_shutoff or control.divergence_check:
+            barriers.update(range(control.check_interval, r.steps+1, control.check_interval))
         multistep = None
         if use_cuda or steps_per_launch not in ('auto', 1):
             from .cuda_multistep import prepare_run
             multistep = prepare_run(g, steps_per_launch, r.steps, sources, points, frequency_monitors, counter, traces,
-                                    graph=cuda_graph)
+                                    barriers=barriers, graph=cuda_graph)
         frequency_updates = FrequencyUpdates(frequency_monitors if multistep is None else ())
         diagnostics = StateDiagnostics(g, stepper=multistep) if control.auto_shutoff or control.divergence_check else None
         graph = None
@@ -1087,18 +1102,18 @@ class Simulation:
                 nearest = np.abs(coords[:r.shape[i],None]-pixels).argmin(axis=0)
                 display_indices.append(torch.as_tensor(nearest,device='cuda') if use_cuda else nearest)
         def host(a):
-            return a.detach().cpu().numpy().copy() if use_cuda else np.asarray(a).copy()
+            return a.detach().cpu().numpy() if use_cuda else np.asarray(a).copy()
         def plane(a):
             sl = [slice(None)]*3
             sl[axis] = plane_index
-            data = a[tuple(sl)]
+            return thinned(a[tuple(sl)])
+        def thinned(data):
             if display_indices is not None:
                 indices = display_indices if isinstance(data,torch.Tensor) else [v.cpu().numpy() if isinstance(v,torch.Tensor) else v for v in display_indices]
                 return data[indices[0][:,None],indices[1][None,:]]
             return data[::max(1, math.ceil(data.shape[0]/256)), ::max(1, math.ceil(data.shape[1]/256))]
         if not monitors_only:
             eps_plane = np.array(plane(eps[...,component] if eps.ndim == 4 else eps))
-        interval = max(r.snapshot_interval, math.ceil(r.steps/100))
         frames, frame_steps, device_frames = [], [], []
         def keep_frames(last=r.steps):
             """Check and store the frames up to step `last` that are still on the device."""
@@ -1118,9 +1133,9 @@ class Simulation:
         compute_start = time.perf_counter()
         completed = 0
         frames_read = compute_start
+        queued = []
         termination_reason = 'max_steps'
         diagnostic_seconds = 0.
-        barriers = set() if monitors_only else set(range(interval, r.steps+1, interval))
         deferred = None
         # Without a reader during the run, checks and frames are read back in batches instead of stopping the device.
         # Runs that return fields read them at least every second, so that a diverged run ends early.
@@ -1129,8 +1144,6 @@ class Simulation:
             from .cuda_diagnostics import DeferredChecks
             deferred = DeferredChecks(diagnostics.cuda, decision, math.ceil(r.steps/control.check_interval),
                                       math.inf if monitors_only else 1.)
-        if diagnostics is not None:
-            barriers.update(range(control.check_interval, r.steps+1, control.check_interval))
         width = graph.width if graph is not None else 1
         graph_replays = 0
         schedule = observation_schedule(r.steps, width, barriers) if multistep is None else multistep.schedule(r.steps, barriers)
@@ -1145,7 +1158,7 @@ class Simulation:
                     graph.replay(advance)
                     graph_replays += 1
                 else:
-                    step()
+                    step(completed)
                 completed = target
                 stop = False
                 if diagnostics is not None and (completed % control.check_interval == 0 or completed == r.steps):
@@ -1164,11 +1177,17 @@ class Simulation:
                 if stop:
                     termination_reason = 'decayed'
                 if not monitors_only and (completed % interval == 0 or completed == r.steps or stop):
-                    field = plane((g.E if r.field[0] == 'E' else g.H)[..., component] if multistep is None
-                                  else multistep.view(r.field[0], component))
+                    field = (plane((g.E if r.field[0] == 'E' else g.H)[..., component]) if multistep is None
+                             else thinned(multistep.plane(r.field[0], component, axis, plane_index)))
                     device_frames.append((completed, field.clone() if use_cuda else field))
                     if (progress or not use_cuda or time.perf_counter()-frames_read > 1.
                             or len(device_frames)*field.numel()*field.element_size() > 2**24):
+                        if deferred is not None:
+                            try:
+                                deferred.flush()              # first: a failed check names its step, a frame does not
+                            except FloatingPointError as exc:
+                                keep_frames(exc.step-1)
+                                raise
                         keep_frames()
                         frames_read = time.perf_counter()
                     if progress:
@@ -1178,10 +1197,15 @@ class Simulation:
                                   'diagnostics': decision.history[-1] if decision.history else None})
                 if stop:
                     break
+                if use_cuda and completed in barriers:
+                    # The device is at most two observations behind the host, whose clock decides when to read them.
+                    queued.append(torch.cuda.current_stream().record_event())
+                    if len(queued) > 2:
+                        queued.pop(0).synchronize()
             keep_frames()
             if multistep is not None:
                 multistep.finish()
-                width, graph_replays = multistep.width, multistep.replays
+                width, graph_replays = multistep.width if cuda_graph else 1, multistep.replays
         if use_cuda:
             torch.cuda.synchronize()
         seconds = time.perf_counter()-compute_start
@@ -1193,10 +1217,14 @@ class Simulation:
                                              else len(decision.history) if use_cuda else 0)
             peak = _checked_field_peak(g.E, g.H)
         else:
+            on_device = use_cuda and not r.complex_fields
+            if on_device:
+                peak = _checked_field_peak(g.E, g.H)
             e, h = host(g.E), host(g.H)
-            if not np.isfinite(e).all() or not np.isfinite(h).all():
-                raise FloatingPointError('Non-finite fields detected.')
-            peak = float(np.max(np.abs(e)))
+            if not on_device:
+                if not np.isfinite(e).all() or not np.isfinite(h).all():
+                    raise FloatingPointError('Non-finite fields detected.')
+                peak = float(np.max(np.abs(e)))
         stats.update(plan_hash=plan.plan_hash, backend='cuda' if use_cuda else 'cpu', precision=r.precision,
                      gpu=torch.cuda.get_device_name() if use_cuda else None,
                      cuda_graph=graph is not None or multistep is not None and cuda_graph,

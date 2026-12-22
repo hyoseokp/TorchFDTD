@@ -113,7 +113,7 @@ class FusedYeeCUDA:
     complex_fields = False
 
     def __init__(self, grid, *, direct_views=False, bindings_cache=None,
-                 cells_per_thread=1, block_size=None, report=None):
+                 cells_per_thread=1, block_size=None, report=None, deferred=False):
         from .reversible_cuda_tuning import validate_cells_per_thread
         validate_cells_per_thread(cells_per_thread)
         if block_size is not None and block_size != 'auto' and (
@@ -140,6 +140,14 @@ class FusedYeeCUDA:
         if getattr(grid,'subpixel',None) is not None:
             from .cuda_subpixel import SubpixelCUDA
             self.interface_update=SubpixelCUDA([grid])
+        if not deferred:                                      # else at the first update, with direct views
+            self._prepare(direct_views, bindings_cache)
+        if cells_per_thread != 1 or block_size is not None:
+            from .reversible_cuda_tuning import tune_yee
+            tune_yee(self, block_size, report, cells_per_thread=cells_per_thread)
+
+    def _prepare(self, direct_views=True, bindings_cache=None):
+        cupy = self.cp
         # Compile and create all views before CUDA graph capture. Keep ownership
         # in both the grid and DLPack views for the complete graph lifetime.
         with cupy.cuda.Device(self.device), self._stream():
@@ -149,9 +157,6 @@ class FusedYeeCUDA:
                 view = lambda t: _direct_cuda_view(cupy, t) if direct_views else cupy.from_dlpack(t.detach())
                 arrays = bindings_cache.cuda_arguments(source, tensors, view) if bindings_cache is not None else tuple(view(t) for t in tensors)
                 self.launches[forward] = kernel, arrays, module
-        if cells_per_thread != 1 or block_size is not None:
-            from .reversible_cuda_tuning import tune_yee
-            tune_yee(self, block_size, report, cells_per_thread=cells_per_thread)
 
     @property
     def grid(self):
@@ -392,6 +397,8 @@ class FusedYeeCUDA:
         return lines
 
     def update(self, forward):
+        if not self.launches:
+            self._prepare()
         kernel, arrays, _ = self.launches[forward]
         with self.cp.cuda.Device(self.device), self._stream():
             block = getattr(self, 'tuned_blocks', {}).get(forward, 256)
@@ -428,7 +435,7 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
         from .hodge.resident_cuda import FilteredCUDA
         implementation = FilteredCUDA(grid)
     else:
-        implementation = FusedYeeCUDA(grid)
+        implementation = FusedYeeCUDA(grid, deferred=True)
     if fused_ade:
         if not grid.material_states:
             raise ValueError('fused_ade requires a dispersive material with active samples.')

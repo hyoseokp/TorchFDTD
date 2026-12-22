@@ -51,3 +51,35 @@ def test_fused_diagnostics_weighted_weak_states_and_nonfinite(precision, complex
     finally:
         fdtd.set_backend('numpy');fdtd.backend.float=np.float64
         torch.set_default_dtype(old_dtype)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
+@pytest.mark.parametrize('uniform, precision', [(True, 'float32'), (False, 'float32'), (True, 'float64')])
+def test_long_segments_of_large_grids_give_the_same_norm(uniform, precision):
+    pytest.importorskip('cupy')
+    old_dtype = torch.get_default_dtype()
+    try:
+        fdtd.set_backend(f'torch.cuda.{precision}')
+        fdtd.backend.float = getattr(torch, precision)
+        p = small('cuda', '3d', precision)
+        edges = [np.cumsum(np.r_[0, .1*(1+(not uniform)*.2*np.sin(np.arange(n)/3)**2)]) for n in (121, 113, 97)]
+        p.region.mesh_type, p.region.mesh_coordinates = 'explicit', tuple(tuple((x-x[-1]/2).tolist()) for x in edges)
+        p.region.size = tuple(float(x[-1]) for x in edges)
+        g = YeeGrid(p.region)
+        random = torch.Generator('cuda').manual_seed(5)
+        g.inverse_permittivity.uniform_(.2, 1, generator=random)
+        fused, reference = StateDiagnostics(g), StateDiagnostics(g, fused=False)
+        assert fused.cuda.rows > 1 and bool((reference.volume == 1).all()) == (uniform and precision == 'float32')
+        for array in (g.E, g.H):
+            array.normal_(generator=random)
+        for scale in (1, 1e-20):
+            for array in (g.E, g.H):
+                array *= scale
+            np.testing.assert_allclose(fused.measure(), reference.measure(), rtol=2e-13, atol=0)
+        g.H.view(-1)[-1] = float('nan')
+        with pytest.raises(FloatingPointError, match='Non-finite'):
+            fused.measure()
+    finally:
+        fdtd.set_backend('numpy')
+        fdtd.backend.float = np.float64
+        torch.set_default_dtype(old_dtype)

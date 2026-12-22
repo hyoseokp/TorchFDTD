@@ -120,7 +120,7 @@ def run_tensor(project, progress=None, cancel=None, **graph_options):
         gpu=torch.cuda.get_device_name(system.device) if device == 'cuda' else None,
         steps=completed, requested_steps=r.steps, seconds=seconds, setup_seconds=setup,
         cancelled=reason == 'cancelled', termination_reason=reason, auto_shutoff=False,
-        cuda_graph=False, cuda_graph_steps=1, cuda_graph_replays=0,
+        cuda_graph=False, cuda_graph_steps=1, cuda_graph_replays=0, steps_per_launch=1,
         cuda_kernel='torch', cuda_monitor_kernel='torch',
         field_peak=float(system.grid.E.abs().max()),
         mcells_per_second=math.prod(r.shape)*completed/max(seconds, 1e-9)/1e6,

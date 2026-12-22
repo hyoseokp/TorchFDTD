@@ -214,7 +214,7 @@ def run_endpoint(project,progress=None,cancel=None):
     stats.update(engine='TorchFDTD exact-endpoint PEC/PMC'+('/CPML' if cpml else ''),backend='cuda' if use_cuda else 'cpu',precision='float32',
         gpu=torch.cuda.get_device_name() if use_cuda else None,steps=completed,requested_steps=r.steps,
         seconds=seconds,setup_seconds=setup,cancelled=reason=='cancelled',termination_reason=reason,
-        cuda_graph=False,cuda_graph_steps=1,cuda_graph_replays=0,cuda_kernel='endpoint-direct' if use_cuda else None,cuda_monitor_kernel=None,auto_shutoff=False,
+        cuda_graph=False,cuda_graph_steps=1,cuda_graph_replays=0,steps_per_launch=1,cuda_kernel='endpoint-direct' if use_cuda else None,cuda_monitor_kernel=None,auto_shutoff=False,
         field_peak=float(np.max(abs(full_e))),mcells_per_second=math.prod(r.shape)*completed/max(seconds,1e-9)/1e6,
         slice_index=slice_index,slice_position=float(field_axes(r,r.field)[axis][slice_index]),
         complex_fields=False,complex_display=r.complex_display,material_update='nondispersive',material_sampling='yee',

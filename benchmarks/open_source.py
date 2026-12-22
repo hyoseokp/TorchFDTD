@@ -130,10 +130,12 @@ def main():
     parser.add_argument('--cases',nargs='+',default=['vacuum','sphere','slab','waveguide'])
     parser.add_argument('--steps',type=int,default=800)
     parser.add_argument('--repeats',type=int,default=3)
+    parser.add_argument('--steps-per-launch',type=int,default=4,help='time steps per kernel launch of TorchFDTD (docs/CUDA_MULTISTEP.md)')
     parser.add_argument('--output',default='results/open-source/flaport.json')
     args=parser.parse_args()
     record=dict(hardware=hardware(),platform=platform.platform(),
                 packages={k:importlib.metadata.version(k) for k in ('fdtd','numpy','torch','cupy-cuda12x')},
+                steps_per_launch=args.steps_per_launch,
                 upstream_grid_sha256=hashlib.sha256(Path(inspect.getfile(fdtd.Grid)).read_bytes()).hexdigest(),
                 upstream_boundary_sha256=hashlib.sha256(Path(inspect.getfile(fdtd.PML)).read_bytes()).hexdigest(),
                 method='Identical native voxel grids, dt, sampled soft source, point trace and full final E/H. Six PML faces with matched cubic sigma/kappa/alpha profiles, with small high-side E interface stencil differences documented in the adapter. Fixed 800 steps by default. No auto termination or periodic state diagnostics. Each mode has one warmup and alternating measured order. The upstream graph adapter captures unmodified public field updates with common device-side source/trace operations. Full solve includes construction, graph preparation and field transfers. Python interpreter/context startup and first kernel compilation are excluded by warmup. Accuracy tolerance is 1% point-trace relative L2, declared before runs. Final-field relative errors are also recorded, with no field-wise equivalence claim.',
@@ -141,7 +143,7 @@ def main():
     runners={'flaport_eager':lambda p:upstream_run(p,False),
              'flaport_graph':lambda p:upstream_run(p,True)}
     def native(p):
-        result=Simulation(p).run()
+        result=Simulation(p).run(steps_per_launch=args.steps_per_launch)
         return dict(setup_seconds=result.summary['setup_seconds'],loop_seconds=result.summary['seconds']),[result.electric,result.magnetic,result.signals]
     runners['torchfdtd_fused']=native
     for n in args.sizes:

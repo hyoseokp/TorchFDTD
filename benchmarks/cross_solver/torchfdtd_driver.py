@@ -187,14 +187,14 @@ def run_sphere(spec):
 # ----------------------------------------------------------------------------
 # C. Forward throughput
 # ----------------------------------------------------------------------------
-def run_throughput(spec, sizes, repeats, idle_limit_mb, artifact_dir):
+def run_throughput(spec, sizes, repeats, idle_limit_mb, artifact_dir, steps_per_launch):
     from benchmarks.open_source import scene
     artifact_dir.mkdir(parents=True, exist_ok=True)
     record = base_record('throughput', spec)
     record.update(method='benchmarks.open_source.scene projects, fused CUDA kernels, CUDA graph capture, float32. Full solve = Simulation(project).run() '
                          'wall time including voxelization, grid and graph construction and the final host copy of E, H and the point trace. '
-                         'Stepping = summary["seconds"] (captured loop only). One warm-up solve per case, then the listed repetitions.',
-                  cases=[])
+                         'Stepping = summary["seconds"] (captured loop only). One warm-up solve per case, which compiles the kernels, then the listed repetitions.',
+                  steps_per_launch=steps_per_launch, cases=[])
     for case in spec['cases']:
         if case['n'] not in sizes:
             continue
@@ -213,8 +213,9 @@ def run_throughput(spec, sizes, repeats, idle_limit_mb, artifact_dir):
             torch.cuda.empty_cache()
             torch.cuda.reset_peak_memory_stats()
             start = time.perf_counter()
-            result = Simulation(p).run()
+            result = Simulation(p).run(steps_per_launch=steps_per_launch)
             wall = time.perf_counter() - start
+            row.setdefault('warmup_seconds', wall)
             row_ = dict(wall_seconds=wall, setup_seconds=result.summary['setup_seconds'], loop_seconds=result.summary['seconds'],
                         peak_allocated_bytes=torch.cuda.max_memory_allocated(), field_peak=result.summary['field_peak'],
                         trace_sha256=common.sha256_array(result.signals), cuda_graph=result.summary['cuda_graph'])
@@ -329,6 +330,7 @@ def main():
     parser.add_argument('--fixture', required=True, choices=['slab', 'sphere', 'throughput', 'adjoint'])
     parser.add_argument('--sizes', nargs='+', type=int, default=[64, 96])
     parser.add_argument('--repeats', type=int, default=3)
+    parser.add_argument('--steps-per-launch', type=int, default=4, help='time steps per kernel launch of the throughput solves (docs/CUDA_MULTISTEP.md)')
     parser.add_argument('--idle-limit-mb', type=float, default=1500)
     parser.add_argument('--artifacts', default=os.path.join(os.environ.get('TORCHFDTD_BENCH_ROOT', os.path.expanduser('~/torchfdtd-bench')), 'artifacts'))
     args = parser.parse_args()
@@ -342,7 +344,7 @@ def main():
     elif args.fixture == 'sphere':
         record = run_sphere(spec)
     elif args.fixture == 'throughput':
-        record = run_throughput(spec, args.sizes, args.repeats, args.idle_limit_mb, Path(args.artifacts))
+        record = run_throughput(spec, args.sizes, args.repeats, args.idle_limit_mb, Path(args.artifacts), args.steps_per_launch)
     else:
         record = run_adjoint(spec, args.repeats, args.idle_limit_mb, Path(args.artifacts))
     record['gpu_context'] = context

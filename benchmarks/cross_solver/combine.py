@@ -179,6 +179,8 @@ def throughput_block(solvers):
                     entry[key] = case[key]
             if name == 'meep':
                 entry['mpi_processes'] = rec['environment']['mpi_processes']
+            if name == 'torchfdtd':
+                entry['steps_per_launch'] = rec.get('steps_per_launch', 1)
             row['solvers'][name] = entry
     return dict(cases=cases, methods={name: rec['method'] for name, rec in solvers.items() if rec is not None})
 

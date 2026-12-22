@@ -162,6 +162,17 @@ def trace_rows(traces):
     return lines
 
 
+def steps_per_launch_line(block, environment):
+    """How TorchFDTD ran the throughput cases, for records with several time steps per kernel launch."""
+    runs = {n: case['solvers']['torchfdtd'] for n, case in block['cases'].items()}
+    steps = {r.get('steps_per_launch', 1) for r in runs.values()}
+    if steps == {1}:
+        return []
+    return ['', f"TorchFDTD {environment['packages']['torchfdtd']} advanced {steps.pop()} time steps per kernel launch ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)). "
+            'Its first solve per case, which also compiles the kernel (excluded from the timed solves): ' +
+            ', '.join(f"{n} {r['warmup_seconds']:.2f} s" for n, r in runs.items()) + '.']
+
+
 def throughput_section(c):
     block = c['throughput']
     lines = ['## C. Forward throughput', '',
@@ -169,6 +180,7 @@ def throughput_section(c):
              'start-up and compilation, which the warm-up absorbs). Stepping = the solver\'s own time-stepping loop. Peak device memory is '
              'torch.cuda.max_memory_allocated for TorchFDTD and the XLA peak_bytes_in_use for FDTDX; Meep runs on the CPU.', '']
     lines += throughput_rows(block, ('torchfdtd', 'fdtdx', 'meep'))
+    lines += steps_per_launch_line(block, c['environments']['torchfdtd'])
     src = block.get('source_records', {})
     if src.get('meep') == 'meep_throughput_ranks12.json':
         lines += ['', 'The Meep rows come from the 12-rank member of the rank sweep (`meep_throughput_ranks12.json`, one warm-up and three timed '
@@ -224,6 +236,7 @@ def other_gpu_sections(c):
                   'to completion, and peak device memory is the XLA peak_bytes_in_use. Records: '
                   f"`docs/validation/cross_solver/{tag}/`.", '']
         lines += throughput_rows(g['throughput'], ('torchfdtd', 'beamz'))
+        lines += steps_per_launch_line(g['throughput'], g['environments']['torchfdtd'])
         warmups = {n: case['solvers']['beamz']['warmup_seconds'] for n, case in g['throughput']['cases'].items()
                    if 'warmup_seconds' in case['solvers'].get('beamz', {})}
         if warmups:

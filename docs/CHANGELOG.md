@@ -7,15 +7,31 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
-## Unreleased
-
-### Changed
-
-- The magnetic transpose of fused Hodge adjoints with filtered poles runs as two plane kernels instead of one tile kernel and reuses the memory of the electric transpose. Gradients change at rounding level.
+## 1.9.0 (2026-12-23)
 
 ### Added
 
-- `narrow_halo` on the low-level staged FP32 Hodge backend (experimental): the step generators also pause at the stored curls and cotangents, so a domain with exchanged ghost cells needs two per side instead of four.
+- Resident CUDA runs advance two to four time steps per kernel launch ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)). On a GH200 the time stepping of the benchmark scenes in the README is 2.5 to 5.6 times as fast as with 1.8.2 in FP32 and 2.1 times in FP64. Fields, traces, plane spectra, frames and energy checks are bit for bit those of the per-step kernels. `Simulation.run(steps_per_launch=...)` takes `"auto"` (default), 1, 2, 3 or 4, and `summary["steps_per_launch"]` holds the number used. `"auto"` changes over once equal runs of a process are long enough together to repay compiling the kernel. Bloch fields, dispersive materials, subpixel interfaces, TFSF sources, absorber, PMC and symmetric faces, batches, adjoints, streamed and tiled runs keep the per-step kernels (6972662, d2ea184).
+- `benchmarks/multistep_kernels.py` times whole runs with one to four steps per launch and compares their results (6972662). `benchmarks/throughput.py` measures the speeds of the README table (2974aff).
+- `narrow_halo` on the low-level staged FP32 Hodge backend (experimental): the step generators also pause at the stored curls and cotangents, so a domain with exchanged ghost cells needs two per side instead of four (6e5895f).
+
+### Changed
+
+- CUDA runs without a progress callback, cancellation token, decay shutoff or field limit read their field checks and display frames back in batches, at least once per second, instead of stopping the GPU for each of them. A failed check still names its step. It is raised after about one second and at most two further checks or frames (6972662).
+- Planes that are sampled every `time_downsample` steps are accumulated in one kernel launch for each distinct value, and large planes are split over several thread blocks. Results are unchanged (d2ea184).
+- Resident CUDA runs spend less time outside the time loop: the kernel text is reused by equal runs, material and boundary arrays are prepared with fewer copies and transfers, and the final fields are checked on the device. Results are unchanged (d2ea184).
+- The energy of the FP32 field checks is summed in pairs of FP32 numbers instead of FP64. Energies in `summary["diagnostics"]` change by less than 1e-12 relative (6972662).
+- The magnetic transpose of fused Hodge adjoints with filtered poles runs as two plane kernels instead of one tile kernel and reuses the memory of the electric transpose. Gradients change at rounding level (6e5895f).
+
+### Fixed
+
+- The Poynting vectors and the flux of frequency planes no longer depend on memory addresses. NumPy on aarch64 rounds products of complex arrays differently at different addresses, so equal double-precision spectra gave values that differed in the last digit. Values change at rounding level (d2ea184).
+
+### Validation scope
+
+- On a GH200 (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container, CuPy 13.3), 1,395 of the 1,406 CUDA tests passed, one was skipped and ten failed. Seven of these fail there with 1.8.2 as well: two on the fused material correction, two on the tuning of adjoint execution and three on the streamed policy benchmark. One asks for a platform record of this GPU, and one passes when no other process uses the GPU. The last one showed the rounding of the Poynting vectors that is fixed above.
+- With the final code, the 229 tests of the multi-step kernels, frequency planes and field checks passed on the GH200 and on an RTX 5880 Ada (Windows, torch 2.10, CuPy 13.6), and runs of random scenes on the GH200 were bit for bit those of the per-step kernels.
+- The speeds were measured on the GH200. The Verify CI passed on the release commit, and a clean CPU and CUDA install of the 1.9.0 wheel on the RTX 5880 passed every step, including a fused CUDA forward run and the README examples. The full suite on other GPUs and CUDA on x86-64 Linux remain outside this release's validation.
 
 ## 1.8.2 (2026-12-16)
 

@@ -5,37 +5,37 @@
  "part": "3d",
  "geometry_file": "geometry_3d.json",
  "geometry_sha256": "6c318b9c25c31652c3036d9d0f0f5bfaef3f22ce3becb0ae8e20689033843034",
- "date": "2026-09-22",
+ "date": "2026-12-23",
  "environment": {
-  "platform": "Linux-5.15.167.4-microsoft-standard-WSL2-x86_64-with-glibc2.35",
-  "python": "3.12.14",
-  "cpu": "12th Gen Intel(R) Core(TM) i7-12700",
-  "logical_cpus": 20,
-  "wsl_distribution": "torchfdtd-bench",
+  "platform": "Linux-6.4.0-150600.23.146-64kb-aarch64-with-glibc2.39",
+  "python": "3.12.3",
+  "cpu": "aarch64",
+  "logical_cpus": 288,
+  "wsl_distribution": null,
   "gpu": {
-   "name": "NVIDIA GeForce RTX 3060",
-   "driver_version": "591.86",
-   "memory.total": "12288",
-   "memory.used": "2927",
-   "utilization.gpu": "13"
+   "name": "NVIDIA GH200 120GB",
+   "driver_version": "580.196.11",
+   "memory.total": "97871",
+   "memory.used": "1227",
+   "utilization.gpu": "0"
   },
   "packages": {
-   "torchfdtd": "0.14.0.dev0",
-   "torch": "2.11.0+cu128",
-   "cupy-cuda12x": "14.2.0",
-   "numpy": "2.4.6",
-   "scipy": "1.18.1"
+   "torchfdtd": "1.9.0",
+   "torch": "2.7.0a0+7c8ec84dab.nv25.3",
+   "cupy-cuda12x": "13.3.0",
+   "numpy": "1.26.4",
+   "scipy": "1.15.2"
   },
   "torch_hardware": {
    "cuda": true,
-   "gpu": "NVIDIA GeForce RTX 3060",
-   "gpu_memory_gb": 12.0,
-   "torch": "2.11.0+cu128",
+   "gpu": "NVIDIA GH200 120GB",
+   "gpu_memory_gb": 95.0,
+   "torch": "2.7.0a0+7c8ec84dab.nv25.03",
    "engine": "TorchFDTD Yee/CPML on fdtd grid",
-   "cpu_threads": 10
+   "cpu_threads": 8
   },
   "torch_cuda": "12.8",
-  "torchfdtd_file": "/mnt/d/TorchFDTD/.local/worktrees/meep-examples/torchfdtd/__init__.py"
+  "torchfdtd_file": "torchfdtd/__init__.py"
  },
  "method": "Yee grid, staircase materials sampled at each E component position (material_sampling=\"yee\"), fused CUDA kernels, float32 fields, CPML of the shared thickness, soft additive current sheet with the shared waveform, plane DFT monitors with trilinear collocation of E and H at cell-centred points (H carries the half-step phase), complex64 accumulation. Bare-cell normalisation run on the same grid with the same monitors.",
  "grid": {
@@ -54,7 +54,7 @@
   "backend": "cuda",
   "cuda_kernel": "fused",
   "cuda_graph": true,
-  "device": "NVIDIA GeForce RTX 3060"
+  "device": "NVIDIA GH200 120GB"
  },
  "pml": {
   "formulation": "stretched-coordinate CPML, cubic sigma profile sigma=40*rho^3/(L+1) in Courant units, kappa=1, alpha=1e-8",
@@ -65340,39 +65340,64 @@
   ]
  },
  "timing": {
-  "timing_mode": "development",
+  "timing_mode": "timing",
   "samples": [
    {
-    "setup_seconds": 0.307469191000564,
-    "stepping_seconds": 6.0564109410006495,
-    "full_seconds": 6.585998861999542,
+    "setup_seconds": 0.06812391302082688,
+    "stepping_seconds": 0.4944277930771932,
+    "full_seconds": 0.6308037120616063,
     "steps": 2500,
-    "mcells_per_second": 1416.0201617004311
+    "mcells_per_second": 17345.303237556996,
+    "steps_per_launch": 4
+   },
+   {
+    "setup_seconds": 0.06632482400164008,
+    "stepping_seconds": 0.49465127603616565,
+    "full_seconds": 0.6312242120038718,
+    "steps": 2500,
+    "mcells_per_second": 17337.466646650235,
+    "steps_per_launch": 4
+   },
+   {
+    "setup_seconds": 0.06399048503953964,
+    "stepping_seconds": 0.4948122950736433,
+    "full_seconds": 0.6292880710680038,
+    "steps": 2500,
+    "mcells_per_second": 17331.8247856465,
+    "steps_per_launch": 4
    }
   ],
-  "warmup": null,
-  "bare_run": {
-   "setup_seconds": 0.9813001190013892,
-   "stepping_seconds": 3.788330337998559,
-   "full_seconds": 5.043057500999566,
+  "warmup": {
+   "setup_seconds": 0.06946442101616412,
+   "stepping_seconds": 0.4946456120815128,
+   "full_seconds": 0.6974993739277124,
    "steps": 2500,
-   "mcells_per_second": 2263.7941348406407
+   "mcells_per_second": 17337.66516984034,
+   "steps_per_launch": 4
+  },
+  "bare_run": {
+   "setup_seconds": 5.194606837932952,
+   "stepping_seconds": 0.4936724529834464,
+   "full_seconds": 5.834413514006883,
+   "steps": 2500,
+   "mcells_per_second": 17371.842297807056,
+   "steps_per_launch": 4
   },
   "host_load_note": {
-   "note": "development run on a shared host: other agents used the CPU and the GPU at the same time; the numbers bound the solver time from above",
+   "note": "timing run: one warm-up, three timed solves, medians reported",
    "load_average_1_5_15": [
-    5.41162109375,
-    3.33642578125,
-    3.11962890625
+    3.9326171875,
+    3.6513671875,
+    2.93798828125
    ],
    "gpu": {
-    "memory_used_mb": 2411.0,
-    "utilization_percent": 3.0
+    "memory_used_mb": 14.0,
+    "utilization_percent": 0.0
    },
-   "sampled_at": "2026-09-22T03:23:15"
+   "sampled_at": "2026-12-23T04:21:42"
   },
-  "setup_seconds": 0.307469191000564,
-  "stepping_seconds": 6.0564109410006495,
-  "full_seconds": 6.585998861999542
+  "setup_seconds": 0.06632482400164008,
+  "stepping_seconds": 0.49465127603616565,
+  "full_seconds": 0.6308037120616063
  }
 }

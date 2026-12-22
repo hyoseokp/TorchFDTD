@@ -1,0 +1,389 @@
+{
+  "schema": "torchfdtd-throughput-v1",
+  "scenes": {
+    "cpml-128": {
+      "shape": [
+        128,
+        128,
+        128
+      ],
+      "periodic": "",
+      "pml_cells": 8,
+      "frequency_planes": 0,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 8000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 3.9861863739788532,
+          "wall_seconds": [
+            0.29705315199680626,
+            0.29534711700398475,
+            0.2962522770976648
+          ],
+          "loop_seconds": [
+            0.28611145401373506,
+            0.2855468289926648,
+            0.28649825998581946
+          ],
+          "cell_steps_per_second": 58638742925.66628,
+          "peak_allocated_bytes": 167743488
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 8000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 2.520143526024185,
+          "wall_seconds": [
+            0.7687581069767475,
+            0.7664504379499704,
+            0.7613217079779133
+          ],
+          "loop_seconds": [
+            0.7513800481101498,
+            0.7514041110407561,
+            0.7462532700737938
+          ],
+          "cell_steps_per_second": 22328535395.899303,
+          "peak_allocated_bytes": 112497152
+        },
+        "flaport/fdtd 0.2.2": {
+          "steps": 500,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 1.0956696530338377,
+          "wall_seconds": [
+            0.8410938989836723,
+            1.2121484249364585,
+            0.7125957410316914
+          ],
+          "loop_seconds": [
+            0.6706494250101969,
+            0.669873227016069,
+            0.6687208149814978
+          ],
+          "cell_steps_per_second": 1565334988.3392887,
+          "peak_allocated_bytes": 686817280
+        }
+      }
+    },
+    "cpml-256": {
+      "shape": [
+        256,
+        256,
+        256
+      ],
+      "periodic": "",
+      "pml_cells": 8,
+      "frequency_planes": 0,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 4000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 2.408631380996667,
+          "wall_seconds": [
+            0.6808133469894528,
+            0.6792040769942105,
+            0.6792488109786063
+          ],
+          "loop_seconds": [
+            0.6545219710096717,
+            0.654484692029655,
+            0.6547560449689627
+          ],
+          "cell_steps_per_second": 102531109683.7242,
+          "peak_allocated_bytes": 1190450688
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 4000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 3.0126813020324335,
+          "wall_seconds": [
+            2.2889398121042177,
+            2.2863853350281715,
+            2.549779810011387
+          ],
+          "loop_seconds": [
+            2.253498116042465,
+            2.251499717007391,
+            2.25057942699641
+          ],
+          "cell_steps_per_second": 29806294663.540344,
+          "peak_allocated_bytes": 852529664
+        },
+        "flaport/fdtd 0.2.2": {
+          "steps": 500,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 2.7122806379338726,
+          "wall_seconds": [
+            2.72068664804101,
+            2.7221866650506854,
+            2.7245089270872995
+          ],
+          "loop_seconds": [
+            2.5974892659578472,
+            2.5968337839003652,
+            2.597657597041689
+          ],
+          "cell_steps_per_second": 3229506319.790941,
+          "peak_allocated_bytes": 4220518400
+        }
+      }
+    },
+    "cpml-512": {
+      "shape": [
+        512,
+        512,
+        512
+      ],
+      "periodic": "",
+      "pml_cells": 8,
+      "frequency_planes": 0,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 2000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 4.26024451199919,
+          "wall_seconds": [
+            2.3769973929738626,
+            2.377799580921419,
+            2.304601401090622
+          ],
+          "loop_seconds": [
+            2.2167422600323334,
+            2.240188430994749,
+            2.1410450109979138
+          ],
+          "cell_steps_per_second": 121094572355.0579,
+          "peak_allocated_bytes": 8921839104
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 2000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 9.748090258915909,
+          "wall_seconds": [
+            8.274991150014102,
+            8.280030388967134,
+            8.287808019900694
+          ],
+          "loop_seconds": [
+            8.087668218067847,
+            8.095336969010532,
+            8.101662828004919
+          ],
+          "cell_steps_per_second": 33159268975.162876,
+          "peak_allocated_bytes": 6631232000
+        },
+        "flaport/fdtd 0.2.2": {
+          "steps": 500,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 18.392976804054342,
+          "wall_seconds": [
+            18.055384518927895,
+            18.072831096011214,
+            18.077734987949952
+          ],
+          "loop_seconds": [
+            17.26295377803035,
+            17.27956554305274,
+            17.283643426024355
+          ],
+          "cell_steps_per_second": 3883712459.8298225,
+          "peak_allocated_bytes": 25367150592
+        }
+      }
+    },
+    "cpml-256-float64": {
+      "shape": [
+        256,
+        256,
+        256
+      ],
+      "periodic": "",
+      "pml_cells": 8,
+      "frequency_planes": 0,
+      "precision": "float64",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 2000,
+          "steps_per_launch": 2,
+          "first_wall_seconds": 2.102223339024931,
+          "wall_seconds": [
+            0.9738764269277453,
+            0.9552823849953711,
+            0.9543810660252348
+          ],
+          "loop_seconds": [
+            0.9307519239373505,
+            0.9302693449426442,
+            0.9301948510110378
+          ],
+          "cell_steps_per_second": 36069587998.80566,
+          "peak_allocated_bytes": 2349392896
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 2000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 2.3209744959603995,
+          "wall_seconds": [
+            2.6647647109348327,
+            2.023059119004756,
+            1.9912548979045823
+          ],
+          "loop_seconds": [
+            1.928933262010105,
+            1.9319747618865222,
+            1.93620285007637
+          ],
+          "cell_steps_per_second": 17367945307.543762,
+          "peak_allocated_bytes": 1707119104
+        }
+      }
+    },
+    "flat-4096": {
+      "shape": [
+        4096,
+        4096,
+        1
+      ],
+      "periodic": "",
+      "pml_cells": 8,
+      "frequency_planes": 0,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 6000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 1.3058074179571122,
+          "wall_seconds": [
+            0.48624077602289617,
+            0.4854778510052711,
+            0.4853310399921611
+          ],
+          "loop_seconds": [
+            0.46106703497935086,
+            0.461194392060861,
+            0.4617122339550406
+          ],
+          "cell_steps_per_second": 218266522171.23248,
+          "peak_allocated_bytes": 1047473152
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 6000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 2.9148425919702277,
+          "wall_seconds": [
+            2.607300325995311,
+            2.607687672949396,
+            2.60470687400084
+          ],
+          "loop_seconds": [
+            2.5759572730166838,
+            2.5763936759904027,
+            2.5737046749563888
+          ],
+          "cell_steps_per_second": 39078014629.53381,
+          "peak_allocated_bytes": 807297536
+        }
+      }
+    },
+    "unit-cell": {
+      "shape": [
+        512,
+        192,
+        192
+      ],
+      "periodic": "yz",
+      "pml_cells": 8,
+      "frequency_planes": 2,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 6000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 2.458027623943053,
+          "wall_seconds": [
+            1.5672002560459077,
+            1.5662877989234403,
+            1.5642780599882826
+          ],
+          "loop_seconds": [
+            1.3980906029464677,
+            1.3979995970148593,
+            1.3983187560224906
+          ],
+          "cell_steps_per_second": 81000621677.40366,
+          "peak_allocated_bytes": 1413462528
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 6000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 4.11638711404521,
+          "wall_seconds": [
+            3.690605629933998,
+            3.685038642026484,
+            3.6864680038997903
+          ],
+          "loop_seconds": [
+            3.5258143099490553,
+            3.5210290889954194,
+            3.523584431037307
+          ],
+          "cell_steps_per_second": 32139490401.443707,
+          "peak_allocated_bytes": 914829824
+        }
+      }
+    },
+    "film": {
+      "shape": [
+        800,
+        800,
+        1056
+      ],
+      "periodic": "xy",
+      "pml_cells": 48,
+      "frequency_planes": 2,
+      "precision": "float32",
+      "solvers": {
+        "torchfdtd 1.9.0": {
+          "steps": 1000,
+          "steps_per_launch": 4,
+          "first_wall_seconds": 13.803262706031092,
+          "wall_seconds": [
+            9.779364507994615,
+            9.79332679300569,
+            9.743602356989868
+          ],
+          "loop_seconds": [
+            5.576361451065168,
+            5.581301158992574,
+            5.575903156073764
+          ],
+          "cell_steps_per_second": 121197308662.78485,
+          "peak_allocated_bytes": 48530812416
+        },
+        "torchfdtd 1.8.2": {
+          "steps": 1000,
+          "steps_per_launch": 1,
+          "first_wall_seconds": 33.87925416207872,
+          "wall_seconds": [
+            24.255981430993415,
+            24.31616197002586,
+            24.286837748019025
+          ],
+          "loop_seconds": [
+            20.263979615992866,
+            20.26933459599968,
+            20.275305223069154
+          ],
+          "cell_steps_per_second": 33342979109.604446,
+          "peak_allocated_bytes": 33416540672
+        }
+      }
+    }
+  },
+  "date": "2026-12-23",
+  "gpu": "NVIDIA GH200 120GB",
+  "torch": "2.7.0a0+7c8ec84dab.nv25.03",
+  "cuda": "12.8"
+}

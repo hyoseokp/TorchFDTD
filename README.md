@@ -240,7 +240,7 @@ For gradients and optimization, start with [differentiable FDTD](docs/DIFFERENTI
 <details>
 <summary>Materials, boundaries, sources, gradients and memory modes</summary>
 
-- **Native CUDA engine.** Fused Yee and CPML kernels, CUDA Graphs, FP32/FP64, complex Bloch fields, CPU fallback.
+- **Native CUDA engine.** Fused Yee and CPML kernels that advance up to four time steps per launch, CUDA Graphs, FP32/FP64, complex Bloch fields, CPU fallback.
 - **Browser workbench.** Objects tree, XY/XZ/YZ and perspective CAD views, materials, simulation region, layout/analysis modes, field viewer, monitor traces, Python export.
 - **Python first.** One `Project` JSON shared with the browser, `BatchRunner` for independent cases across processes and GPUs with resume, `run_tensor_batch` for many structures in one CUDA launch, seeded differential evolution.
 - **Inverse design.** Checkpointed and reversible Torch adjoints for dielectric, dispersive (ADE), Bloch, CPML, PEC/PMC, density, polygon/spline shape and source-waveform parameters. Objectives on point signals, plane spectra, N-port S-parameters, far-field and near-zone projections.
@@ -259,33 +259,33 @@ The repository includes analytical tests, convergence and gradient checks, and c
 
 ## How much faster
 
-| Comparison | Setting | Result |
-|---|---|---|
-| flaport/fdtd on CUDA vs TorchFDTD fused kernels | 64³ and 96³, 800 steps | **16 to 17×** and **10 to 12×** |
-| 16-case parameter sweeps vs flaport/fdtd sequential | 32³ and 64³ | **31 to 44×** and **15 to 16×** |
-| Torch CPU vs GPU, differentiable forward and backward | 128 × 64 × 64, 32 steps | **69×** resident, **12×** with DRAM streaming |
-| CPU worker vs CUDA worker ensemble | 4 × 64³, 800 steps | **40×** |
-| Meep 1.34 at its fastest rank count (4 MPI ranks on i7-12700) vs TorchFDTD on RTX 3060 | vacuum and sphere, 64³ and 96³, 800 steps, Meep in double precision, TorchFDTD in single | **30 to 36×** full solve, **36 to 41×** stepping |
-| Meep 1.34, 4 MPI ranks on i7-12700 vs TorchFDTD in double precision on an A100 80GB | the same scenes, both solvers in double precision; a data-center GPU against a desktop CPU | **49 to 59×** full solve |
-| FDTDX 0.6.2 on the same RTX 3060 vs TorchFDTD | vacuum and sphere, 64³ and 96³, 800 steps | **6.4 to 7.3×** full solve, **4.4 to 5.7×** stepping |
-| BeamZ 0.6.2 from PyPI (JAX backend) vs TorchFDTD on the same RTX 5090 | vacuum and sphere, 64³ and 96³, 800 steps | **1.6 to 2.1×** full solve, **2.6 to 3.6×** stepping |
-| FDTDX adjoint (checkpointed, reversible) vs TorchFDTD checkpointed adjoint | 64³, 128 steps, full permittivity gradient, 2 checkpoints, same RTX 3060 | **52×** and **2.0×** time to gradient, gradients within 1.1e-7 relative |
-| Larger than the GPU, capacity run | 2.42 billion cells, 58 GB (54 GiB) of E/H on a 48 GiB GPU, 10 steps plus full material gradient | 2.23 GB peak CUDA memory, 58 min, gradient within 9.1e-8 of the oracle |
-| Larger than the GPU, crash and resume | 2.26 billion cells, 54 GB (50.6 GiB) of E/H, same policy | killed after the first backward record, resumed process finishes with 3.03 GB peak CUDA memory and the gradient within 9.1e-8 |
+Time stepping speed on one NVIDIA GH200 (96 GB HBM3), in 10⁹ cell updates per second. One update advances E and H of a cell by one time step.
 
-Every row has its conditions, hardware and raw records in [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md). The Meep, FDTDX and BeamZ rows come from the same-hardware comparisons in [docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) (BeamZ in section C2, on a rented RTX 5090), which also lists the solver differences behind them; the Meep rows use the 4-rank member of its rank sweep (`docs/validation/cross_solver/meep_throughput_ranks4.json`), the fastest of 4, 8, 12 and 16 ranks, and the A100 row the double-precision record `docs/validation/paper_review/torchfdtd-precision-a100.json`. The two beyond-VRAM rows are ten-step capacity gates, not sustained optimizations.
+| Scene | Cells | flaport/fdtd 0.2.2 | TorchFDTD 1.8.2 | TorchFDTD 1.9.0 | 1.9.0 against 1.8.2 |
+|---|---|---:|---:|---:|---:|
+| Box, CPML on all faces | 128 × 128 × 128 | 1.6 | 22.3 | 58.6 | **2.6×** |
+| Box, CPML on all faces | 256 × 256 × 256 | 3.2 | 29.8 | 102.5 | **3.4×** |
+| Box, CPML on all faces | 512 × 512 × 512 | 3.9 | 33.2 | 121.1 | **3.7×** |
+| Box, CPML on all faces, double precision | 256 × 256 × 256 |  | 17.4 | 36.1 | **2.1×** |
+| 2D, CPML on all sides | 4096 × 4096 |  | 39.1 | 218.3 | **5.6×** |
+| Unit cell, periodic in y and z, two planes of 20 frequencies | 512 × 192 × 192 |  | 32.1 | 81.0 | **2.5×** |
+| Film, periodic in x and y, 48 CPML layers, two planes of 20 frequencies | 800 × 800 × 1056 |  | 33.3 | 121.2 | **3.6×** |
+
+TorchFDTD 1.9.0 [advances several time steps per kernel launch](docs/CUDA_MULTISTEP.md), with the same results bit for bit. These runs set `steps_per_launch=4` (2 in double precision); by default a run takes several steps per launch once it is long enough to repay compiling the kernel. Each speed is the median of three runs that follow a first run, which also compiles the kernels. The scenes are in [benchmarks/throughput.py](benchmarks/throughput.py) and the times in [docs/validation/throughput_gh200.json](docs/validation/throughput_gh200.json).
+
+[docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) compares TorchFDTD with Meep, FDTDX and BeamZ. [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) holds the measurements on other hardware, and [docs/BEYOND_VRAM_FP32.md](docs/BEYOND_VRAM_FP32.md) and [docs/BEYOND_VRAM_RESTART.md](docs/BEYOND_VRAM_RESTART.md) those of runs larger than the GPU memory.
 
 <!-- meep-comparison:start -->
 ## Compared with Meep
 
-Three devices were each set up once from one geometry file and run in TorchFDTD (NVIDIA GeForce RTX 3060, float32, fused CUDA kernels) and in Meep 1.34.0 (CPU, float64, MPI) on the same grid, time step, step count, source, monitors and staircase material sampling, with the agreement criteria declared before the first comparison run. Every number in the table is read from the records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; the timing rows are development runs on a shared host (Meep with 4 ranks) until the maintainer's `--timing` rerun on a quiet host replaces them.
+Three devices were each set up once from one geometry file and run in TorchFDTD (NVIDIA GH200 120GB, float32, fused CUDA kernels) and in Meep 1.34.0 (CPU, float64, MPI) on the same grid, time step, step count, source, monitors and staircase material sampling, with the agreement criteria declared before the first comparison run. Every number in the table is read from the records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; the TorchFDTD times are medians of three solves with TorchFDTD 1.9.0, 4 time steps per kernel launch, without the first solve, which compiles the kernels. The Meep times are single development runs with 4 ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds.
 
 | Device | Cells x steps | Agreement versus its criterion | TorchFDTD GPU stepping (s) | Meep CPU stepping (s), 4 ranks | Ratio |
 |---|---|---|---|---|---|
-| [2D microring resonator with a bus waveguide (Ez)](examples/meep_comparison/microring) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm); 5/5 pass | 31.36 | 217.05 (4 ranks; development run, shared host) | 6.9 |
-| [2D silicon ridge metalens (Ez)](examples/meep_comparison/metalens) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01); 4/4 pass | 1.57 | 13.29 (4 ranks; development run, shared host) | 8.5 |
-| [3D silicon pillar metalens (Ex)](examples/meep_comparison/metalens) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01); 5/5 pass | 6.06 | 128.60 (4 ranks; development run, shared host) | 21.2 |
-| [2D silicon metagrating on silica, with an RCWA oracle (Ez)](examples/meep_comparison/metagrating) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01); 5/5 pass | 0.26 | 1.49 (4 ranks; development run, shared host) | 5.7 |
+| [2D microring resonator with a bus waveguide (Ez)](examples/meep_comparison/microring) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm); 5/5 pass | 2.04 | 217.05 (4 ranks; development run, shared host) | 106.3 |
+| [2D silicon ridge metalens (Ez)](examples/meep_comparison/metalens) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01); 4/4 pass | 0.14 | 13.29 (4 ranks; development run, shared host) | 94.5 |
+| [3D silicon pillar metalens (Ex)](examples/meep_comparison/metalens) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01); 5/5 pass | 0.49 | 128.60 (4 ranks; development run, shared host) | 260.0 |
+| [2D silicon metagrating on silica, with an RCWA oracle (Ez)](examples/meep_comparison/metagrating) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01); 5/5 pass | 0.11 | 1.49 (4 ranks; development run, shared host) | 13.5 |
 
 Per-example device and fixture tables, all criteria, timing with load notes, figures, run commands and fairness limits: [docs/MEEP_COMPARISON.md](docs/MEEP_COMPARISON.md); the examples live under [examples/meep_comparison](examples/meep_comparison).
 <!-- meep-comparison:end -->
@@ -296,6 +296,10 @@ For parameter sweeps, `Simulation(project).run(monitors_only=True)` returns poin
 traces and frequency planes while skipping display frames and the final E/H volume
 copies. See [monitor-only outputs and the experimental CUDA material
 correction](docs/MONITOR_OUTPUTS.md) for an example and measured timings.
+
+Resident CUDA runs advance [several time steps per kernel launch](docs/CUDA_MULTISTEP.md)
+once a run, or equal runs together, are long enough to repay compiling the kernel.
+`run(steps_per_launch=4)` does so from the first run on. The results are the same bit for bit.
 
 The workbench's FDTD panel has a **GPU** switch and a **Memory** selector; `/api/validate` reports the resolved mode before a run and the results panel reports what ran.
 
@@ -319,7 +323,7 @@ Behind: single-problem multi-GPU (experimental slab decomposition, verified bit 
 
 ## Documentation
 
-- [Python and batch API](docs/PYTHON_BATCH.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
+- [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
 - [Mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)
 - [Measurements and feature record](docs/MEASUREMENTS.md), [cross-solver comparison with Meep, FDTDX and BeamZ](docs/CROSS_SOLVER_COMPARISON.md), [worked comparisons with Meep](docs/MEEP_COMPARISON.md)

@@ -104,7 +104,7 @@ PyTorch and CuPy for the first command, and to the Meep environment (a conda-for
 install) for the second (the record was taken in a WSL2 Ubuntu distribution on the Windows host):
 
 ```bash
-# 1. TorchFDTD on the GPU (20 to 40 s per run on a shared RTX 3060, two runs)
+# 1. TorchFDTD on the GPU (about 2 s per run on an NVIDIA GH200 with --steps-per-launch 4, two runs)
 PYTHONPATH=$PWD python examples/meep_comparison/microring/torchfdtd_microring.py
 
 # 2. Meep on the CPU, 4 MPI ranks (100 to 220 s per run on the shared host, two runs)
@@ -116,9 +116,12 @@ python examples/meep_comparison/microring/compare.py
 ```
 
 Both simulation scripts take `--out <path>` and `--timing` (one warm-up solve, then three timed
-solves; the record then says `timing_mode: timing`). The committed records are development runs
-(`timing_mode: development`, one sample each) made on a shared workstation; the 12-rank timing
-is the maintainer's. The TorchFDTD script asserts that it imports `torchfdtd` from this
+solves; the record then says `timing_mode: timing`). `--steps-per-launch 4` makes the TorchFDTD
+script advance four time steps per kernel launch from the first run on
+([docs/CUDA_MULTISTEP.md](../../../docs/CUDA_MULTISTEP.md)); the results are the same bit for bit.
+The committed TorchFDTD record was timed with both options on one GPU of an NVIDIA GH200 node. The
+committed Meep record is a development run (`timing_mode: development`, one sample) made on a shared
+workstation; the 12-rank timing is the maintainer's. The TorchFDTD script asserts that it imports `torchfdtd` from this
 repository. `compare.py` needs numpy, scipy and matplotlib and runs anywhere (it reads records
 only). Records: `docs/validation/meep_comparison/microring_torchfdtd.json`,
 `microring_meep.json`, `microring_comparison.json`.
@@ -159,14 +162,14 @@ output of `compare.py` on the committed records (a test regenerates them).
 | Minimum 5 | 1564.481 | 1564.481 | 1173.9 | 1173.9 | 3.034 | 3.034 | 1.333 | 1.333 | 0.0174 | 0.0174 |
 | Minimum 7 | 1592.660 | 1592.660 | 2811.5 | 2811.6 | 0.885 | 0.885 | 0.566 | 0.566 | 0.0333 | 0.0333 |
 
-| Timing (ring run) | TorchFDTD (RTX 3060, float32) | Meep (CPU, float64, 4 ranks) |
+| Timing (ring run) | TorchFDTD (NVIDIA GH200 120GB, float32) | Meep (CPU, float64, 4 ranks) |
 |---|---|---|
 | Cells x steps | 750 x 626 = 469500 cells, 89219 steps | same |
-| Stepping (s) | 31.36 | 217.05 |
-| Full solve (s) | 35.10 | 217.11 |
-| Straight-bus run, stepping (s) | 41.26 | 180.81 |
-| Timing mode | development (1 sample) | development (1 sample) |
-| Load note | development run on a shared workstation: other GPU and CPU jobs may have been running; WSL load average before [2.70703125, 3.4658203125, 3.20654296875], after [1.447265625, 2.88232421875, 3.0205078125]; GPU memory used before the run 2737.0 MiB, GPU utilisation before the run 8.0 %. | development run with 4 MPI ranks on a shared workstation (20 logical CPUs; other jobs may have been running); WSL load average before [2.9169921875, 3.0263671875, 2.87890625], after [4.0, 3.76171875, 3.29150390625]. |
+| Stepping (s) | 2.04 | 217.05 |
+| Full solve (s) | 2.08 | 217.11 |
+| Straight-bus run, stepping (s) | 1.93 | 180.81 |
+| Timing mode | timing (3 samples) | development (1 sample) |
+| Load note | timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %. | development run with 4 MPI ranks on a shared workstation (20 logical CPUs; other jobs may have been running); WSL load average before [2.9169921875, 3.0263671875, 2.87890625], after [4.0, 3.76171875, 3.29150390625]. |
 
 Reading the tables:
 
@@ -202,17 +205,16 @@ Reading the tables:
 
 ## Timing
 
-The times in the table are development-mode single samples on a shared workstation (i7-12700,
-20 logical CPUs in WSL2, RTX 3060 12 GB) while other agents' jobs were running on the same CPU
-and GPU; the load notes are copied from the records. The same two scripts, run three times during
-the development of this example, gave TorchFDTD stepping times of 20.8, 25.6 and 31.4 s and Meep
-stepping times of 98.2, 99.7 and 217.1 s for the ring run (only the last pair is in the records),
-so the numbers carry the host load of their moment: the WSL load average was 2.7 to 4.0 during
-the recorded runs and the GPU had been at 98 percent utilisation from another job minutes before
-the TorchFDTD run. The TorchFDTD stepping time excludes voxelisation, grid and graph construction
-and the final host copy, which the full-solve time includes. Meep's stepping time is `sim.run`
-alone; its full time adds `Simulation` construction, `init_sim` and `get_fluxes`. The 12-rank
-timing with `--timing` on a quiet host is not part of these records.
+The TorchFDTD times are medians of three solves on one GPU of an NVIDIA GH200 node, after one solve
+that compiles the kernels. The Meep times are development-mode single samples on a shared
+workstation (i7-12700, 20 logical CPUs in WSL2) while other agents' jobs were running on the same
+CPU; the load notes are copied from the records. The Meep script, run three times during the
+development of this example, gave stepping times of 98.2, 99.7 and 217.1 s for the ring run (only
+the last one is in the record), so the ratio of the two times is an upper bound. The TorchFDTD
+stepping time excludes voxelisation, grid construction and the final host copy, which the
+full-solve time includes. Meep's stepping time is `sim.run` alone; its full time adds `Simulation`
+construction, `init_sim` and `get_fluxes`. The 12-rank timing of Meep with `--timing` on a quiet
+host is not part of these records.
 
 ## Deviations from the shared brief
 

@@ -1,0 +1,84 @@
+# Several time steps per CUDA launch
+
+A resident CUDA run can advance up to four time steps in one kernel launch. Fields, point traces, plane spectra, frames and the checks of the field energy are the ones of the per-step kernels, bit for bit.
+
+```python
+from torchfdtd import Project, Simulation
+
+project = Project.load("scene.json")
+result = Simulation(project).run()                      # steps_per_launch="auto"
+print(result.summary["steps_per_launch"], result.summary["seconds"])
+
+result = Simulation(project).run(steps_per_launch=3)     # three steps per launch from the first run on
+```
+
+| `steps_per_launch` | Meaning |
+| --- | --- |
+| `"auto"` (default) | Four steps in FP32 and two in FP64, or fewer where four do not fit, once the time saved is expected to exceed the time to compile the kernel. Equal runs of one process count together, so a sweep of short runs changes over after some cases. |
+| `1` | The per-step kernels. |
+| `2`, `3`, `4` | This number of steps. A scene or a GPU that does not support it raises a `ValueError` that names the reason. |
+
+Compiling takes 0.3 to 2.5 s on a GH200. The kernel is compiled once per process for a grid shape, its boundaries, sources and monitors.
+
+A run with `"auto"`, and every long run, starts with a few trial passes over empty fields. They choose the length of the thread blocks along x, and with `"auto"` they are compared with the per-step kernels, which stay where they are faster. The choice is kept for later runs of the same grid.
+
+## Supported runs
+
+- Real FP32 and FP64 fields with the fused kernels, in 2D and 3D, on uniform, graded and explicit meshes.
+- CPML, periodic, PEC and antisymmetric faces.
+- Soft and one-way point, sheet and plane sources, point monitors and frequency planes with the fused monitor kernel: at most 32 source terms (a one-way source has at least two) and 32 recorded points, and any number of planes.
+- Frames, progress callbacks, decay shutoff and field checks. They stop the kernel at the same steps as before, with a shorter launch where the number of steps is not a multiple. A cancellation token is read between groups of at most 64 steps.
+
+Bloch fields, dispersive materials, subpixel interfaces, TFSF sources, absorber, PMC and symmetric faces and the Torch kernels keep the per-step kernels, as do tensor batches, adjoints, streamed and tiled runs. With `"auto"` such a run needs no change.
+
+The kernel keeps the values of neighbouring threads and the table of materials in shared memory. In FP32 a 3D run needs 44 KiB per block with periodic x and 60, 76 or 92 KiB for two, three or four steps with CPML or walls on x, within the 99 KiB of GeForce RTX 30 and 40. FP64 needs about twice as much: 116 KiB for two steps with CPML on x, which data center GPUs from the A100 on have. FP64 gains only on GPUs with fast double precision.
+
+## Large and long runs
+
+- Frequency planes that need every step cost more than thinned ones. `time_downsample` records every n-th step where the spectrum allows it.
+- Every check, frame and progress callback ends a launch. A `check_interval` that is a multiple of 48, such as 960, leaves no shorter launches with two, three or four steps. A long run whose interval is not a multiple compiles a second kernel for the shorter launches.
+- Large cross-sections run fastest with a multiple of 16 cells along the last axis.
+- Small cross-sections, and planes that record every step, can be faster with two or three steps than with four ([Speed](#speed)). Time them once before a long campaign.
+- `steps_per_launch=4` in place of `"auto"` raises an error instead of falling back when the second copy of the fields does not fit the GPU.
+
+## Memory
+
+The kernel reads one copy of E and H and writes a second one. `estimate()` does not include what a run needs in addition:
+
+- 6 reals per cell for the second copy, or 12 when the last axis is not periodic and its length is not a multiple of four,
+- one byte per cell for the material codes, or 3 reals per cell with more than 191 different permittivities in FP32 and 95 in FP64,
+- 8 reals per CPML cell of each axis,
+- up to 16 samples of every frequency plane, and an index and a weight for each of the 8 interpolation corners of a plane point and component (64 bytes in FP32, 96 in FP64).
+
+`"auto"` takes the kernel only when 80% of the free GPU memory holds them.
+
+## Speed
+
+Billions of cell updates per second in FP32 on one NVIDIA GH200 with the per-step kernels and with the fastest number of steps per launch, medians of three runs ([record](validation/multistep_kernels_gh200.json)). Loop is the ratio of the times of the time loop, Whole run the ratio of the times of `run()` with setup and transfers. The first run of each setting, which compiles its kernel, is excluded. Larger scenes and TorchFDTD 1.8.2 are in the [README](../README.md#how-much-faster).
+
+| Grid | Boundaries | Per-step kernels | Best | Steps per launch | Loop | Whole run |
+|---|---|---:|---:|---:|---:|---:|
+| 64 × 64 × 64 | CPML | 13.5 | 18.5 | 2 | 1.38× | 1.32× |
+| 96 × 96 × 96 | CPML | 22.6 | 41.1 | 4 | 1.82× | 1.67× |
+| 128 × 128 × 128 | CPML | 22.2 | 56.9 | 3 | 2.56× | 2.25× |
+| 192 × 192 × 192 | CPML | 27.8 | 83.4 | 4 | 3.00× | 3.19× |
+| 256 × 256 × 256 | CPML | 29.8 | 91.8 | 4 | 3.08× | 2.47× |
+| 192 × 192 × 192 | CPML, two frequency planes | 21.8 | 45.9 | 2 | 2.10× | 1.64× |
+| 256 × 64 × 64 | CPML in x, periodic in y and z, two frequency planes | 18.4 | 33.9 | 2 | 1.84× | 1.65× |
+| 256 × 50 × 50 | CPML in x, periodic in y and z, two frequency planes | 17.8 | 24.6 | 2 | 1.38× | 1.28× |
+| 1024 × 480 | 2D, CPML | 23.9 | 62.9 | 3 | 2.63× | 2.38× |
+
+The gain comes from the memory traffic. A per-step update reads and writes 84 bytes per cell in FP32, and the memory bandwidth of the GPU limits it. The fields of one launch take 49 bytes per cell for all of its steps.
+
+## Method
+
+The cross-section is cut into overlapping tiles. A block of threads holds one tile and moves along x. At each position it computes the first step on the entering plane, the second step one plane behind it, and so on, with the planes in between in registers and the values for neighbouring threads in shared memory. The outer cells of a tile are computed from incomplete neighbours and dropped, and another tile stores them. Tiles at CPML and walls run their own code, and so do the positions along x with sources, recorded planes or points. Fields are loaded one or two planes ahead of their use, which hides the latency of the memory. During a run they lie in strips of about 16 cells along the last axis, each with all of its planes along x. A block then reads from the same few memory pages on its whole way along x, and 16 cells in FP32 are the 64 bytes that the memory delivers at once. The expressions and their order are those of the per-step kernels, so rounding does not change.
+
+## Tests and reproduction
+
+```bash
+python -m pytest tests/test_cuda_multistep.py
+python -m benchmarks.multistep_kernels --output multistep.json
+```
+
+The tests compare the kernel with the per-step kernels from random fields over boundaries, sizes, meshes and both precisions, and whole runs with sources, monitors, frames and checks.

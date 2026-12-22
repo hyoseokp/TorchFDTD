@@ -164,13 +164,13 @@ def render_table(c):
             lines.append(f"| Minimum {k + 1} | {a['center_nm']:.3f} | {b['center_nm']:.3f} | {a['q_loaded']:.1f} | {b['q_loaded']:.1f} | "
                          f"{a['extinction_db']:.3f} | {b['extinction_db']:.3f} | {a['fwhm_nm']:.3f} | {b['fwhm_nm']:.3f} | {a['fit_rms']:.4f} | {b['fit_rms']:.4f} |")
     t = c['timing']
-    lines += ['', '| Timing (ring run) | TorchFDTD (RTX 3060, float32) | Meep (CPU, float64, ' + str(c['environment']['meep']['mpi_processes']) + ' ranks) |',
+    lines += ['', f"| Timing (ring run) | TorchFDTD ({c['environment']['torchfdtd']['gpu']}, float32) | Meep (CPU, float64, {c['environment']['meep']['mpi_processes']} ranks) |",
               '|---|---|---|',
               f"| Cells x steps | {c['grid']['cells'][0]} x {c['grid']['cells'][1]} = {c['grid']['cells_total']} cells, {c['grid']['steps']} steps | same |",
               f"| Stepping (s) | {t['torchfdtd']['stepping_seconds']:.2f} | {t['meep']['stepping_seconds']:.2f} |",
               f"| Full solve (s) | {t['torchfdtd']['full_seconds']:.2f} | {t['meep']['full_seconds']:.2f} |",
               f"| Straight-bus run, stepping (s) | {t['torchfdtd']['straight_run_stepping_seconds']:.2f} | {t['meep']['straight_run_stepping_seconds']:.2f} |",
-              f"| Timing mode | {t['torchfdtd']['mode']} ({t['torchfdtd']['repeats']} sample) | {t['meep']['mode']} ({t['meep']['repeats']} sample) |",
+              '| Timing mode | ' + ' | '.join(f"{t[s]['mode']} ({t[s]['repeats']} sample{'s' if t[s]['repeats'] > 1 else ''})" for s in SOLVERS) + ' |',
               f"| Load note | {t['torchfdtd']['host_load_note']} | {t['meep']['host_load_note']} |"]
     return '\n'.join(lines) + '\n'
 

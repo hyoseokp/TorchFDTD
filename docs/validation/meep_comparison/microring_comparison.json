@@ -3,9 +3,9 @@
   "example": "microring",
   "records": {
     "torchfdtd": {
-      "date": "2026-09-22",
+      "date": "2026-12-23",
       "geometry_sha256": "f7f2aaf2d0678e0dd1a21f525179549fc4723d27d51f713c8e3461ba6c6c2649",
-      "script_sha256": "d24e96784d73a0cc9597fcfe76bfd9123ded53eb368b19aa1ddd945589e0cf04"
+      "script_sha256": "39f7ada9c30302c1f3e4a4d03fedfcd21152c2604b1231979426001f02d0f404"
     },
     "meep": {
       "date": "2026-09-22",
@@ -41,20 +41,20 @@
     "torchfdtd": [
       {
         "minimum_sample_nm": 1511.0000000000002,
-        "minimum_T": 0.7240167352684689,
+        "minimum_T": 0.724016735268469,
         "fit_points": 31,
-        "center_nm": 1511.085399314373,
-        "fwhm_nm": 1.261094823975982,
-        "depth": 0.2905402195495804,
-        "base": 1.0048808778274605,
-        "q_loaded": 1198.232972323382,
-        "extinction_db": 1.4820921232825937,
-        "fit_rms": 0.016011066015215784,
+        "center_nm": 1511.0853993147894,
+        "fwhm_nm": 1.261094816608981,
+        "depth": 0.29054021991134193,
+        "base": 1.0048808775649274,
+        "q_loaded": 1198.2329793234896,
+        "extinction_db": 1.4820921259434607,
+        "fit_rms": 0.016011066015214598,
         "valid": true
       },
       {
         "minimum_sample_nm": 1535.4999999999998,
-        "minimum_T": 0.9233213621223662,
+        "minimum_T": 0.9233213621223659,
         "fit_points": 32,
         "center_nm": 1535.572604968893,
         "fwhm_nm": null,
@@ -67,20 +67,20 @@
       },
       {
         "minimum_sample_nm": 1537.5000000000002,
-        "minimum_T": 0.6253556727378328,
+        "minimum_T": 0.6253556727378331,
         "fit_points": 32,
-        "center_nm": 1537.5076538805133,
-        "fwhm_nm": 0.7840739018508325,
-        "depth": 0.4167560243714437,
-        "base": 1.0052477897266752,
-        "q_loaded": 1960.9218598542502,
-        "extinction_db": 2.3253273664938163,
-        "fit_rms": 0.041273118448191655,
+        "center_nm": 1537.5076538805165,
+        "fwhm_nm": 0.7840739133468629,
+        "depth": 0.4167560240713265,
+        "base": 1.0052477905065862,
+        "q_loaded": 1960.9218311033715,
+        "extinction_db": 2.3253273618928656,
+        "fit_rms": 0.04127311844821065,
         "valid": true
       },
       {
         "minimum_sample_nm": 1539.5,
-        "minimum_T": 0.9326732394546071,
+        "minimum_T": 0.932673239454607,
         "fit_points": 31,
         "center_nm": 1539.4518411312056,
         "fwhm_nm": null,
@@ -95,18 +95,18 @@
         "minimum_sample_nm": 1564.5,
         "minimum_T": 0.5315987608416757,
         "fit_points": 31,
-        "center_nm": 1564.4806865881926,
-        "fwhm_nm": 1.3327215832505606,
-        "depth": 0.5122869495305221,
-        "base": 1.0189953788279884,
-        "q_loaded": 1173.8991146015378,
-        "extinction_db": 3.0341408546025534,
-        "fit_rms": 0.017381292267918656,
+        "center_nm": 1564.4806865882256,
+        "fwhm_nm": 1.3327215744161884,
+        "depth": 0.5122869495268902,
+        "base": 1.0189953781067493,
+        "q_loaded": 1173.899122383129,
+        "extinction_db": 3.034140857679178,
+        "fit_rms": 0.017381292267921136,
         "valid": true
       },
       {
         "minimum_sample_nm": 1590.75,
-        "minimum_T": 0.9404768663023508,
+        "minimum_T": 0.9404768663023513,
         "fit_points": 32,
         "center_nm": 1590.6646574938873,
         "fwhm_nm": null,
@@ -119,20 +119,20 @@
       },
       {
         "minimum_sample_nm": 1592.7500000000002,
-        "minimum_T": 0.8427112055324005,
+        "minimum_T": 0.8427112055324008,
         "fit_points": 32,
-        "center_nm": 1592.6603809123128,
-        "fwhm_nm": 0.5664863985326994,
-        "depth": 0.1838428862998829,
-        "base": 0.9976711611105129,
-        "q_loaded": 2811.471528773836,
-        "extinction_db": 0.8845464413423333,
-        "fit_rms": 0.033266888203951135,
+        "center_nm": 1592.660380915571,
+        "fwhm_nm": 0.5664864598503017,
+        "depth": 0.18384287182849293,
+        "base": 0.9976711616054756,
+        "q_loaded": 2811.471224460411,
+        "extinction_db": 0.8845463636299217,
+        "fit_rms": 0.033266888204035686,
         "valid": true
       },
       {
         "minimum_sample_nm": 1594.75,
-        "minimum_T": 0.9407832082796529,
+        "minimum_T": 0.940783208279653,
         "fit_points": 32,
         "center_nm": 1594.7129935720484,
         "fwhm_nm": null,
@@ -254,15 +254,15 @@
   "nearest_1550": {
     "torchfdtd": {
       "minimum_sample_nm": 1537.5000000000002,
-      "minimum_T": 0.6253556727378328,
+      "minimum_T": 0.6253556727378331,
       "fit_points": 32,
-      "center_nm": 1537.5076538805133,
-      "fwhm_nm": 0.7840739018508325,
-      "depth": 0.4167560243714437,
-      "base": 1.0052477897266752,
-      "q_loaded": 1960.9218598542502,
-      "extinction_db": 2.3253273664938163,
-      "fit_rms": 0.041273118448191655,
+      "center_nm": 1537.5076538805165,
+      "fwhm_nm": 0.7840739133468629,
+      "depth": 0.4167560240713265,
+      "base": 1.0052477905065862,
+      "q_loaded": 1960.9218311033715,
+      "extinction_db": 2.3253273618928656,
+      "fit_rms": 0.04127311844821065,
       "valid": true
     },
     "meep": {
@@ -280,13 +280,13 @@
     }
   },
   "fsr_nm": {
-    "torchfdtd": 27.19166053264659,
+    "torchfdtd": 27.191660533593904,
     "meep": 27.191658727466876
   },
   "T_stats": {
     "torchfdtd": {
       "min": 0.5315987608416757,
-      "max": 1.051482731148975
+      "max": 1.0514827311489752
     },
     "meep": {
       "min": 0.5316037656158409,
@@ -309,17 +309,17 @@
       }
     },
     "q_relative": {
-      "value": 8.582707746421257e-06,
+      "value": 8.568045700929237e-06,
       "limit": 0.05,
       "passed": true
     },
     "extinction_db": {
-      "value": 7.435876028560884e-05,
+      "value": 7.436336123634035e-05,
       "limit": 1.0,
       "passed": true
     },
     "rms_T": {
-      "value": 4.87108847201362e-06,
+      "value": 4.8710884720266895e-06,
       "limit": 0.02,
       "passed": true
     },
@@ -332,16 +332,18 @@
   "all_passed": true,
   "timing": {
     "torchfdtd": {
-      "mode": "development",
-      "repeats": 1,
-      "setup_seconds": 3.6660972259996925,
-      "stepping_seconds": 31.35756457000025,
-      "full_seconds": 35.09993084500093,
-      "straight_run_stepping_seconds": 41.26145349000035,
-      "straight_run_full_seconds": 41.38980425999944,
-      "host_load_note": "development run on a shared workstation: other GPU and CPU jobs may have been running; WSL load average before [2.70703125, 3.4658203125, 3.20654296875], after [1.447265625, 2.88232421875, 3.0205078125]; GPU memory used before the run 2737.0 MiB, GPU utilisation before the run 8.0 %.",
+      "mode": "timing",
+      "repeats": 3,
+      "setup_seconds": 0.02216089202556759,
+      "stepping_seconds": 2.0414543370716274,
+      "full_seconds": 2.0831261419225484,
+      "straight_run_stepping_seconds": 1.931191110983491,
+      "straight_run_full_seconds": 1.9713790829991922,
+      "host_load_note": "timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %.",
       "samples": [
-        31.35756457000025
+        2.088544207974337,
+        1.9488928880309686,
+        2.0414543370716274
       ]
     },
     "meep": {
@@ -360,8 +362,8 @@
   },
   "environment": {
     "torchfdtd": {
-      "gpu": "NVIDIA GeForce RTX 3060",
-      "torch": "2.11.0+cu128",
+      "gpu": "NVIDIA GH200 120GB",
+      "torch": "2.7.0a0+7c8ec84dab.nv25.03",
       "precision": "float32 fields, float64 plane DFT accumulators"
     },
     "meep": {

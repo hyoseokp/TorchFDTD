@@ -179,14 +179,15 @@ def silicon_cells(project):
     return dict(per_component=per_component, per_structure_max=counts)
 
 
-def timed_run(project):
+def timed_run(project, steps_per_launch):
     torch.cuda.synchronize() if torch.cuda.is_available() else None
     started = time.perf_counter()
-    result = Simulation(project).run()
+    result = Simulation(project).run(steps_per_launch=steps_per_launch)
     torch.cuda.synchronize() if torch.cuda.is_available() else None
     full = time.perf_counter() - started
     return result, dict(setup_seconds=result.summary['setup_seconds'], stepping_seconds=result.summary['seconds'], full_seconds=full,
-                        steps=result.summary['steps'], mcells_per_second=result.summary['mcells_per_second'])
+                        steps=result.summary['steps'], mcells_per_second=result.summary['mcells_per_second'],
+                        steps_per_launch=result.summary['steps_per_launch'])
 
 
 def plane_arrays(monitor):
@@ -258,6 +259,8 @@ def main():
     parser.add_argument('--part', choices=('2d', '3d'), required=True)
     parser.add_argument('--out', default=None)
     parser.add_argument('--timing', action='store_true', help='one warm-up, then three timed lens solves; medians are reported')
+    parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
     parser.add_argument('--backend', choices=('cuda', 'cpu'), default='cuda')
     args = parser.parse_args()
     require_checkout_import()
@@ -268,12 +271,12 @@ def main():
     check_grid(lens_project, spec)
     load_note = mc.host_load_note('timing' if args.timing else 'development')
     print('bare cell run', flush=True)
-    bare, bare_timing = timed_run(bare_project)
+    bare, bare_timing = timed_run(bare_project, args.steps_per_launch)
     samples = []
     repeats = 4 if args.timing else 1
     for i in range(repeats):
         print(f'lens run {i}', flush=True)
-        lens, timing = timed_run(lens_project)
+        lens, timing = timed_run(lens_project, args.steps_per_launch)
         print(json.dumps(timing), flush=True)
         samples.append(timing)
     timed = samples[1:] if args.timing else samples

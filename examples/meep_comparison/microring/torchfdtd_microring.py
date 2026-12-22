@@ -74,7 +74,7 @@ def wavelengths_um(spectrum):
 def nvidia_smi():
     fields = ('name', 'driver_version', 'memory.total', 'memory.used', 'utilization.gpu')
     try:
-        out = subprocess.run(['nvidia-smi', f'--query-gpu={",".join(fields)}', '--format=csv,noheader,nounits'],
+        out = subprocess.run(['nvidia-smi', f'--id={os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]}', f'--query-gpu={",".join(fields)}', '--format=csv,noheader,nounits'],
                              capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -193,15 +193,16 @@ def staircase(g, p):
                                                           np.min(abs(radius - g['ring']['inner_radius_um'])))))
 
 
-def solve(p):
+def solve(p, steps_per_launch):
     torch.cuda.synchronize()
     start = time.perf_counter()
-    result = Simulation(p).run()
+    result = Simulation(p).run(steps_per_launch=steps_per_launch)
     full = time.perf_counter() - start
     s = result.summary
     assert s['steps'] == p.region.steps and s['termination_reason'] not in ('cancelled', 'decayed'), s['termination_reason']
     return result, dict(setup_seconds=s['setup_seconds'], stepping_seconds=s['seconds'], full_seconds=full,
-                        cuda_graph=s['cuda_graph'], field_peak=s['field_peak'], steps=s['steps'])
+                        cuda_graph=s['cuda_graph'], field_peak=s['field_peak'], steps=s['steps'],
+                        steps_per_launch=s['steps_per_launch'])
 
 
 def main():
@@ -209,6 +210,8 @@ def main():
     parser.add_argument('--geometry', default=str(HERE / 'geometry.json'))
     parser.add_argument('--out', default=str(DEFAULT_OUT))
     parser.add_argument('--timing', action='store_true', help='one warm-up ring solve, then three timed ring solves')
+    parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
     args = parser.parse_args()
     geometry_path = Path(args.geometry)
     g = json.loads(geometry_path.read_text(encoding='utf-8'))
@@ -226,13 +229,13 @@ def main():
     repeats = 3 if args.timing else 1
     samples = []
     if args.timing:
-        _, warm = solve(ring_project)
+        _, warm = solve(ring_project, args.steps_per_launch)
         print(json.dumps(dict(warm_up=warm)), flush=True)
     for repeat in range(repeats):
-        ring, timing = solve(ring_project)
+        ring, timing = solve(ring_project, args.steps_per_launch)
         samples.append(timing)
         print(json.dumps(dict(repeat=repeat, **timing)), flush=True)
-    straight, straight_timing = solve(straight_project)
+    straight, straight_timing = solve(straight_project, args.steps_per_launch)
     print(json.dumps(dict(straight=straight_timing)), flush=True)
     after = load_snapshot()
 
@@ -276,7 +279,7 @@ def main():
                     straight_run=straight_timing, load_before=before, load_after=after,
                     host_load_note=('development run on a shared workstation: other GPU and CPU jobs may have been running; '
                                     if not args.timing else 'timed run: one warm-up solve, then three timed solves; ')
-                                   + f'WSL load average before {before["load_average"]}, after {after["load_average"]}; GPU memory used before the run '
+                                   + f'load average before {before["load_average"]}, after {after["load_average"]}; GPU memory used before the run '
                                    + f'{before["gpu_memory_used_mib"]} MiB, GPU utilisation before the run {before["gpu_utilization_percent"]} %.'))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -83,7 +83,7 @@ def cpu_model():
 
 def nvidia_smi(fields=('name', 'driver_version', 'memory.total', 'memory.used', 'utilization.gpu')):
     try:
-        out = subprocess.run(['nvidia-smi', f'--query-gpu={",".join(fields)}', '--format=csv,noheader,nounits'],
+        out = subprocess.run(['nvidia-smi', f'--id={os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]}', f'--query-gpu={",".join(fields)}', '--format=csv,noheader,nounits'],
                              capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None

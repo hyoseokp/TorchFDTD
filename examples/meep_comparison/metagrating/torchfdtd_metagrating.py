@@ -139,7 +139,7 @@ def monitor_record(result, name):
 
 def nvidia_smi():
     try:
-        out = subprocess.run(['nvidia-smi', '--query-gpu=name,driver_version,memory.total,memory.used,utilization.gpu',
+        out = subprocess.run(['nvidia-smi', f'--id={os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")[0]}', '--query-gpu=name,driver_version,memory.total,memory.used,utilization.gpu',
                               '--format=csv,noheader,nounits'], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -166,13 +166,14 @@ def versions(names):
     return out
 
 
-def timed_run(project):
+def timed_run(project, steps_per_launch):
     torch.cuda.synchronize()
     started = time.perf_counter()
-    result = Simulation(project).run()
+    result = Simulation(project).run(steps_per_launch=steps_per_launch)
     torch.cuda.synchronize()
     full = time.perf_counter() - started
-    return result, dict(setup_seconds=result.summary['setup_seconds'], stepping_seconds=result.summary['seconds'], full_seconds=full)
+    return result, dict(setup_seconds=result.summary['setup_seconds'], stepping_seconds=result.summary['seconds'], full_seconds=full,
+                        steps_per_launch=result.summary['steps_per_launch'])
 
 
 def require_checkout_import():
@@ -187,6 +188,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', required=True)
     parser.add_argument('--timing', action='store_true', help='one warm-up, then three timed grating solves')
+    parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
     parser.add_argument('--geometry', default=str(GEOMETRY))
     args = parser.parse_args()
     require_checkout_import()
@@ -204,13 +207,13 @@ def main():
     reference_stairs = staircase(reference, g)
     assert not reference_stairs['silicon_columns']
 
-    ref_result, ref_timing = timed_run(reference)
+    ref_result, ref_timing = timed_run(reference, args.steps_per_launch)
     repeats = 3 if args.timing else 1
     samples = []
     if args.timing:
-        timed_run(sample)  # warm-up
+        timed_run(sample, args.steps_per_launch)  # warm-up
     for _ in range(repeats):
-        result, timing = timed_run(sample)
+        result, timing = timed_run(sample, args.steps_per_launch)
         samples.append(timing)
     r = sample.region
     record = dict(
@@ -242,7 +245,7 @@ def main():
                     host_cpu_percent_after=host_cpu_load_percent(),
                     host_load_note=('development run on a shared host: GPU utilisation before the run '
                                     f'{(gpu_before or {}).get("utilization_percent")}%, host CPU {cpu_before}%; not a timing measurement')
-                    if not args.timing else f'timing run: GPU utilisation before {(gpu_before or {}).get("utilization_percent")}%, host CPU {cpu_before}%'))
+                    if not args.timing else f'timing run: GPU utilisation before {(gpu_before or {}).get("utilization_percent")}%'+('' if cpu_before is None else f', host CPU {cpu_before}%')))
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes((json.dumps(record, indent=1, allow_nan=False) + '\n').encode('utf-8'))

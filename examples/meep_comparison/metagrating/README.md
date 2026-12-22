@@ -3,8 +3,8 @@
 A 2D beam-deflecting metagrating: two silicon ridges (n = 3.48) per 2.0 um period on a SiO2
 half-space (n = 1.444), E polarised along the ridges (Ez, out of plane), illuminated at normal
 incidence from the substrate. At 1.55 um the +1 transmitted order leaves into air at
-asin(1.55 / 2.0) = 50.805 degrees. The same `geometry.json` is run in TorchFDTD (RTX 3060, fused
-CUDA kernels) and in Meep 1.34.0 (CPU, MPI), both records are decomposed into diffraction orders
+asin(1.55 / 2.0) = 50.805 degrees. The same `geometry.json` is run in TorchFDTD (NVIDIA GH200,
+fused CUDA kernels) and in Meep 1.34.0 (CPU, MPI), both records are decomposed into diffraction orders
 by one Fourier routine in `compare.py`, and TORCWA 0.1.4.2 (rigorous coupled-wave analysis,
 Kim and Lee, Comput. Phys. Commun. 282, 108552 (2023)) supplies a third, grid-free answer.
 
@@ -106,19 +106,21 @@ FDTD-RCWA differences of up to 5.5e-3 are the shared 0.02 um staircase and Yee d
 
 ## Timing
 
-Development records only (`timing_mode: development`, one run each, shared host: host CPU
-45-62 %, GPU utilisation 9-11 % from other jobs before the runs). Grating run, 18,200 cells,
-12,000 steps:
+The TorchFDTD times are medians of three solves on one GPU of an NVIDIA GH200 node, run with
+`--timing --steps-per-launch 4` ([docs/CUDA_MULTISTEP.md](../../../docs/CUDA_MULTISTEP.md)), after
+one solve that compiles the kernels. The Meep times are a development record (`timing_mode:
+development`, one run on a shared host with 45-62 % host CPU use before the run). Grating run,
+18,200 cells, 12,000 steps:
 
 | solver | setup s | stepping s | full s |
 |---|---|---|---|
-| TorchFDTD, RTX 3060, fused CUDA kernels, CUDA graph, float32 | 0.030 | 0.260 | 0.308 |
+| TorchFDTD, NVIDIA GH200, fused CUDA kernels, 4 steps per launch, float32 | 0.014 | 0.110 | 0.132 |
 | Meep 1.34.0, 4 MPI ranks, float64 | 0.005 | 1.491 | 1.496 |
 
 The cell is 18,200 cells; kernel launch and MPI synchronisation overheads dominate at this size,
 so these numbers do not measure throughput and no throughput conclusion is drawn from them.
-The 12-rank `--timing` run (one warm-up, three timed solves) is launched by the maintainer on a
-quiet host; its samples replace the table above.
+The 12-rank `--timing` run of Meep (one warm-up, three timed solves) is launched by the maintainer
+on a quiet host; its samples replace the Meep row above.
 
 ## Running
 

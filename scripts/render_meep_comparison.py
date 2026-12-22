@@ -102,8 +102,38 @@ def timing_summary(rec):
         ratio=float(m['stepping_seconds']) / float(t['stepping_seconds']),
         ranks=int(ranks), gpu=gpu,
         t_mode=t['timing_mode'], m_mode=m['timing_mode'],
+        t_version=torchfdtd_version(rec['torchfdtd_timing']), t_launch=[s.get('steps_per_launch') for s in t['samples']],
         t_note=load_note(t), m_note=load_note(m),
         t_file=rec['torchfdtd_timing_file'], m_file=rec['meep_timing_file'])
+
+
+def torchfdtd_version(record):
+    env = record['environment']
+    return env.get('torchfdtd') or env['packages']['torchfdtd']
+
+
+def launch_text(s):
+    """The recorded time steps per kernel launch of the timed solves; records before 1.9.0 hold none."""
+    steps = sorted({n for n in s['t_launch'] if n})
+    if not steps:
+        return ''
+    return f', {" or ".join(map(str, steps))} time step{"" if steps == [1] else "s"} per kernel launch'
+
+
+def timing_note(sections):
+    """How the two times of the rows were taken. Empty while both solvers have development records only."""
+    timed = [s for s in sections if s['timing']['t_mode'] == 'timing']
+    if not timed or any(s['timing']['m_mode'] == 'timing' for s in sections):
+        return ''
+    versions = _joined(s['timing']['t_version'] for s in timed)
+    ranks = _joined(s['timing']['ranks'] for s in sections)
+    launches = {}
+    for s in timed:
+        launches.setdefault(launch_text(s['timing']), []).append(s['short'])
+    rows = '' if len(timed) == len(sections) else f' ({", ".join(s["short"] for s in timed)}; the other rows are single development runs)'
+    how = '' if set(launches) == {''} else (next(iter(launches)) if len(launches) == 1 else ''.join(f'{text} ({", ".join(names)})' for text, names in launches.items() if text))
+    return (f'the TorchFDTD times are medians of three solves with TorchFDTD {versions}{how}, without the first solve, which compiles the kernels{rows}. '
+            f'The Meep times are single development runs with {ranks} ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds')
 
 
 def mode_text(mode):
@@ -113,7 +143,7 @@ def mode_text(mode):
 def timing_table(s):
     rows = [(f'{s["cells"]:,}', f'{s["steps"]:,}',
              f'{s["t_step"]:.2f} ({s["t_full"]:.2f} full)', f'{s["m_step"]:.2f} ({s["m_full"]:.2f} full)',
-             s['ranks'], f'{s["ratio"]:.1f}', mode_text(s['t_mode']) if s['t_mode'] == s['m_mode'] else f'{mode_text(s["t_mode"])} / {mode_text(s["m_mode"])}')]
+             s['ranks'], f'{s["ratio"]:.1f}', mode_text(s['t_mode']) if s['t_mode'] == s['m_mode'] else f'TorchFDTD {s["t_version"]}{launch_text(s)}: {mode_text(s["t_mode"])}. Meep: {mode_text(s["m_mode"])}')]
     text = table(['Cells', 'Steps', f'TorchFDTD stepping (s), {s["gpu"]}', 'Meep stepping (s), CPU', 'Meep ranks', 'Ratio Meep / TorchFDTD', 'Timing mode'], rows)
     text += (f'\n\nLoad condition, TorchFDTD (`{s["t_file"]}`): {s["t_note"]}\n\n'
              f'Load condition, Meep (`{s["m_file"]}`): {s["m_note"]}')
@@ -183,7 +213,7 @@ def microring(rec):
         'and the flux quadrature on the monitor plane (TorchFDTD interpolates E and H to cell midpoints, Meep integrates over the '
         'Ez nodes with end weights); these cancel in the ratio T.',
         'No symmetry planes, no subpixel averaging, no coarse-then-fine in either solver.']
-    return dict(key='microring', title='Microring resonator', folder='microring', device=device, fixture=fixture_table(rec, extra),
+    return dict(key='microring', short='microring', title='Microring resonator', folder='microring', device=device, fixture=fixture_table(rec, extra),
                 agreement=agreement, criteria_passed=passed, criteria_total=len(cr), all_passed=bool(c['all_passed']), timing=s,
                 figure='microring.png', figure_caption='Through-port transmission of both solvers overlaid, with the difference',
                 commands=commands('microring', '', ' --ranks 4'), fairness=fairness,
@@ -237,7 +267,7 @@ def metalens_part(rec, part):
         f'{rec["torchfdtd"]["grid"]["pml_cells"]} cells in both) and the stepping precision (TorchFDTD {rec["torchfdtd"]["grid"]["precision"]}, '
         f'Meep {rec["meep"]["grid"]["precision"]}).',
         'No symmetry planes, no subpixel smoothing, no coarse-then-fine in either solver.']
-    return dict(key=key, title=f'Metalens: {title}', folder='metalens', device=device, fixture=fixture_table(rec, extra), agreement=agreement,
+    return dict(key=key, short=f'{part.upper()} metalens', title=f'Metalens: {title}', folder='metalens', device=device, fixture=fixture_table(rec, extra), agreement=agreement,
                 criteria_passed=passed, criteria_total=len(c['criteria_rows']), all_passed=bool(c['all_pass']), timing=s,
                 figure='metalens.png', figure_caption='Focal-plane profiles and on-axis intensity of both parts, both solvers overlaid',
                 commands=commands('metalens', f' --part {part}', f' --part {part} --ranks 4'), fairness=fairness,
@@ -287,7 +317,7 @@ def metagrating(rec):
         f'{rec["torchfdtd"]["grid"]["pml_cells"]} cells in both) and the stepping precision (TorchFDTD {rec["torchfdtd"]["grid"]["precision"]} '
         f'with {rec["torchfdtd"]["grid"]["dft_precision"]} DFT accumulation, Meep {rec["meep"]["grid"]["precision"]}).',
         'The RCWA record is a different method (Fourier-series geometry, no grid, no time stepping) and is held to its own, wider limit.']
-    return dict(key='metagrating', title='Metagrating with an RCWA oracle', folder='metagrating', device=device, fixture=fixture_table(rec),
+    return dict(key='metagrating', short='metagrating', title='Metagrating with an RCWA oracle', folder='metagrating', device=device, fixture=fixture_table(rec),
                 agreement=agreement + '\n\nOrder efficiencies at the design wavelength:\n\n' + efficiencies,
                 criteria_passed=passed, criteria_total=len(metrics), all_passed=bool(c['all_criteria_passed']), timing=s,
                 figure='metagrating.png', figure_caption='Diffraction-order efficiencies over the band for the three methods',
@@ -310,12 +340,14 @@ def render_doc(records):
     torch_version = records['microring']['torchfdtd']['environment']['torchfdtd']
     gpu = records['microring']['torchfdtd']['environment']['gpu']['name']
     cpu = records['microring']['meep']['environment']['cpu']
+    note = timing_note(sections)
     out = ['# Compared with Meep', '',
            'Rendered by `scripts/render_meep_comparison.py` from the records in `docs/validation/meep_comparison/`; do not edit by hand. '
            'Each example sets up one device from one geometry file and runs it in TorchFDTD '
            f'({torch_version}, {gpu}, fused CUDA kernels) and in Meep {meep_version} (MPI ranks on the {cpu}) on the same grid, time step, '
            'step count, source, monitors and staircase material sampling; the agreement criteria were declared in each example\'s '
            '`criteria.json` before the first comparison run.', '',
+           f'The agreement tables come from the version above. In the timing tables {note}.' if note else
            'Timing rows marked "development run, shared host" are single runs made while other jobs used the CPU and the GPU; they bound '
            'the solver time from above and are replaced by the maintainer\'s `--timing` rerun (one warm-up, three timed solves, Meep with '
            '12 ranks on a quiet host) once `<name>_<solver>_timing.json` records exist.', '',
@@ -362,11 +394,13 @@ def render_readme_block(records):
     torch_precision = _joined(records[stem]['torchfdtd']['grid']['precision'] for stem in records)
     meep_precision = _joined(records[stem]['meep']['grid']['precision'] for stem in records)
     ranks = _joined(s['timing']['ranks'] for s in sections)
-    if all(s['timing']['m_mode'] == 'development' for s in sections):
-        timing_note = (f'the timing rows are development runs on a shared host (Meep with {ranks} ranks) until the maintainer\'s '
+    if timing_note(sections):
+        note = timing_note(sections) + '.'
+    elif all(s['timing']['m_mode'] == 'development' for s in sections):
+        note = (f'the timing rows are development runs on a shared host (Meep with {ranks} ranks) until the maintainer\'s '
                        '`--timing` rerun on a quiet host replaces them.')
     else:
-        timing_note = f'the timing rows are the recorded `--timing` runs (Meep with {ranks} ranks); the mode of each row is given with it.'
+        note = f'the timing rows are the recorded `--timing` runs (Meep with {ranks} ranks); the mode of each row is given with it.'
     rows = []
     for s in sections:
         t = s['timing']
@@ -378,7 +412,7 @@ def render_readme_block(records):
              f'Three devices were each set up once from one geometry file and run in TorchFDTD ({gpu}, {torch_precision}, fused CUDA kernels) and in '
              f'Meep {meep_version} (CPU, {meep_precision}, MPI) on the same grid, time step, step count, source, monitors and staircase material '
              'sampling, with the agreement criteria declared before the first comparison run. Every number in the table is read from the '
-             f'records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; {timing_note}', '',
+             f'records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; {note}', '',
              table(['Device', 'Cells x steps', 'Agreement versus its criterion', 'TorchFDTD GPU stepping (s)', f'Meep CPU stepping (s), {ranks} ranks', 'Ratio'], rows), '',
              'Per-example device and fixture tables, all criteria, timing with load notes, figures, run commands and fairness limits: '
              '[docs/MEEP_COMPARISON.md](docs/MEEP_COMPARISON.md); the examples live under [examples/meep_comparison](examples/meep_comparison).',

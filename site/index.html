@@ -145,14 +145,14 @@ footer{padding-block:28px 40px; border-top:1px solid var(--rule); color:var(--mu
   <span class="label">Speed</span>
   <h2>Fused kernels make the time stepping fast.</h2>
   <div class="numbers">
-    <div class="num"><b>30–36×</b><span>faster full solve than Meep 1.34 on 4 MPI ranks</span></div>
-    <div class="num"><b>6.4–7.3×</b><span>faster full solve than FDTDX 0.6.2 on the same GPU</span></div>
-    <div class="num"><b>2.0×</b><span>faster full permittivity gradient than FDTDX's checkpointed adjoint</span></div>
+    <div class="num"><b>121 B</b><span>cell updates per second on one NVIDIA GH200, 676 million cells</span></div>
+    <div class="num"><b>3.6×</b><span>faster time stepping than TorchFDTD 1.8.2 on the same GPU</span></div>
+    <div class="num"><b>31×</b><span>faster time stepping than flaport/fdtd on the same GPU, 134 million cells</span></div>
     <div class="num"><b>2.42 B</b><span>cells with a full gradient on a 48 GiB GPU, streamed through DRAM</span></div>
   </div>
-  <p class="note">Meep and FDTDX rows: vacuum and sphere scenes at 64³ and 96³, 800 steps, RTX 3060 against Meep on an i7-12700. Conditions, hardware and raw records are in the <a href="https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CROSS_SOLVER_COMPARISON.md">cross-solver comparison</a> and the <a href="https://github.com/hyoseokp/TorchFDTD/blob/main/docs/MEASUREMENTS.md">measurement record</a>.</p>
+  <p class="note">Speeds: NVIDIA GH200 (96 GB HBM3), single precision, medians of three runs. The scenes and all numbers are in the <a href="https://github.com/hyoseokp/TorchFDTD#how-much-faster">README</a>. Comparisons with Meep, FDTDX and BeamZ are in the <a href="https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CROSS_SOLVER_COMPARISON.md">cross-solver comparison</a>, the run larger than the GPU in its <a href="https://github.com/hyoseokp/TorchFDTD/blob/main/docs/BEYOND_VRAM_FP32.md">record</a>.</p>
   <div class="how">
-    <div><h3>Fused CUDA kernels</h3><p>One launch updates the fields, the CPML and the dispersive terms of every cell, and CUDA Graphs remove the per-step launch cost. Memory traffic stays close to the minimum bytes per cell.</p></div>
+    <div><h3>Fused CUDA kernels</h3><p>One launch advances the fields and the CPML of every cell by up to four time steps and reads and writes the memory once for all of them. CUDA Graphs remove the cost of the single launches.</p></div>
     <div><h3>Reversible adjoints</h3><p>The backward pass rebuilds earlier fields by running the update in reverse, so gradients need only the boundary record instead of every time step.</p></div>
     <div><h3>Beyond GPU memory</h3><p>Streamed execution moves state between VRAM, DRAM and NVMe with measured reservations and a restart journal for runs that outgrow the card.</p></div>
   </div>

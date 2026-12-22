@@ -81,8 +81,9 @@ OMP_NUM_THREADS=1 mpirun -np 4 python examples/meep_comparison/metalens/meep_met
 python examples/meep_comparison/metalens/compare.py
 ```
 
-`--part 3d` runs Part B with the same two solver commands (4 to 6 s per solve on the shared RTX 3060; 129 to 167 s per solve for Meep with 4 ranks on the shared CPU, two solves per script).
+`--part 3d` runs Part B with the same two solver commands (about 0.6 s per solve on an NVIDIA GH200; 129 to 167 s per solve for Meep with 4 ranks on the shared CPU, two solves per script).
 Both solver scripts take `--out <path>` and `--timing` (one warm-up, then three timed lens solves; the medians go into the record).
+`--steps-per-launch 4` makes the TorchFDTD script advance four time steps per kernel launch from the first run on ([docs/CUDA_MULTISTEP.md](../../../docs/CUDA_MULTISTEP.md)); the results are the same bit for bit.
 `compare.py` reads the four records and `criteria.json`, writes `docs/validation/meep_comparison/metalens_comparison.json`, renders
 `docs/figures/meep_comparison/metalens.png` from the records, and prints the tables below. `design_2d.py` and `extract_3d.py` regenerate
 the geometry files (TorchFDTD only) and are not part of the comparison.
@@ -120,10 +121,10 @@ The tables are the output of `compare.py` (a test regenerates them from the reco
 
 | Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |
 |---|---|---|---|---|---|---|---|---|
-| TorchFDTD | NVIDIA GeForce RTX 3060 | float32 | 825600 | 5200 | 0.07 | 1.57 | 1.66 | development |
+| TorchFDTD | NVIDIA GH200 120GB | float32 | 825600 | 5200 | 0.03 | 0.14 | 0.18 | timing |
 | Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 825600 | 5200 | 0.10 | 13.29 | 13.39 | development |
 
-Stepping ratio Meep / TorchFDTD: 8.5; full-run ratio: 8.0. Load condition: development run on a shared host: other agents used the CPU and the GPU at the same time; the numbers bound the solver time from above
+Stepping ratio Meep / TorchFDTD: 94.5; full-run ratio: 73.0. Load condition: timing run: one warm-up, three timed solves, medians reported
 
 ### 3D pillar lens (Part B): agreement at 1.55 um
 
@@ -148,14 +149,15 @@ Stepping ratio Meep / TorchFDTD: 8.5; full-run ratio: 8.0. Load condition: devel
 
 | Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |
 |---|---|---|---|---|---|---|---|---|
-| TorchFDTD | NVIDIA GeForce RTX 3060 | float32 | 3430400 | 2500 | 0.31 | 6.06 | 6.59 | development |
+| TorchFDTD | NVIDIA GH200 120GB | float32 | 3430400 | 2500 | 0.07 | 0.49 | 0.63 | timing |
 | Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 3430400 | 2500 | 0.47 | 128.60 | 129.07 | development |
 
-Stepping ratio Meep / TorchFDTD: 21.2; full-run ratio: 19.6. Load condition: development run on a shared host: other agents used the CPU and the GPU at the same time; the numbers bound the solver time from above
+Stepping ratio Meep / TorchFDTD: 260.0; full-run ratio: 204.6. Load condition: timing run: one warm-up, three timed solves, medians reported
 
-Timing: both records are development runs on the shared workstation (other agents used the CPU and the GPU during the runs), one
-sample each; the maintainer's `--timing` runs with 12 Meep ranks on a quiet host replace them. Setup is object construction plus grid
-initialisation (Meep: `init_sim` and the DFT chunks), stepping is the time loop, full is both. The bare-cell run is timed separately
+Timing: the TorchFDTD records are timed on one GPU of an NVIDIA GH200 node with `--timing --steps-per-launch 4`, the Meep records are development runs on the shared
+workstation (other agents used the CPU during the runs), one sample each; the maintainer's `--timing` runs with 12 Meep ranks on a quiet
+host replace them. Setup is object construction plus grid initialisation (Meep: `init_sim` and the DFT chunks), stepping is the time
+loop, full is both. The bare-cell run is timed separately
 in the records.
 
 ## Deviations from the brief

@@ -7,7 +7,8 @@ async function open(page){
  p.structures=[];
  p.sources=[{id:'mode-source',name:'Mode pulse',enabled:true,kind:'plane',normal:'z',component:'Ex',center:[0,0,-1],size:[1,1,0],pulse:'gaussian',pulse_cycles:3,wavelength:1.55}];
  await page.addInitScript(p=>{localStorage.setItem('torchfdtd.project.v1',JSON.stringify(p));localStorage.removeItem('torchfdtd.activeJob');},p);
- await page.goto('/');await page.getByRole('button',{name:'Mode ports',exact:true}).click();
+ await page.goto('/');await expect(page.locator('#run-button')).toBeEnabled(); // the page ignores clicks until its project is loaded
+ await page.getByRole('button',{name:'Mode ports',exact:true}).click();
  const dialog=page.locator('.mode-network-dialog');await expect(dialog).toBeVisible();return dialog;
 }
 async function json(route,data){await route.fulfill({json:data});}

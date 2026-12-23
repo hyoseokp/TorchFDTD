@@ -189,7 +189,7 @@ def main():
     parser.add_argument('--out', required=True)
     parser.add_argument('--timing', action='store_true', help='one warm-up, then three timed grating solves')
     parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
-                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 8')
     parser.add_argument('--geometry', default=str(GEOMETRY))
     args = parser.parse_args()
     require_checkout_import()

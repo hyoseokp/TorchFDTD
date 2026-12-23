@@ -298,7 +298,7 @@ def test_npz_readers_never_unpickle_and_fail_closed_on_hostile_archives(tmp_path
     assert all('allow_pickle=False' in call for _, call in loads), [name for name, call in loads if 'allow_pickle=False' not in call]
     # Checkpoints are the only torch.load callers; each restores tensors and plain containers only.
     checkpoints = [(name, match.group(0)) for name, text in sources.items() for match in re.finditer(r'\btorch\.load\([^\n]*', text)]
-    assert {name for name, _ in checkpoints} == {'design_checkpoint.py', 'design_problem.py'}
+    assert {name for name, _ in checkpoints} == {'design_checkpoint.py', 'design_problem.py', 'run_state.py'}
     assert all('weights_only=True' in call for _, call in checkpoints), [name for name, call in checkpoints if 'weights_only=True' not in call]
     for pattern in ['allow_pickle=True', 'weights_only=False', 'pickle.load', 'joblib.load', 'numpy.load(']:
         assert not [name for name, text in sources.items() if pattern in text], pattern

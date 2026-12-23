@@ -1,5 +1,6 @@
 """Several time steps per CUDA launch must give the output of the per-step kernels bit for bit."""
 import gc
+import itertools
 import math
 import threading
 import weakref
@@ -12,7 +13,7 @@ import torch
 
 from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, TimeSignal, cuda_multistep
 from torchfdtd.boundaries import CURL_TERMS, YeeGrid, chosen_absorber_faces
-from torchfdtd.cuda_multistep import POLARIZATIONS, Unsupported, YeePass, material_codes, prepare_run, tile_plan
+from torchfdtd.cuda_multistep import POLARIZATIONS, TILES, Unsupported, YeePass, material_codes, prepare_run, tile_plan
 from torchfdtd.tuning import _result_digest
 from test_solver import small
 
@@ -20,17 +21,17 @@ gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable
 KINDS = {'p': 'pml', 'o': 'periodic', 'e': 'pec', 'a': 'pml'}                # a: with an absorber in place of the CPML
 
 
-@pytest.mark.parametrize('steps, shape', [(steps, shape) for shape in [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (1, 300), (9, 33)]
-                                          for steps in ((2, 3, 4) if shape[0] > 1 else (2, 3, 4, 6, 8, 12))])
+@pytest.mark.parametrize('steps, shape, interior', [(steps, shape, interior) for shape in [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (1, 300), (9, 33)]
+                                                    for interior in (TILES if shape[0] > 1 else [(1, 4)]) for steps in ((2, 3, 4) if shape[0] > 1 else (2, 3, 4, 6, 8, 12))])
 @pytest.mark.parametrize('walls', [((0, 0), (0, 0)), ((9, 8), (0, 0)), ((0, 0), (1, 1)), ((13, 12), (9, 8)), ((1, 9), (8, 1))])
 @pytest.mark.parametrize('narrow', [(True, True), (True, False), (False, False)])
-def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, walls, narrow):
+def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, interior, walls, narrow):
     walls = tuple((0, 0) if n == 1 else w for n, w in zip(shape, walls))
     periodic = tuple(w == (0, 0) for w in walls)
-    if not periodic[1]:
-        shape = shape[0], -(-shape[1]//4)*4                  # YeePass pads the runs of cells
-    layout = dict(threads=32, interior=(1, 4), frame=(64, 2)) if shape[0] == 1 else {}
-    slow, fast, regions = tile_plan(steps, shape, periodic, walls, narrow=narrow, **layout)
+    cells, shape = shape[1], (shape[0], -(-shape[1]//4)*4)   # YeePass pads the runs of cells
+    seam = periodic[1] and cells < shape[1]
+    layout = dict(interior=interior, **(dict(threads=32, frame=(64, 2)) if shape[0] == 1 else {}))
+    slow, fast, regions = tile_plan(steps, shape, periodic, walls, narrow=narrow, seam=seam, **layout)
     stored = np.zeros(shape, dtype=int)
     for axis, tiles in enumerate((slow, fast)):
         n, (low, high) = shape[axis], walls[axis]
@@ -42,6 +43,12 @@ def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, 
                 assert last-tile.end >= steps or last == n and not periodic[axis]
             assert periodic[axis] or 0 <= tile.origin and last <= n
             assert tile.wall or periodic[axis] or tile.origin >= low and last <= n-high
+    for tile in fast if seam else ():                        # a tile passes over the padding cells or stores nothing that depends on them
+        padding = [cell+turn for cell in range(cells, shape[1]) for turn in (-shape[1], 0, shape[1])]
+        if tile.wall:
+            assert all(tile.first <= cell < tile.end for cell in padding if tile.origin <= cell < tile.origin+tile.size)
+        else:
+            assert not any(tile.first-steps <= cell < tile.end+steps for cell in padding)
     for s in slow:
         for f in fast:
             stored[np.ix_(np.arange(s.first, s.end) % shape[0], np.arange(f.first, f.end) % shape[1])] += 1
@@ -98,6 +105,12 @@ def cuda_backend():
     torch.set_default_dtype(old)
 
 
+@pytest.fixture(autouse=True)
+def tiles_of_large_grids(monkeypatch):
+    """The grids of these tests are small, but their kernels are to be those of larger ones."""
+    monkeypatch.setattr(cuda_multistep, 'TINY', 0)
+
+
 def same_bits(a, b):
     """Equal bit for bit, which tells 0 and -0 apart."""
     integer = torch.int64 if a.dtype == torch.float64 else torch.int32
@@ -136,7 +149,7 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((24, 48, 48), 'oop', 'float64', 2, {}),
     ((90, 71, 1), 'pp', 'float32', 4, {}),
     ((64, 130, 1), 'oe', 'float64', 3, {'grey': True}),
-    ((40, 70, 1), 'po', 'float32', 4, {}),                   # runs of two and of one cell
+    ((40, 70, 1), 'po', 'float32', 4, {}),                   # a periodic axis with two padding cells and with one
     ((37, 71, 1), 'oo', 'float32', 3, {'chunk': 9}),
     ((40, 48, 48), 'ppp', 'float32', 4, {'pace': True, 'chunk': 13}),
     ((40, 48, 48), 'ppp', 'float32', 4, {'pace': False, 'chunk': 13}),
@@ -145,10 +158,32 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'levels': 2}),      # a material bit per component
     ((40, 48, 48), 'oop', 'float32', 3, {'levels': 2, 'chunk': 13}),
     ((24, 48, 48), 'ppp', 'float64', 2, {'levels': 2}),
-    ((90, 72, 1), 'pp', 'float32', 4, {'levels': 2}),        # and a table in 2D and where the fast axis is padded
+    ((90, 72, 1), 'pp', 'float32', 4, {'levels': 2}),        # and a table in 2D
     ((37, 47, 53), 'ppo', 'float32', 4, {'levels': 2}),
+    ((37, 47, 53), 'ppp', 'float32', 4, {'levels': 2}),      # three padding cells, below two and one, in runs of four and of two cells
+    ((37, 47, 53), 'ooe', 'float32', 3, {'levels': 2, 'chunk': 13}),
+    ((40, 48, 50), 'ope', 'float32', 4, {'levels': 2}),
+    ((40, 48, 51), 'eap', 'float32', 4, {'levels': 2}),
+    ((40, 48, 49), 'ooa', 'float32', 3, {'levels': 2}),
+    ((24, 47, 53), 'pop', 'float64', 2, {'levels': 2}),
     ((20, 24, 24), 'ooo', 'float32', 4, {}),                 # rows of six runs, which are not in one warp
+    ((30, 40, 49), 'ooo', 'float32', 4, {'levels': 2}),      # a periodic axis with three padding cells,
+    ((30, 40, 50), 'ppo', 'float32', 4, {}),                 # two, in runs of four and of two cells,
+    ((30, 40, 51), 'ppo', 'float32', 3, {'levels': 2, 'uneven': True}),          # and one
+    ((24, 40, 49), 'opo', 'float64', 2, {'grey': True}),
+    ((24, 24, 22), 'ppo', 'float32', 4, {'levels': 2}),      # in one tile that holds the whole axis
+    ((24, 24, 29), 'poo', 'float32', 4, {}),
+    ((20, 24, 31), 'ooo', 'float64', 2, {'levels': 2}),
     ((40, 48, 48), 'ppp', 'float32', 4, {'shared': 99*1024}),                    # the shared memory of a GeForce RTX 30 or 40
+    ((40, 48, 48), 'ppp', 'float32', 4, {'interior': TILES[1], 'levels': 2}),    # tiles for small grids
+    ((40, 48, 48), 'ooo', 'float32', 3, {'interior': TILES[1]}),
+    ((37, 47, 53), 'ppo', 'float32', 4, {'interior': TILES[1], 'levels': 2}),
+    ((37, 53, 47), 'eep', 'float32', 2, {'interior': TILES[1], 'grey': True}),
+    ((40, 41, 50), 'poe', 'float32', 2, {'interior': TILES[1], 'mesh': (.1, .08, .12)}),
+    ((30, 44, 49), 'ooo', 'float32', 2, {'interior': TILES[1], 'levels': 2, 'chunk': 13}),
+    ((24, 24, 24), 'poo', 'float32', 3, {'interior': TILES[1], 'pace': True}),
+    ((37, 47, 53), 'oap', 'float32', 4, {'interior': TILES[1], 'grey': True}),
+    ((30, 48, 66), 'oop', 'float32', 2, {'interior': TILES[1], 'wide': True}),
     ((40, 48, 48), 'aoo', 'float32', 4, {}),
     ((40, 48, 48), 'aop', 'float32', 4, {'levels': 2, 'chunk': 13}),
     ((40, 48, 48), 'ape', 'float32', 3, {'grey': True}),
@@ -170,7 +205,7 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'wide': True}),     # the 64-bit index of grids of 2^31/3 cells and more
     ((37, 47, 53), 'poa', 'float32', 3, {'wide': True, 'grey': True}),
     ((24, 48, 48), 'oep', 'float64', 2, {'wide': True, 'levels': 2}),
-    ((30, 48, 44), 'ppp', 'float32', 4, {'wide': True}),     # in strips of 4 cells, and below of 10 cells and of one
+    ((30, 48, 44), 'ppp', 'float32', 4, {'wide': True}),
     ((30, 40, 50), 'poo', 'float32', 4, {'wide': True}),
     ((24, 47, 53), 'opo', 'float32', 2, {'wide': True}),
     ((24, 31, 31), 'pee', 'float64', 3, {'shared': 99*1024}),          # only narrow tiles fit
@@ -181,6 +216,8 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((90, 240, 1), 'ep', 'float32', 12, {'mesh': (.1, .08, .1)}),
     ((90, 200, 1), 'po', 'float32', 10, {}),
     ((37, 71, 1), 'oo', 'float32', 8, {'chunk': 9}),
+    ((40, 133, 1), 'po', 'float32', 8, {}),
+    ((40, 258, 1), 'oo', 'float32', 12, {'grey': True}),
     ((64, 130, 1), 'pp', 'float64', 4, {}),
     ((90, 200, 1), 'pp', 'float32', 4, {'pace': True, 'chunk': 13}),
     ((90, 200, 1), 'pp', 'float32', 8, {'polarizations': (0,)}),
@@ -212,7 +249,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, 
     except Unsupported as exc:
         assert 'shared memory' in str(exc)
         pytest.skip(f'this GPU has too little shared memory: {exc}')
-    assert kernel.two == (levels == 2 and shape[2] > 1 and kernel.width == kernel.nf)
+    assert kernel.two == (levels == 2 and shape[2] > 1)
     order = (0, 3, 1, 2) if shape[2] > 1 else (0, 3, 2, 1)
     for name, field in (('E', grid.E), ('H', grid.H)):
         field.normal_(generator=random)
@@ -228,6 +265,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, 
                     if (component == axis) == (name == 'H'):
                         lower[3] = component
                         field[tuple(lower)] = 0
+        kernel.view(name).fill_(1e9)                         # nothing may read the padding cells
         kernel.fill(kernel.view(name), field.permute(*order))
     reference = FusedYeeCUDA(grid)
     plan = [steps, steps, 1, steps, steps-1, steps]          # full passes and passes of fewer steps
@@ -241,6 +279,42 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, 
         assert all(same_bits(values, cells) for values, cells in kernel.matched(kernel.view(name), field.permute(*order)))
     for banks in kernel.memory.values():
         assert torch.isfinite(banks[kernel.parity]).all()
+
+
+@gpu
+@pytest.mark.parametrize('shape, walls, precision, steps, levels', [
+    ((24, 40, 49), 'ppp', 'float32', 4, 2),
+    ((24, 40, 50), 'ppe', 'float32', 4, 2),
+    ((24, 40, 51), 'oop', 'float32', 3, 4),
+    ((24, 40, 49), 'ppo', 'float32', 4, 2),
+    ((24, 40, 50), 'opo', 'float32', 4, 4),
+    ((24, 24, 22), 'opo', 'float32', 2, 2),
+    ((24, 24, 29), 'poo', 'float64', 2, 2),
+    ((40, 130, 1), 'pp', 'float32', 8, 4),
+    ((40, 131, 1), 'po', 'float32', 8, 2),
+])
+def test_cells_of_the_padding_stay_zero(cuda_backend, shape, walls, precision, steps, levels):
+    """The field checks read all CPML memory, also that of these cells."""
+    cuda_backend(precision)
+    grid = YeeGrid(region_of(shape, walls, precision, 6))
+    random = torch.Generator().manual_seed(5)
+    values = torch.rand((3, *grid.E.shape), dtype=grid.E.dtype, generator=random).to(grid.E.device)
+    grid.inverse_permittivity.copy_(.2+.8*((levels-1)*values[0]).round()/(levels-1))
+    kernel = YeePass(grid, steps).allocate(codes=material_codes(grid.inverse_permittivity))
+    order = (0, 3, 1, 2) if shape[2] > 1 else (0, 3, 2, 1)
+    for name, field in zip('EH', values[1:]):
+        kernel.fill(kernel.view(name), field.permute(*order))
+    for count in (steps, steps, 1, steps):
+        kernel.launch(count)
+    for name in 'EH':
+        cells = kernel.view(name).clone()
+        assert cells.any()
+        kernel.fill(cells, torch.zeros_like(grid.E).permute(*order))
+        assert not cells.any()
+    for axis, banks in kernel.memory.items():
+        if axis != kernel.fast:
+            cells = banks[kernel.parity].reshape(-1, kernel.width, 4 if shape[2] > 1 else 2)          # in 2D one polarization after the other
+            assert cells.any() and not cells[:, kernel.nf:].any()
 
 
 def scene(dimension='3d', precision='float32', walls='ppp', *, source='point', **region):
@@ -320,7 +394,8 @@ def assert_same(project, steps, *, expected=None, **options):
     reference = Simulation(project).run(steps_per_launch=1, **options)
     result = Simulation(project).run(steps_per_launch=steps, **options)
     assert reference.summary['steps_per_launch'] == 1
-    assert result.summary['steps_per_launch'] == (expected or (steps if steps != 'auto' else 6 if project.region.dimension == '2d' else 4))
+    taken = result.summary['steps_per_launch']
+    assert taken == (expected or steps) or expected is None and steps == 'auto' and 1 < taken <= 4
     assert _result_digest(result) == _result_digest(reference)
     for key in ('diagnostics', 'field_peak', 'steps', 'termination_reason'):
         assert result.summary[key] == reference.summary[key]
@@ -350,16 +425,22 @@ def assert_same_monitors(a, b):
     (4, lambda: planes(scene(walls='aop'))),
     (2, lambda: planes(scene(walls='pao', precision='float64'))),
     (4, lambda: scene(walls='aoo', source='+')),
+    (4, lambda: planes(scene(walls='poo', source='+', size=(4, 4, 5.3)))),       # a source and a plane across the seam of a periodic axis
     (3, lambda: planes(scene(walls='pea', **uneven(40, 41, 42)))),
     (4, lambda: one_sided('x')),
     (4, lambda: one_sided('y', walls='opp')),
     (4, lambda: one_sided('z')),
     (3, lambda: one_sided('x', dimension='2d')),
 ])
-def test_runs_are_bitwise_equal(steps, project):
+def test_runs_are_bitwise_equal(monkeypatch, steps, project):
     pytest.importorskip('cupy')
-    result = assert_same(project(), steps)
+    project = project()
+    result = assert_same(project, steps)
     assert result.summary['cuda_graph_replays'] < result.summary['steps']
+    if project.region.dimension == '3d' and project.region.precision == 'float32':
+        monkeypatch.setattr(cuda_multistep, 'TINY', math.inf)
+        monkeypatch.setattr(cuda_multistep, 'TILES', TILES[1:])
+        assert_same(project, steps)
 
 
 @gpu
@@ -367,6 +448,7 @@ def test_runs_are_bitwise_equal(steps, project):
     (6, lambda: planes(scene('2d'))),
     (8, lambda: planes(scene('2d', walls='oo'), time_downsample=3)),
     (8, lambda: planes(scene('2d', walls='po', source='-', size=(6.4, 25.6, 4)))),
+    (8, lambda: planes(scene('2d', walls='po', source='+', size=(6.4, 25.7, 4)))),
     (7, lambda: planes(scene('2d', walls='pe', size=(12.8, 12.8, 4)))),
     (8, lambda: planes(scene('2d', walls='pp', size=(12.8, 12.8, 4)), time_downsample=8)),
     (4, lambda: planes(scene('2d', precision='float64'))),
@@ -474,7 +556,7 @@ def test_long_blocks_of_a_narrow_grid_keep_their_samples(monkeypatch):
 
 
 @gpu
-def test_planes_of_many_sizes_share_their_boxes(monkeypatch):
+def test_planes_of_many_sizes_share_a_stack(monkeypatch):
     pytest.importorskip('cupy')
     project, made = scene(walls='oop'), []
     for j in range(21):
@@ -483,7 +565,7 @@ def test_planes_of_many_sizes_share_their_boxes(monkeypatch):
     start = cuda_multistep.PlaneSpectra.__init__
     monkeypatch.setattr(cuda_multistep.PlaneSpectra, '__init__', lambda self, monitors: (start(self, monitors), made.append(self)) and None)
     assert_same(project, 4)
-    assert [(spectra.every, len(spectra.monitors), len(spectra.boxes)) for spectra in made] == [(1, 11, 4), (2, 10, 4)]
+    assert [(spectra.every, len(spectra.monitors), len(spectra.stacks)) for spectra in made] == [(1, 11, 1), (2, 10, 1)]
 
 
 @gpu
@@ -507,7 +589,7 @@ def test_smaller_rings_give_the_same_spectra(monkeypatch):
 
 @gpu
 @pytest.mark.parametrize('graph', [True, False])
-@pytest.mark.parametrize('steps, every, walls, precision', [(4, 4, 'oop', 'float32'), (4, 8, 'ppp', 'float32'), (3, 6, 'opo', 'float32'), (2, 2, 'poo', 'float64')])
+@pytest.mark.parametrize('steps, every, walls, precision', [(4, 4, 'oop', 'float32'), (4, 8, 'ppp', 'float32'), (3, 6, 'opo', 'float32'), (2, 2, 'ooo', 'float64')])
 def test_samples_of_last_steps_are_copied_after_the_pass(monkeypatch, steps, every, walls, precision, graph):
     """Planes that only sample the last steps of passes leave the kernel of the passes alone."""
     pytest.importorskip('cupy')
@@ -672,7 +754,7 @@ def test_unsupported_scenes_keep_the_per_step_kernels(monkeypatch):
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
     monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: math.inf)
     project = scene('2d')
-    assert Simulation(project).run().summary['steps_per_launch'] == 6
+    assert Simulation(project).run().summary['steps_per_launch'] == 4
     for reason, change in (
             ('Bloch fields', lambda p: (setattr(p.region, 'cuda_kernel', 'torch'), setattr(p.region.boundaries.y_min, 'kind', 'bloch'),
                                         setattr(p.region.boundaries.y_max, 'kind', 'bloch'), setattr(p.region, 'bloch_phase', (0, .3, 0)))),
@@ -705,11 +787,11 @@ def test_automatic_choice_counts_equal_runs(monkeypatch):
     first = Simulation(project).run()
     assert first.summary['steps_per_launch'] == 1
     elapsed, = cuda_multistep._elapsed.values()
-    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 2.5*elapsed/2/12)      # repaid by three runs
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 2.5*elapsed/2/8)       # repaid by three runs
     moved = project.model_copy(deep=True)
     moved.sources[0].center = (-.7, .2, 0)
     results = [first, Simulation(project).run(), Simulation(moved).run(), Simulation(project).run()]
-    assert [result.summary['steps_per_launch'] for result in results] == [1, 1, 1, 6] and trials == [1]
+    assert [result.summary['steps_per_launch'] for result in results] == [1, 1, 1, 4] and trials == [1]
     # Grids whose per-step kernels are faster keep them, without another trial.
     monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: trials.append(1) or 0.)
     results += [Simulation(project).run() for _ in range(2)]
@@ -726,7 +808,7 @@ def test_trial_passes_leave_no_trace(monkeypatch, project):
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
     project = project()
     assert_same(project, 4)
-    (_, count), = cuda_multistep._blocks
+    (_, count, _), = cuda_multistep._blocks
     assert count == 4
     # The automatic choice also times the per-step kernels on the arrays of the run.
     cuda_multistep._blocks.clear()
@@ -737,6 +819,37 @@ def test_trial_passes_leave_no_trace(monkeypatch, project):
     cuda_multistep._blocks.clear()
     assert_same(project, 'auto', expected=1)
     assert len(measured) == 2 and all(0 < seconds < 1 for seconds in measured)
+
+
+@gpu
+def test_trial_passes_hold_for_equal_tiles(monkeypatch):
+    """Sources and monitors take shared memory, which can change the tiles of a grid, and other tiles have other block lengths."""
+    pytest.importorskip('cupy')
+    kernels, init = [], YeePass.__init__
+
+    def init_(self, *args, **options):
+        init(self, *args, **options, pace=True, narrow=(True, True) if kernels else None)
+        kernels.append(self)
+    monkeypatch.setattr(cuda_multistep, '_blocks', {})
+    monkeypatch.setattr(YeePass, '__init__', init_)
+    project = scene(walls='pee', steps=1000)
+    for _ in range(2):
+        assert_same(project, 4)
+    a, b = kernels
+    assert a.tiles < b.tiles and len(cuda_multistep._blocks) == 2
+    assert all(k.fixed['progress'].numel() >= k.chunks*(k.tiles+2*len(k.fast_tiles)) for k in kernels)
+
+
+@gpu
+def test_small_grids_take_the_steps_and_tiles_of_least_effort(cuda_backend, monkeypatch):
+    """The fastest or nearly the fastest of them on a GH200, which has 132 multiprocessors."""
+    cuda_backend('float32')
+    monkeypatch.setattr(YeePass, 'running', property(lambda kernel: 132, lambda kernel, value: None), raising=False)
+    large, small = TILES
+    for shape, walls, best in (((48, 48, 48), 'ppp', (2, small)), ((128, 32, 32), 'poo', (2, small)), ((50, 50, 200), 'oop', (3, large)), ((128, 128, 128), 'ppp', (3, large)),
+                               ((192, 192, 192), 'ppp', (4, large)), ((256, 64, 64), 'poo', (4, large))):
+        grid = YeeGrid(region_of(shape, walls, pml=8))
+        assert best == min(itertools.product((4, 3, 2), TILES), key=lambda plan: YeePass(grid, plan[0], interior=plan[1], shared=227*1024).effort())
 
 
 @gpu
@@ -758,9 +871,9 @@ def test_runs_release_their_memory(monkeypatch):
     gc.disable()
     try:
         held = torch.cuda.memory_allocated()
-        for steps, seconds, expected in ((3, None, 3), ('auto', math.inf, 3), ('auto', 0., 1)):
+        for steps, seconds, expected in ((3, None, {3}), ('auto', math.inf, {2, 3}), ('auto', 0., {1})):
             monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: seconds)
-            assert Simulation(odd).run(steps_per_launch=steps).summary['steps_per_launch'] == expected
+            assert Simulation(odd).run(steps_per_launch=steps).summary['steps_per_launch'] in expected
             assert torch.cuda.memory_allocated() <= held+2**20
         with pytest.raises(ValueError, match='four steps'):
             Simulation(odd).run(steps_per_launch=4)

@@ -330,7 +330,9 @@ def test_reflection_of_a_layer_follows_from_its_loss():
         decay = np.geomspace(1e-3, 1, 50)
         below = (2/layer[2]*np.sin(.085))**2+4*np.sinh(decay/2)**2
         assert max(np.imag(r).max() for r in reflection(layer, np.full(50, .17), below)) < 0
-    assert max(np.imag(r).max() for r in reflection(lower_layer(48), np.full(50, .17), below)) > .01
+    cpml = lower_layer(48)
+    assert max(np.abs(r[0])**2 for r in reflection(cpml, np.array([.17]), np.zeros(1))) < 1e-12
+    assert max(np.imag(r).max() for r in reflection(cpml, np.full(50, .17), below)) > .01
 
 
 # ----------------------------------------------------------------------------------------------- refusals and warnings

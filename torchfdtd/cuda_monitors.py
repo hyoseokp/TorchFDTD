@@ -12,16 +12,16 @@ import torch
 from .cuda_kernels import _compile
 
 
-def plane_blocks(sizes, least=512):
-    """Work of a launch in blocks of 256 samples: rows (monitor, first sample, first frequency, end of the frequencies).
+def plane_blocks(sizes, least=512, each=256):
+    """Work of a launch in blocks of `each` samples: rows (monitor, first sample, first frequency, end of the frequencies).
 
     A thread adds its sample to one frequency after the other. Where the samples make few blocks, the frequencies are
     divided too, so that the blocks fill the device. sizes: (monitor, samples, frequencies) of every plane."""
-    blocks = sum(-(-samples//256) for _, samples, _ in sizes)
+    blocks = sum(-(-samples//each) for _, samples, _ in sizes)
     rows = []
     for monitor, samples, frequencies in sizes:
         part = max(16, -(-frequencies*blocks//least))
-        rows += [(monitor, sample, f, min(f+part, frequencies)) for sample in range(0, samples, 256) for f in range(0, frequencies, part)]
+        rows += [(monitor, sample, f, min(f+part, frequencies)) for sample in range(0, samples, each) for f in range(0, frequencies, part)]
     return rows
 
 

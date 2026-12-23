@@ -184,7 +184,7 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
         if stepper is None:
             return '__device__ __forceinline__ long long place(long long i) { return i; }\n__device__ __forceinline__ long long coded(long long at) { return at; }'
         k = stepper.kernel
-        kind = 'unsigned int' if 3*k.shape[0]*k.plane < 2**32 else 'long long'
+        kind = 'unsigned int' if 3*k.cells < 2**32 else 'long long'
         slow, fast = 'yz' if k.slow == 1 else 'zy'
         return (f'__device__ __forceinline__ long long place(long long element) {{ const {kind} i = ({kind})element, cell = i/3, '
                 f'column = cell/{k.shape[2]}, z = cell-column*{k.shape[2]}, x = column/{k.shape[1]}, y = column-x*{k.shape[1]}; '

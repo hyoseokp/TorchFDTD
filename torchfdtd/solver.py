@@ -870,8 +870,8 @@ class Simulation:
         run is long enough to repay compiling the kernel.
         checkpoint: a file, or a RunState in host memory, for the state of an unfinished resident run. It is written
         when the run is cancelled, every checkpoint_interval steps, and once stop_after seconds have passed since the
-        call. The run then returns what it has recorded, with the termination reason 'paused'. The same call continues
-        from the state, and the result is that of an uninterrupted run bit for bit.
+        call. After stop_after the run returns what it has recorded, with the termination reason 'paused'. The same
+        call continues from the state, and the result is that of an uninterrupted run bit for bit.
         """
         from .cuda_multistep import validate_steps
         validate_steps(steps_per_launch)

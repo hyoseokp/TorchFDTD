@@ -185,9 +185,12 @@ def test_the_32_bit_field_index_bound_holds_without_a_cell_limit(monkeypatch):
     region = Region(**settings, execution_mode='resident', backend='cuda')
     with pytest.raises(ValueError, match='3 x cells below'):
         region.require_resident()
-    with pytest.raises(ValueError, match='limited to cells below 2\\*\\*31 .* which 2,148,000,000 cells reach'):
+    with pytest.raises(ValueError, match='limited to cells below 2\\*\\*31 .* which 2,160,000,000 cells reach with z filled up to 2160'):
         Region(**{**settings, 'size': (100., 100., 214.8)}, execution_mode='resident', backend='cuda')
-    for change in ({'cuda_kernel': 'torch'}, {'size': (129., 129., 129.)}):         # 1290 cells along the last axis are filled up to 1292
+    with pytest.raises(ValueError, match='which 2,352,000,000 cells reach with z filled up to 48'):                 # one or two strips along z
+        Region(**{**settings, 'size': (700., 700., 2.4)}, execution_mode='resident', backend='cuda')
+    Region(**{**settings, 'size': (660., 660., 2.4)}, execution_mode='resident', backend='cuda')
+    for change in ({'cuda_kernel': 'torch'}, {'size': (129., 129., 129.)}):         # 1290 cells along the last axis are filled up to 1296
         with pytest.raises(ValueError, match='signed 32-bit'):
             Region(**{**settings, **change}, execution_mode='resident', backend='cuda')
     region = Region(**settings)

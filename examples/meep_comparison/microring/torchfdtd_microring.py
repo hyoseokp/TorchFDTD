@@ -211,7 +211,7 @@ def main():
     parser.add_argument('--out', default=str(DEFAULT_OUT))
     parser.add_argument('--timing', action='store_true', help='one warm-up ring solve, then three timed ring solves')
     parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
-                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 8')
     args = parser.parse_args()
     geometry_path = Path(args.geometry)
     g = json.loads(geometry_path.read_text(encoding='utf-8'))

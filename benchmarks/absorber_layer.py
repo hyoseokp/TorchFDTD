@@ -34,7 +34,7 @@ def lower_layer(layers, **face):
     for half in (False, True):
         for part in grid.cpml.get((half, 1, component), []):
             if part['side'] == 0:
-                start = part['slice'][1].start
+                start = part['slice'][1].start+(not half)       # the backward derivative starts at node 1
                 values = np.asarray(part['profile']).reshape(3, -1).T
                 rows[int(half), start:start+len(values)] = values
     return [np.asarray(values)[:layers+4] for values in loss], rows, float(grid.courant_number)

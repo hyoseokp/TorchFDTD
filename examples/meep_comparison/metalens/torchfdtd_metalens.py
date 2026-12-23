@@ -260,7 +260,7 @@ def main():
     parser.add_argument('--out', default=None)
     parser.add_argument('--timing', action='store_true', help='one warm-up, then three timed lens solves; medians are reported')
     parser.add_argument('--steps-per-launch', default='auto', type=lambda v: v if v == 'auto' else int(v),
-                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4')
+                        help='time steps per CUDA kernel launch (docs/CUDA_MULTISTEP.md): auto, or 1 to 4, in 2D to 8')
     parser.add_argument('--backend', choices=('cuda', 'cpu'), default='cuda')
     args = parser.parse_args()
     require_checkout_import()

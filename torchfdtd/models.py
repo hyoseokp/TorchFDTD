@@ -346,14 +346,15 @@ class Region(Model):
         if refusal:
             return refusal
         cells = math.prod(self.shape)
-        nz = self.shape[2]
+        count, nz = (6 if self.complex_fields else 3)*cells, self.shape[2]
         several_steps &= nz > 1 and self.backend != 'cpu' and self.cuda_kernel != 'torch' and self.interface_method == 'staircase' and not self.complex_fields
-        if several_steps:
-            cells = cells//nz*(-(-nz//4)*4)                   # their kernel fills up the last axis
-        if (1 if several_steps else 6 if self.complex_fields else 3)*cells >= RESIDENT_INDEX_LIMIT:
+        if several_steps and count >= RESIDENT_INDEX_LIMIT:   # their kernel counts strips of 16 cells along z, and at least three
+            filled = max(48, -(-nz//16)*16)
+            count = cells = cells//nz*filled
+        if count >= RESIDENT_INDEX_LIMIT:
             # Applied to every resident path, although only the fused CUDA kernels and the subpixel operator need it.
             return (f'Resident execution is limited to {"" if several_steps else "3 x "}cells below 2**31 (the signed 32-bit field index of the fused '
-                    f'CUDA kernels), which {cells:,} {"complex " if self.complex_fields else ""}cells reach')
+                    f'CUDA kernels), which {cells:,} {"complex " if self.complex_fields else ""}cells reach{f" with z filled up to {filled}" if several_steps else ""}')
         return None
 
     def require_resident(self, several_steps=False):

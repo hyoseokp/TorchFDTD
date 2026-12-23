@@ -408,6 +408,10 @@ def test_a_sheet_extended_through_an_absorber_face_is_refused():
     crossing_y = extended_sheet_project(crossing='y')
     assert absorber_faces(crossing_y) == ((1, 0), (1, 1))
     assert Simulation(crossing_y).run().summary['absorber_faces'] == ['y_min', 'y_max']
+    # On faces chosen one by one the advice is another: no pml_dispersion would bring their CPML back.
+    crossing_y.region.boundaries.x_min.absorber = True
+    with pytest.raises(ValueError, match='absorber face x_min.* or keep the CPML on that face'):
+        Simulation(crossing_y).run()
 
 
 def test_tiled_admission_refuses_extended_sheets_across_tile_absorbers_and_notes_the_faces():
@@ -425,6 +429,11 @@ def test_tiled_admission_refuses_extended_sheets_across_tile_absorbers_and_notes
         out[through] = _tiled_candidate(Project.model_validate(p.model_dump()), 'cpu', health)
     assert not out[True]['admitted'] and 'extend_through_pml crosses the absorber face' in out[True]['reason']
     assert out[False]['admitted'] and any('absorber faces' in note for note in out[False]['notes'])
+    p = small_row(through_pml=False)                          # no dispersive medium: every tile has the absorber of the device, by choice
+    p.region.boundaries.y_min.absorber = p.region.boundaries.y_max.absorber = True
+    p.region.tiling = p.region.tiling.model_copy(update=dict(size_um=1.5, overlap_um=.5))
+    chosen = _tiled_candidate(Project.model_validate(p.model_dump()), 'cpu', health)
+    assert chosen['admitted'] and not any('absorber faces' in note for note in chosen['notes'])
 
 
 def test_run_tiled_checks_every_tile_first_and_admission_takes_the_largest_estimate(monkeypatch):

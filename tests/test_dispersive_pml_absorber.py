@@ -246,6 +246,84 @@ def test_default_ade_keeps_the_cpml_update_and_kernel_text():
     assert texts['absorber'].count('(1-s)/(1+s)') == 6
 
 
+# ----------------------------------------------------------------------------------------------- faces chosen by the user
+def with_absorber_faces(p, faces):
+    p = p.model_copy(deep=True)
+    for axis, side in faces:
+        p.region.boundaries.pair(axis)[side].absorber = True
+    return Project.model_validate(p.model_dump())
+
+
+def test_a_face_without_an_absorber_is_saved_as_before_the_field_existed():
+    p = slab_project()
+    chosen = with_absorber_faces(p, [(1, 1)])
+    assert 'absorber' not in BoundaryFace().model_dump() and p.model_dump_json().count('"absorber"') == 1      # the pml_dispersion
+    assert Project.model_validate_json(chosen.model_dump_json()) == chosen and chosen.region.boundaries.y_max.absorber
+    assert resolve_plan(chosen).plan_hash != resolve_plan(with_absorber_faces(chosen, [(0, 0)])).plan_hash
+    with pytest.raises(ValueError, match='requires kind="pml"'):
+        BoundaryFace(kind='periodic', absorber=True)
+
+
+def test_chosen_faces_are_those_of_the_dispersive_mode():
+    p = slab_project()
+    chosen = with_absorber_faces(slab_project('ade'), absorber_faces(p))
+    assert absorber_faces(chosen) == absorber_faces(p) == ((0, 1), (1, 0), (1, 1))
+    assert absorber_faces(with_absorber_faces(p, [(0, 0)])) == ((0, 0), (0, 1), (1, 0), (1, 1))
+    result, reference = Simulation(chosen).run(), Simulation(p).run()
+    assert result.summary['absorber_faces'] == reference.summary['absorber_faces'] == ['x_max', 'y_min', 'y_max']
+    np.testing.assert_array_equal(result.signals, reference.signals)
+    np.testing.assert_array_equal(result.electric, reference.electric)
+    # Its slab ends in no CPML layer, about which the default mode warns.
+    assert any('PML' in w for w in stability_warnings(slab_project('ade'))) and not any('PML' in w for w in stability_warnings(chosen))
+
+
+def test_a_dielectric_run_with_chosen_faces_decays_and_other_paths_refuse_it():
+    from torchfdtd import DifferentiableSimulation, StreamedSimulation, StreamedAdjointOptions
+    from torchfdtd.differentiable import _System
+    from torchfdtd.open_mode_operators import prepare_open_mode_operators
+    p = slab_project('ade', material=Material(name='sin', index=2.), steps=600)
+    p = with_absorber_faces(p, [(0, 0), (0, 1), (1, 0), (1, 1)])
+    p.region.run_control.check_interval = 20
+    result = Simulation(p).run()
+    norms = [record['state_norm'] for record in result.summary['diagnostics']]
+    assert norms[-1] < 1e-3*max(norms)
+    threed = with_absorber_faces(slab_project('ade', dimension='3d', precision='float32'), [(2, 0)])
+    for build in (lambda: DifferentiableSimulation(p), lambda: StreamedSimulation(p, StreamedAdjointOptions(device='cpu')),
+                  lambda: _System(p, torch.ones(p.region.shape, dtype=torch.float64)), lambda: BoundaryDescription(p.region),
+                  lambda: prepare_open_mode_operators(threed.region, normal='x', wavelength_um=1.55)):
+        with pytest.raises(ValueError, match='Absorber faces are implemented by the resident Yee Simulation and run_tensor_batch only'):
+            build()
+
+
+def test_a_guided_mode_beside_the_layers_grows_with_the_cpml_and_not_with_the_absorber():
+    """Largest factor per step of the fields around a lossless slab of index 3.5, 6 cells from layers of 6 cells."""
+    torch.set_num_threads(2)
+
+    def factor(**face):
+        side, bloch = BoundaryFace(layers=6, **face), BoundaryFace(kind='bloch')
+        r = Region(dimension='2d', size=(.5, 2.8, .1), mesh=.1, steps=10, precision='float64', backend='cpu', material_sampling='yee', bloch_phase=(.6, 0, 0),
+                   boundaries=Boundaries(x_min=bloch, x_max=bloch, y_min=side, y_max=side))
+        return spectral_radius(Project(region=r, materials=[Material(name='void', index=1), Material(name='slab', index=3.5)],
+                                       structures=[Structure(size=(10, .4, 1), material='slab')], monitors=[Monitor()],
+                                       sources=[Source(kind='point', component='Ez', wavelength=1., pulse_cycles=2)]))
+    assert factor()-1 > 5e-4 and factor(alpha=.3, sigma_scale=2)-1 > 1e-5
+    assert factor(absorber=True)-1 < 1e-12 and factor(absorber=True, sigma_scale=.3)-1 < 1e-12
+
+
+def test_reflection_of_a_layer_follows_from_its_loss():
+    """At normal incidence about exp(-4 tau) of the power returns from a layer that damps the field by exp(-tau). It never supplies energy."""
+    from benchmarks.absorber_layer import lower_layer, reflection
+    for layers, scale, power in ((48, .3, 3), (24, .4, 2), (48, .2, 3)):
+        layer = lower_layer(layers, absorber=True, sigma_scale=scale, polynomial=power)
+        tau = 40*scale*layers/((layers+1)*(power+1))
+        for r in reflection(layer, np.array([.17]), np.zeros(1)):
+            assert .8 < np.abs(r[0])**2/np.exp(-4*tau) < 1.2
+        decay = np.geomspace(1e-3, 1, 50)
+        below = (2/layer[2]*np.sin(.085))**2+4*np.sinh(decay/2)**2
+        assert max(np.imag(r).max() for r in reflection(layer, np.full(50, .17), below)) < 0
+    assert max(np.imag(r).max() for r in reflection(lower_layer(48), np.full(50, .17), below)) > .01
+
+
 # ----------------------------------------------------------------------------------------------- refusals and warnings
 def test_paths_without_the_absorber_refuse_it_only_where_it_changes_the_run():
     from torchfdtd import DifferentiableSimulation, StreamedSimulation, StreamedAdjointOptions, DifferentiablePlaneSimulation

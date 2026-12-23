@@ -419,9 +419,10 @@ def _boundary_plan(region, absorber_faces=(), reference_epsilon=None):
 
 def _absorber_references(project):
     """Real permittivity each active dispersive material's absorber loss is matched to (materials.configure_materials)."""
+    from .boundaries import chosen_absorber_faces
     from .materials import absorber_reference_epsilon, frozen_pml_frequency_hz
     r = project.region
-    if r.pml_dispersion != 'absorber':
+    if r.pml_dispersion != 'absorber' and not chosen_absorber_faces(r):
         return {}
     active = {s.material for s in project.structures if s.enabled}
     reference_hz = frozen_pml_frequency_hz(project)

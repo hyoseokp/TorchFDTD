@@ -24,8 +24,8 @@ def endpoint_cpml_options(region):
     strengths={f.sigma_scale for _,_,f in active}
     if len(depths)!=1 or len(strengths)!=1:
         raise ValueError('PMC endpoint CPML requires equal resolved layers and sigma_scale on all PML faces.')
-    if any(f.kappa!=1 or f.alpha!=0 or f.polynomial!=3 or f.alpha_polynomial!=0 for _,_,f in active):
-        raise ValueError('PMC endpoint CPML requires kappa=1, alpha=0, polynomial=3 and alpha_polynomial=0. Set alpha explicitly to zero.')
+    if any(f.absorber or f.kappa!=1 or f.alpha!=0 or f.polynomial!=3 or f.alpha_polynomial!=0 for _,_,f in active):
+        raise ValueError('PMC endpoint CPML requires kappa=1, alpha=0, polynomial=3, alpha_polynomial=0 and no absorber faces. Set alpha explicitly to zero.')
     layers=next(iter(depths));strength=next(iter(strengths));background=region.background_index**2
     exponent=-20*strength*layers*math.sqrt(background)/(layers+1)
     reflection=math.exp(exponent)

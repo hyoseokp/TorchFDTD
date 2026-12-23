@@ -217,3 +217,42 @@ Recorded, not judged:
 - **Oblique vacuum**, through the dilute fill: 7.5e-3 at 30 deg and 0.17 at 60 deg, against 1.1e-14 and 8.6e-9 for the CPML.
 
 `'absorber'` is therefore a stability fix, not a better absorber. Prefer ending dispersive structures before the PML. When they must cross it, as SiN pillars cross the lateral faces of a metalens tile, `'absorber'` keeps the run finite. Only the crossed faces change, so the other faces keep the CPML. Give the crossed faces more depth, and expect reflections of order 1e-2 from waves that reach them obliquely or along a transverse interface. A source sheet must then end at the interior of those faces rather than extend through them.
+
+## Absorber faces for long runs
+
+`BoundaryFace(absorber=True)` puts the [absorber](#the-absorber) on a face by choice, whatever the media:
+
+```python
+face = BoundaryFace(layers=48, absorber=True, sigma_scale=0.3)
+project.region.boundaries.z_min = project.region.boundaries.z_max = face
+```
+
+It is meant for runs of very many steps in which a field stays near the layer. The CPML takes up waves that travel into it far better than the absorber does. A wave that only decays towards the layer, such as the tail of a guided mode or a diffraction order below cutoff, can get more energy back from the stretch than it brings, and a mode without loss of its own then grows with every step. A layer that only has loss never returns energy.
+
+The smallest example is a slab of index 3.5, 4 cells thick and 6 cells away from layers of 6 cells on both sides. The largest factor by which its fields can grow per step is
+
+| Layers | Largest factor per step - 1 |
+| --- | ---: |
+| CPML, default profile | 9.0e-4 |
+| CPML, `alpha=0.3`, `sigma_scale=2` | 4.0e-5 |
+| Absorber | below 1e-13 |
+
+The next table shows the price. It lists the reflected power for a wavelength of 20 cells at angles to the face normal, the mean over directions with evenly spread transverse wave vectors (such as the diffraction orders of a large period), and the feedback. The feedback is the power that returns from the layer for a wave that decays towards it, in units of its decay constant times |E|² at the layer, at its largest within 20% of the frequency. Positive values are energy that the layer supplies.
+
+| Layer | 0° | 45° | 60° | 75° | Mean | Largest feedback |
+|---|---:|---:|---:|---:|---:|---:|
+| CPML, 48 cells | 5.0e-9 | 2.0e-7 | 1.2e-6 | 2.2e-4 | 1.1e-3 | 0.27 |
+| CPML, 48 cells, `alpha=0.3`, `sigma_scale=2` | 1.5e-8 | 4.3e-8 | 1.4e-6 | 6.6e-4 | 2.2e-3 | 0.11 |
+| Absorber, 24 cells, `sigma_scale=0.31` | 6.1e-6 | 4.3e-3 | 4.1e-2 | 0.24 | 5.2e-2 | -9.5e-6 |
+| Absorber, 48 cells, `sigma_scale=0.31` | 5.8e-6 | 5.5e-6 | 9.1e-4 | 7.6e-2 | 1.9e-2 | -5.9e-7 |
+| Absorber, 48 cells, `sigma_scale=1` | 4.1e-15 | 1.4e-4 | 8.5e-3 | 0.14 | 3.0e-2 | -1.9e-6 |
+| Absorber, 96 cells, `sigma_scale=0.30` | 5.7e-6 | 9.5e-8 | 2.4e-8 | 3.4e-3 | 6.4e-3 | -3.7e-8 |
+
+At normal incidence in vacuum the field falls by exp(-τ) on its way to the wall, with τ = 40 · `sigma_scale` · L / ((L + 1)(`polynomial` + 1)) for L layers, and about exp(-4τ) of the power returns. `sigma_scale=0.3` gives τ = 3 for the default `polynomial=3`. A stronger loss starts more abruptly and reflects more at oblique incidence, a deeper layer less.
+
+`kappa` and `alpha` of such a face must keep their defaults. The faces need `pml` as their kind, staircase interfaces, and no PMC or symmetric face elsewhere. `Simulation` and `run_tensor_batch` implement them, and the other solvers refuse them. On CUDA, runs with absorber faces along one axis advance several steps per launch ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)). They take less time and memory than with a CPML there, because the layer has no memory variables.
+
+```bash
+python -m benchmarks.absorber_layer --layers 48 --cells 20
+python -m pytest tests/test_dispersive_pml_absorber.py -k "guided or reflection_of_a_layer"
+```

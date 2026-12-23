@@ -191,12 +191,12 @@ FUSED_ADE_REALS = (8, 42)
 FUSED_FIXED_BYTES = 64*2**20       # CUDA graph pools, diagnostics tables, allocator rounding
 
 
-def fused_resident_bytes(region, cells, poles):
-    """Device bytes of a fused resident run before monitors, TFSF and subpixel terms."""
+def fused_resident_bytes(region, cells, poles, faces=()):
+    """Device bytes of a fused resident run before monitors, TFSF and subpixel terms. faces: its absorber faces."""
     from .boundaries import BoundaryDescription
     real = 8 if region.precision == 'float64' else 4
     samples = 3 if region.material_sampling == 'yee' else 1
-    psi = sum(math.prod(s['shape']) for segments in BoundaryDescription(region).cpml.values() for s in segments)
+    psi = sum(math.prod(s['shape']) for segments in BoundaryDescription(region, faces).cpml.values() for s in segments)
     ade = cells*(8*samples+real*(FUSED_ADE_REALS[0]+FUSED_ADE_REALS[1]*poles)) if poles else 0
     return real*((FUSED_CELL_REALS+samples)*cells+psi)+ade+FUSED_FIXED_BYTES
 
@@ -439,16 +439,16 @@ def estimate(p: Project, *, endpoint_dispatch=True):
     # other resident path keeps the tensor-expression bound of the Torch and NumPy updates.
     from .cuda_kernels import resolve_cuda_kernel
     fused = r.backend == 'cuda' and not r.complex_fields and resolve_cuda_kernel(r) == 'fused'
-    volume_bytes = (fused_resident_bytes(r, stored, max_poles) if fused else
+    from .boundaries import absorber_faces, absorber_slabs
+    faces = absorber_faces(p)
+    volume_bytes = (fused_resident_bytes(r, stored, max_poles, faces) if fused else
                     stored*((400 if r.precision == 'float64' else 200)+(160 if r.precision == 'float64' else 80)*max_poles)*(2 if r.complex_fields else 1))
     # Every soft or one-way source term keeps its sampled waveform, one real per step, on the device.
     terms = sum(len(q.polarization_components)*(2 if q.injection == 'oneway' else 1)
                 for q in map(p.resolved_source, p.sources) if q.enabled and q.kind != 'tfsf')
     source_bytes = r.steps*terms*(8 if r.precision == 'float64' else 4)
     host_bytes = resident_host_bytes(p, n, terms)
-    from .boundaries import absorber_faces, absorber_slabs
     absorber_bytes = 0
-    faces = absorber_faces(p)
     if faces:
         # Three coefficients per pole sample with absorber loss, at most every sample of the slabs, and on the torch/NumPy
         # update the decay and gain of E and H there.
@@ -984,7 +984,7 @@ class Simulation:
                 stats['warnings'].append(f'{obj.name}: {message}')
         from .boundaries import absorber_faces
         faces = absorber_faces(p)
-        if r.pml_dispersion == 'absorber':
+        if faces or r.pml_dispersion == 'absorber':
             stats['absorber_faces'] = ['xyz'[a]+('_max' if s else '_min') for a, s in faces]
         g = YeeGrid(r, faces)
         if g.pmc_upper:

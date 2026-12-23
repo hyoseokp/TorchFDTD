@@ -9,25 +9,26 @@ import pytest
 import torch
 
 from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, TimeSignal, cuda_multistep
-from torchfdtd.boundaries import YeeGrid
+from torchfdtd.boundaries import YeeGrid, chosen_absorber_faces
 from torchfdtd.cuda_multistep import Unsupported, YeePass, material_codes, prepare_run, tile_plan
 from torchfdtd.tuning import _result_digest
 from test_solver import small
 
 gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
-KINDS = {'p': 'pml', 'o': 'periodic', 'e': 'pec'}
+KINDS = {'p': 'pml', 'o': 'periodic', 'e': 'pec', 'a': 'pml'}                # a: with an absorber in place of the CPML
 
 
 @pytest.mark.parametrize('steps', [2, 3, 4])
 @pytest.mark.parametrize('shape', [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (9, 33)])
 @pytest.mark.parametrize('walls', [((0, 0), (0, 0)), ((9, 8), (0, 0)), ((0, 0), (1, 1)), ((13, 12), (9, 8)), ((1, 9), (8, 1))])
-def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, walls):
+@pytest.mark.parametrize('narrow', [(True, True), (True, False), (False, False)])
+def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, walls, narrow):
     walls = tuple((0, 0) if n == 1 else w for n, w in zip(shape, walls))
     periodic = tuple(w == (0, 0) for w in walls)
     if not periodic[1]:
         shape = shape[0], -(-shape[1]//4)*4                  # YeePass pads the runs of cells
     layout = dict(threads=32, interior=(1, 4), frame=(64, 2)) if shape[0] == 1 else {}
-    slow, fast, regions = tile_plan(steps, shape, periodic, walls, **layout)
+    slow, fast, regions = tile_plan(steps, shape, periodic, walls, narrow=narrow, **layout)
     stored = np.zeros(shape, dtype=int)
     for axis, tiles in enumerate((slow, fast)):
         n, (low, high) = shape[axis], walls[axis]
@@ -82,15 +83,26 @@ def cuda_backend():
     torch.set_default_dtype(old)
 
 
+def same_bits(a, b):
+    """Equal bit for bit, which tells 0 and -0 apart."""
+    integer = torch.int64 if a.dtype == torch.float64 else torch.int32
+    return a.dtype == b.dtype and torch.equal(a.view(integer), b.view(integer))
+
+
+def set_walls(region, walls):
+    for axis, kind in zip('xyz' if region.dimension == '3d' else 'xy', walls):
+        for side in ('min', 'max'):
+            face = getattr(region.boundaries, f'{axis}_{side}')
+            face.kind, face.absorber = KINDS[kind], kind == 'a'
+
+
 def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     region = small('cuda', '2d' if shape[2] == 1 else '3d', precision).region
     steps = mesh if isinstance(mesh, tuple) else (mesh,)*3
     region = region.model_copy(update={'size': tuple(n*h for n, h in zip(shape, steps)), 'pml_cells': pml, 'cuda_kernel': 'fused',
                                        'material_sampling': 'yee', 'mesh': min(steps),
                                        'mesh_steps': steps if isinstance(mesh, tuple) else None}, deep=True)
-    for axis, kind in zip('xyz' if shape[2] > 1 else 'xy', walls):
-        for side in ('min', 'max'):
-            getattr(region.boundaries, f'{axis}_{side}').kind = KINDS[kind]
+    set_walls(region, walls)
     assert region.shape == shape
     return region
 
@@ -122,13 +134,34 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((37, 47, 53), 'ppo', 'float32', 4, {'levels': 2}),
     ((20, 24, 24), 'ooo', 'float32', 4, {}),                 # rows of six runs, which are not in one warp
     ((40, 48, 48), 'ppp', 'float32', 4, {'shared': 99*1024}),                    # the shared memory of a GeForce RTX 30 or 40
+    ((40, 48, 48), 'aoo', 'float32', 4, {}),
+    ((40, 48, 48), 'aop', 'float32', 4, {'levels': 2, 'chunk': 13}),
+    ((40, 48, 48), 'ape', 'float32', 3, {'grey': True}),
+    ((40, 48, 48), 'oao', 'float32', 4, {}),
+    ((40, 48, 48), 'pap', 'float32', 4, {'levels': 2}),
+    ((37, 53, 47), 'oao', 'float32', 3, {'grey': True}),
+    ((40, 48, 48), 'ooa', 'float32', 4, {}),
+    ((40, 48, 48), 'ppa', 'float32', 4, {'levels': 2, 'chunk': 13}),
+    ((37, 47, 53), 'eea', 'float32', 3, {'grey': True}),
+    ((40, 41, 50), 'pea', 'float32', 4, {'mesh': (.1, .08, .12)}),
+    ((40, 41, 42), 'eea', 'float32', 3, {'uneven': True}),
+    ((40, 48, 48), 'aee', 'float32', 4, {'uneven': True}),
+    ((37, 47, 53), 'eae', 'float32', 3, {'uneven': True, 'grey': True}),
+    ((40, 48, 48), 'aoo', 'float64', 2, {}),
+    ((24, 48, 48), 'ooa', 'float64', 2, {'levels': 2}),
+    ((90, 71, 1), 'ap', 'float32', 4, {}),
+    ((90, 71, 1), 'pa', 'float32', 4, {}),
+    ((64, 130, 1), 'oa', 'float64', 3, {'grey': True}),
 ])
 def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls, precision, steps, options):
     cuda_backend(precision)
     from torchfdtd.cuda_kernels import FusedYeeCUDA
     options = dict(options)
     grey, levels = options.pop('grey', False), options.pop('levels', 4)
-    grid = YeeGrid(region_of(shape, walls, precision, options.pop('pml', 6), options.pop('mesh', .1)))
+    region = region_of(shape, walls, precision, options.pop('pml', 6), options.pop('mesh', .1))
+    if options.pop('uneven', False):
+        region = region.model_copy(update=uneven(*shape))
+    grid = YeeGrid(region, chosen_absorber_faces(region))
     random = torch.Generator('cuda').manual_seed(3)
     values = torch.rand(grid.inverse_permittivity.shape, device='cuda', dtype=grid.E.dtype, generator=random)
     grid.inverse_permittivity.copy_(.2+.8*(values if grey else ((levels-1)*values).round()/(levels-1)))
@@ -162,7 +195,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
         kernel.launch(count)
     for name, field in (('E', grid.E), ('H', grid.H)):
         assert torch.isfinite(field).all() and field.abs().max() > 0
-        assert all(torch.equal(values, cells) for values, cells in kernel.matched(kernel.view(name), field.permute(*order)))
+        assert all(same_bits(values, cells) for values, cells in kernel.matched(kernel.view(name), field.permute(*order)))
     for banks in kernel.memory.values():
         assert torch.isfinite(banks[kernel.parity]).all()
 
@@ -172,9 +205,7 @@ def scene(dimension='3d', precision='float32', walls='ppp', *, source='point', *
     r = p.region
     r.steps, r.snapshot_interval, r.material_sampling = 163, 37, 'yee'
     r.cuda_kernel = r.cuda_monitor_kernel = 'fused'
-    for axis, kind in zip('xyz' if dimension == '3d' else 'xy', walls):
-        for side in ('min', 'max'):
-            getattr(r.boundaries, f'{axis}_{side}').kind = KINDS[kind]
+    set_walls(r, walls)
     for name, value in region.items():
         setattr(r, name, value)
     if source != 'point':
@@ -214,6 +245,14 @@ def mixed(p):
     p.sources = [Source(component=component, center=(.2*k-.6, .1*k, -.1*k), wavelength=1, pulse_cycles=1) for k, component in enumerate(('Hx', 'Hy', 'Hz', 'Ex'))]
     p.monitors.append(FieldMonitor(id='z-plane', normal='z', center=(0, 0, .3), size=(1, 1, 0), dft_precision='float64',
                                    spectrum=SpectrumSettings(sampling='frequency', frequency_points=3, apodization='none')))
+    return p
+
+
+def one_sided(axis, **options):
+    """An absorber on one face and CPML on the opposite one, each with its own depth and profile."""
+    p = planes(scene(**options))
+    lower, upper = (getattr(p.region.boundaries, f'{axis}_{side}') for side in ('min', 'max'))
+    lower.layers, upper.layers, upper.sigma_scale, upper.polynomial, upper.absorber = 5, 9, .4, 2, True
     return p
 
 
@@ -264,6 +303,15 @@ def assert_same_monitors(a, b):
     (4, lambda: mixed(planes(scene()))),
     (4, lambda: planes(scene('2d'))),
     (3, lambda: scene('2d', 'float64', 'po', source='-')),
+    (4, lambda: planes(scene(walls='ooa'), time_downsample=3)),
+    (4, lambda: planes(scene(walls='aop'))),
+    (2, lambda: planes(scene(walls='pao', precision='float64'))),
+    (4, lambda: scene(walls='aoo', source='+')),
+    (3, lambda: planes(scene(walls='pea', **uneven(40, 41, 42)))),
+    (4, lambda: one_sided('x')),
+    (4, lambda: one_sided('y', walls='opp')),
+    (4, lambda: one_sided('z')),
+    (3, lambda: one_sided('x', dimension='2d')),
 ])
 def test_runs_are_bitwise_equal(steps, project):
     pytest.importorskip('cupy')
@@ -512,6 +560,7 @@ def test_unsupported_scenes_keep_the_per_step_kernels(monkeypatch):
                                                 setattr(p.structures[0], 'material', 'metal'))),
             ('subpixel interfaces', lambda p: setattr(p.region, 'interface_method', 'subpixel')),
             ('TFSF sources', lambda p: setattr(p, 'sources', [Source(kind='tfsf', size=(1.8, 1.8, 0), wavelength=1, pulse_cycles=1)])),
+            ('absorber faces on more than one axis', lambda p: set_walls(p.region, 'aa')),
             ('the Torch monitor kernels', lambda p: (planes(p), setattr(p.region, 'cuda_monitor_kernel', 'torch'))),
             ('more than 32 source terms or 32 recorded points', lambda p: p.monitors.extend(Monitor(id=f'point {k}', component='Ez', center=(.05*k-1, 0, 0)) for k in range(33))),
             ('the Torch kernels', lambda p: setattr(p.region, 'cuda_kernel', 'torch'))):

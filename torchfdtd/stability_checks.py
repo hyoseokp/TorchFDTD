@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .boundaries import chosen_absorber_faces
+
 
 def _layer_samples(region, axis, side):
     """(innermost, outermost) position of the material samples in the PML rows of a face, the rows 'frozen' freezes.
@@ -68,7 +70,9 @@ def stability_warnings(project):
     """Warnings about configurations the long-run stability evidence marks as unsafe (docs/BOUNDARIES.md)."""
     warnings = []
     r = project.region
-    contacts = _pml_contacts(project) if r.pml_dispersion == 'ade' else []
+    absorbers = {'xyz'[axis]+('_max' if side else '_min') for axis, side in chosen_absorber_faces(r)}
+    contacts = [(s, [face for face in faces if face[0] not in absorbers]) for s, faces in _pml_contacts(project)] if r.pml_dispersion == 'ade' else []
+    contacts = [(s, faces) for s, faces in contacts if faces]
     # One band test per material, not per structure: a metalens tile names thousands of posts.
     used = {s.material for s, _ in contacts}
     negative = {m.name: negative_permittivity_in_band(m, r.time_step) for m in project.materials if m.name in used}

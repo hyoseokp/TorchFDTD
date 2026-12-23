@@ -148,7 +148,7 @@ def _run(cases,projects,objective,output_dir,keep_results,memory_fraction,cuda_g
     grids=[];epsilon=[];traces=[];planes=[];diagnostics=[];decisions=[]
     for p,s,plan in zip(projects,stats,resolved):
         faces=absorber_faces(p)
-        if p.region.pml_dispersion=='absorber':s['absorber_faces']=['xyz'[a]+('_max' if side else '_min') for a,side in faces]
+        if faces or p.region.pml_dispersion=='absorber':s['absorber_faces']=['xyz'[a]+('_max' if side else '_min') for a,side in faces]
         g=YeeGrid(p.region,faces)
         from .subpixel import configure_interfaces
         material=plan.material

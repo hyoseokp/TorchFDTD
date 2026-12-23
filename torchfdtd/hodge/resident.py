@@ -11,7 +11,7 @@ import weakref
 import numpy as np
 import torch
 
-from ..boundaries import CURL_TERMS, FaceCurl, extended_shape, is_nodal, material_shape, pmc_faces
+from ..boundaries import CURL_TERMS, FaceCurl, chosen_absorber_faces, extended_shape, is_nodal, material_shape, pmc_faces
 from ..spectra import highest_frequency
 from .metrics import electric, tensor_versions
 from .stability import pole_bound
@@ -38,7 +38,7 @@ def validate_project(project, fit, metric, poles):
                          "c dt / h and a translation-invariant stencil, undefined on nonuniform grids.")
     if r.interface_method != "staircase":
         raise ValueError("Use staircase sampling. A subpixel correction would apply a second electric metric.")
-    if r.pml_dispersion == "absorber":
+    if r.pml_dispersion == "absorber" or chosen_absorber_faces(r):
         raise ValueError("Nonlocal updates use stretched-coordinate CPML, not conductivity absorbers.")
     active = {s.material for s in project.structures if s.enabled}
     materials = [m for m in project.materials if m.name in active]

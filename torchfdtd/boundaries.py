@@ -80,6 +80,8 @@ def reject_pml_dispersion(project, path, explicit=False):
     oscillators come from parameter tensors (explicit) refuse every mode but 'ade':
     the structures do not say where the poles are.
     """
+    if chosen_absorber_faces(project.region):
+        raise ValueError(f'{ABSORBER_PATHS}, not by {path}.')
     mode = project.region.pml_dispersion
     if mode == 'ade':
         return
@@ -92,22 +94,31 @@ def reject_pml_dispersion(project, path, explicit=False):
                          f'not by {path}; this project has dispersive structures in its PML layers.')
 
 
-def absorber_faces(project):
-    """(axis, side) of the PML faces that become the adiabatic absorber.
+ABSORBER_PATHS = 'Absorber faces are implemented by the resident Yee Simulation and run_tensor_batch only'
 
-    With region.pml_dispersion == 'absorber' these are the faces whose layer rows
+
+def chosen_absorber_faces(region):
+    """(axis, side) of the faces with BoundaryFace.absorber."""
+    return {(axis, side) for axis in range(3) if region.shape[axis] > 1
+            for side, face in enumerate(region.boundaries.pair(axis)) if face.absorber}
+
+
+def absorber_faces(project):
+    """(axis, side) of the PML faces that become the adiabatic absorber: those with BoundaryFace.absorber and others by the media.
+
+    With region.pml_dispersion == 'absorber' the latter are the faces whose layer rows
     hold a material sample of an enabled dispersive structure, by its bounding box
     (the rows 'frozen' freezes, and the test of the validation warning); every other
     PML face keeps the CPML, so no pole sample lies in a stretched row. A soft sheet extended through the PML across an absorber face
     is refused: the absorber damps its wave inside the layer (docs/BOUNDARIES.md).
     Every other source lies in the interior, where the absorber has no loss.
     """
-    if project.region.pml_dispersion != 'absorber':
-        return ()
-    from .stability_checks import dispersive_structures_in_pml
     r = project.region
-    names = {face for _, faces in dispersive_structures_in_pml(project) for face in faces}
-    faces = tuple(sorted(('xyz'.index(name[0]), int(name.endswith('max'))) for name in names))
+    faces = chosen_absorber_faces(r)
+    if r.pml_dispersion == 'absorber':
+        from .stability_checks import dispersive_structures_in_pml
+        faces |= {('xyz'.index(name[0]), int(name.endswith('max'))) for _, names in dispersive_structures_in_pml(project) for name in names}
+    faces = tuple(sorted(faces))
     tolerance = 1e-6*r.reference_step
     for source in project.sources:
         if not source.enabled or not source.extend_through_pml:
@@ -403,17 +414,19 @@ class YeeGrid(fdtd.Grid):
         self.material_states = []
         self.incident_states = []
         # The adiabatic absorber replaces the stretched coordinates on the faces of absorber_faces(project).
-        absorber_faces = {(a, s) for a, s in absorber_faces if region.pml_layers(a, s)}
+        absorber_faces, chosen = {(a, s) for a, s in absorber_faces if region.pml_layers(a, s)}, chosen_absorber_faces(region)
+        if chosen-absorber_faces:
+            raise ValueError(ABSORBER_PATHS+'.')
         self.absorber = None
         if absorber_faces:
-            if region.pml_dispersion != 'absorber':
-                raise ValueError('Absorber faces require pml_dispersion="absorber".')
+            if region.pml_dispersion != 'absorber' and absorber_faces-chosen:
+                raise ValueError('Absorber faces require pml_dispersion="absorber" or BoundaryFace(absorber=True).')
             if lower or upper:
-                raise ValueError('pml_dispersion="absorber" does not implement PMC/symmetric faces.')
+                raise ValueError('The absorber does not implement PMC/symmetric faces.')
             if region.interface_method == 'subpixel':
-                raise ValueError('pml_dispersion="absorber" requires staircase interfaces.')
+                raise ValueError('The absorber requires staircase interfaces.')
             if any(f.kappa != 1 or f.alpha > BoundaryFace().alpha for f in (region.boundaries.pair(a)[s] for a, s in absorber_faces)):
-                raise ValueError('pml_dispersion="absorber" grades a conductivity from layers, sigma_scale and polynomial; '
+                raise ValueError('An absorber face grades a conductivity from layers, sigma_scale and polynomial; '
                                  'the stretched-coordinate kappa and alpha of its faces must stay at 1 and at most the default alpha.')
             self.absorber = absorber_profiles(region, self.courant_number, absorber_faces)
             self.absorber_faces = tuple(sorted(absorber_faces))

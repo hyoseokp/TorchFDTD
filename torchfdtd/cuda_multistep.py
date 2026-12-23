@@ -54,11 +54,11 @@ class Tile(NamedTuple):
     size: int
     first: int
     end: int
-    wall: bool                     # holds a wall or CPML
+    wall: bool                     # holds a wall or layers
 
 
 class Region(NamedTuple):
-    """Tiles that run the same code: with or without walls and CPML along each tile axis, and their extents."""
+    """Tiles that run the same code: with or without walls and layers along each tile axis, and their extents."""
     slow_wall: bool
     fast_wall: bool
     run: int                       # cells per thread
@@ -69,8 +69,8 @@ class Region(NamedTuple):
 def tile_axis(n, periodic, walls, size, frame, halo, step=1):
     """Overlapping tiles along an axis of n cells: `halo` cells are lost at a cut edge.
 
-    walls: cells at both ends that touch a wall or lie in CPML. They belong to tiles of `frame` cells, whose code
-    handles walls and CPML; the other tiles never read them."""
+    walls: cells at both ends that touch a wall or lie in layers. They belong to tiles of `frame` cells, whose code
+    handles walls and layers; the other tiles never read them."""
     if n == 1 or periodic and n <= size:                      # one tile holds the whole axis
         return [Tile(0, n, 0, n, False)]
     low, high = (0, n+2*size) if periodic else (-(-walls[0]//step)*step, (n-walls[1])//step*step)
@@ -89,18 +89,22 @@ def tile_axis(n, periodic, walls, size, frame, halo, step=1):
     return tiles
 
 
-def tile_plan(steps, shape, periodic, walls, *, threads=256, interior=(32, 4), frame=(16, 2)):
+def tile_plan(steps, shape, periodic, walls, *, threads=256, interior=(32, 4), frame=(16, 2), narrow=(True, True)):
     """(tiles along the slow axis, tiles along the fast axis, regions) of a (slow, fast) cross-section.
 
-    walls: for each axis the cells at both ends that touch a wall or lie in CPML (0, 0 on a periodic axis)."""
+    walls: for each axis the cells at both ends that touch a wall or lie in its layers (0, 0 on a periodic axis).
+    narrow: for each axis whether the tiles at its walls are of frame[0] cells with frame[1] cells per thread, which leaves
+    registers for CPML. Otherwise they are as large as the others."""
     rows, run = interior
     while run > 1 and shape[1] % run:
         run //= 2
     if run == 1:
         rows = -(-rows//2)
-    slow = tile_axis(shape[0], periodic[0], walls[0], rows, frame[0], steps)
-    fast = tile_axis(shape[1], periodic[1], walls[1], threads*run//rows, frame[0], -(-steps//run)*run, 4 if shape[1] % 4 == 0 else run)
-    regions = {(s.wall, f.wall): Region(s.wall, f.wall, min(run, frame[1]) if s.wall or f.wall else run, s.size, f.size) for s in slow for f in fast}
+    cells = threads*run//rows
+    slow = tile_axis(shape[0], periodic[0], walls[0], rows, frame[0] if narrow[0] else rows, steps)
+    fast = tile_axis(shape[1], periodic[1], walls[1], cells, frame[0] if narrow[1] else cells, -(-steps//run)*run, 4 if shape[1] % 4 == 0 else run)
+    regions = {(s.wall, f.wall): Region(s.wall, f.wall, min(run, frame[1]) if s.wall and narrow[0] or f.wall and narrow[1] else run, s.size, f.size)
+               for s in slow for f in fast}
     return slow, fast, list(regions.values())
 
 
@@ -128,7 +132,7 @@ class YeePass:
     boxes:   [PlaneSpectra], whose cells are recorded on the steps that they sample, each into its own ring
     """
     def __init__(self, grid, steps, *, sources=None, points=(), boxes=(), chunk=None, threads=None, interior=None,
-                 frame=None, pace=None, shared=None):
+                 frame=None, narrow=None, pace=None, shared=None):
         import cupy
         flat = grid.E.shape[2] == 1
         interior, frame = interior or ((1, 4) if flat else (32, 4)), frame or ((64, 2) if flat else (16, 2))
@@ -164,7 +168,8 @@ class YeePass:
         self.limit = shared or self.attributes['MaxSharedMemoryPerBlockOptin']           # bytes for a block
         self.parts = {}                                       # kernels for shorter passes
         self.palette, self.two = True, False                  # until allocate() knows the medium
-        self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame))
+        self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame,
+                               narrow=narrow or (self.slow in self.pml, self.fast in self.pml)))
         if chunk:
             self.divide(chunk)
         if self.shared > self.limit:
@@ -264,6 +269,7 @@ class YeePass:
         """codes: result of material_codes(), None keeps the full array. buffers: two banks for E and for H."""
         self.parameters, self.fixed, self.pairs = [], {}, {}
         self._fields(buffers)
+        self._absorber()
         self._materials(codes)
         self._memory()
         self._events(counter, traces)
@@ -323,30 +329,43 @@ class YeePass:
         self.palette, self.two = codes is not None, False
         if self.palette:
             index, values = codes
-            rows, gains = table_rows(self.dtype), courant*values
+            rows = table_rows(self.dtype)
             packed = torch.full((self.strips, nx, self.ns, self.strip), rows-1, dtype=torch.uint8, device=self.tensor_device)      # the padding cells
             self.fill(packed, index.view(nx, self.ns, self.nf))
-            levels = [torch.unique(gains[:, c]) for c in range(3)]
+            levels = [torch.unique(values[:, c]) for c in range(3)]
             # A 2D kernel has time to read its table from shared memory.
             self.two = self.ns > 1 and self.width == self.nf and all(len(level) <= 2 for level in levels)
             if self.two:                                      # bit c of a cell: component c has the higher of its two values
-                bits = sum((gains[:, c] == level[-1]).to(torch.uint8) << c for c, level in enumerate(levels))
+                bits = sum((values[:, c] == level[-1]).to(torch.uint8) << c for c, level in enumerate(levels))
                 for strip in packed.view(-1, self.ns, self.strip).split(256):
                     strip.copy_(bits[strip.long()])
-                table = np.zeros(1, [('low', real, 4), ('high', real, 4)])
-                for c, level in enumerate(levels):
-                    table['low'][0, c], table['high'][0, c] = level[0].item(), level[-1].item()
+                values = torch.stack([level[[-1 if code >> c & 1 else 0 for code in range(8)]] for c, level in enumerate(levels)], dim=1).contiguous()
+                table = np.zeros(1, [(name, real, 4) for name in ('low', 'high', *('low_inverse', 'high_inverse')*bool(self.loss))])
+                for name, code in (('low', 0), ('high', 7)):
+                    table[name][0, :3] = (courant*values[code]).cpu().numpy()
+                    if self.loss:
+                        table[name+'_inverse'][0, :3] = values[code].cpu().numpy()
             else:
                 table = np.zeros(1, [('row', real, (rows, 4))])
-                table['row'][0, :len(values), :3] = gains.cpu().numpy()
+                table['row'][0, :len(values), :3] = (courant*values).cpu().numpy()
+                if self.loss:
+                    inverse = self._zeros(rows, 4)
+                    inverse[:len(values), :3] = values
+                    self._argument('inverse_rows', inverse, self.real+'4')
             self._argument('codes', packed, 'unsigned char')
             self.parameters.append('const Table table')
             self.fixed['table'] = table
         else:
             gain = self._zeros(self.strips, nx, 3, self.ns, self.strip)
             self.fill(gain, g.inverse_permittivity.permute(0, 3, self.slow, self.fast))
-            self._argument('gain', gain.mul_(courant))
-        self.magnetic = _literal((courant*g.inverse_permeability.reshape(-1)[0]).item(), self.real)
+            factor = courant
+            for axis in self.loss:                            # Courant number/(1+s) of every component along the axis
+                factor = self.fixed[f'absorber{axis}'][:, [2+(c == axis) for c in range(3)]]
+                factor = (factor[:, :, None, None] if axis == 0 else factor.T[:, :, None] if axis == self.slow
+                          else factor.view(self.strips, 1, self.strip, 3).movedim(3, 2)[:, :, :, None])
+            self._argument('gain', gain.mul_(factor))
+        permeability = g.inverse_permeability.reshape(-1)[0]
+        self.magnetic, self.permeability = (_literal(value.item(), self.real) for value in (courant*permeability, permeability))
         for (forward, axis), (values, _) in g.metric.items():
             self._argument(f'metric{int(forward)}{axis}', values.contiguous())
 
@@ -356,7 +375,7 @@ class YeePass:
         profiles: for each axis the segments as (forward, first cell, (b, c, 1/kappa) of its cells)."""
         segments = [(axis, forward, s) for axis in range(3) for forward in (False, True)
                     for s in self.grid.cpml.get((forward, axis, TERMS[axis][0][1]), [])]
-        self.pml, self.profiles, layers = {}, {}, {}
+        self.pml, self.profiles, layers, self.loss = {}, {}, {}, {}
         for axis, forward, s in segments:
             rows = s['profile'].reshape(3, -1).T.astype(np.float64 if self.dtype == torch.float64 else np.float32)
             self.profiles.setdefault(axis, []).append((forward, s['slice'][axis].start, rows))
@@ -365,6 +384,18 @@ class YeePass:
             # Along x the H terms of plane q are kept with plane q+1, which adds one row at the lower side.
             low += int(axis == 0 and low > 0)
             self.pml[axis] = low, high, low+high, any(bool((rows[:, 2] != 1).any()) for _, _, rows in self.profiles[axis])
+        for axis, side in getattr(self.grid, 'absorber_faces', ()):
+            self.loss.setdefault(axis, [0, 0])[side] = self.grid.region.pml_layers(axis, side)
+
+    def _absorber(self):
+        """Factors of the old field, (1-s)/(1+s), and of the curl, Courant number/(1+s), at the integer and the half nodes of
+        the axis with absorber faces, computed as in the per-step kernels."""
+        for axis in self.loss:
+            courant, n = torch.tensor(self.grid.courant_number, dtype=self.dtype, device=self.tensor_device), self.shape[axis]
+            nodes = self.grid.absorber_axes()[axis]
+            rows = self._zeros(self.width if axis == self.fast else n, 4)
+            rows[:n] = torch.stack([*((1-s)/(1+s) for s in nodes), *(courant*(1/(1+s)) for s in nodes)], dim=1)
+            self._argument(f'absorber{axis}', rows, self.real+'4')
 
     def _memory(self):
         """CPML memory: one real4 per cell and axis, (two E terms of plane p, two H terms of plane p-1)."""
@@ -387,8 +418,8 @@ class YeePass:
     def _walls(self, axis):
         if self.periodic[axis] or self.shape[axis] == 1:
             return 0, 0
-        low, high = self.pml[axis][:2] if axis in self.pml else (0, 0)
-        return max(low, 1), max(high, 1)+(self.width-self.nf if axis == self.fast else 0)
+        low, high = map(max, (1, 1), self.pml.get(axis, (0, 0))[:2], self.loss.get(axis, (0, 0)))
+        return low, high+(self.width-self.nf if axis == self.fast else 0)
 
     def _events(self, counter, traces):
         """Tables of the sources, with boxes as (x, slow, fast) ranges, and of the recorded points; what is recorded for the planes."""
@@ -462,7 +493,7 @@ class YeePass:
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
     NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
-             'palette', 'two', 'early', 'magnetic', 'parameters', 'tables', 'points', 'groups', 'driven')
+             'loss', 'palette', 'two', 'early', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'driven')
 
     def __hash__(self):
         return hash(repr(self))
@@ -482,7 +513,7 @@ def _kernel_text(k):
     rows = TABLE_BYTES//(16 if k.real == 'float' else 32)
     head = [*_loads(k.real), *(f'__device__ __forceinline__ {k.real} from_{name}({k.real} v{more}) {{ return __shfl_{call}sync(0xffffffffu, v, {lane}); }}'
                                for name, more, call, lane in (('next', '', 'down_', '1'), ('last', '', 'up_', '1'), ('lane', ', int lane', '', 'lane'))),
-            f'struct Table {{ {k.real}4 {"low, high" if k.two else f"row[{rows}]"}; }};',
+            f'struct Table {{ {k.real}4 {("low, high"+", low_inverse, high_inverse"*bool(k.loss)) if k.two else f"row[{rows}]"}; }};',
             f'extern __shared__ {k.real}4 shared_memory[];', f'#define S (({k.real}*)shared_memory)', *tables,
             f'__device__ __forceinline__ int around(int x) {{ return x < 0 ? x+{nx} : (x >= {nx} ? x-{nx} : x); }}',
             f'extern "C" __global__ void __launch_bounds__({k.threads}) yee_update('+', '.join(k.parameters)
@@ -526,6 +557,7 @@ class _RegionSource:
         self.wall = {k.slow: region.slow_wall, k.fast: region.fast_wall}
         self.pml = [axis for axis in k.pml if axis == 0 or self.wall[axis]]          # axes whose CPML these tiles hold
         self.side_pml = [axis for axis in self.pml if axis]
+        self.absorber = next((axis for axis in k.loss if axis == 0 or self.wall[axis]), None)        # its axis if these tiles hold one
         self.vector = 4 if W == 4 and k.width % 4 == 0 else 2 if W >= 2 and k.width % 2 == 0 else 1
         self.ahead = k.real == 'float'                        # registers for one more plane of H, and a later store of E
         self.sooner = self.ahead and W == self.vector == 2 and k.palette       # and for one more plane of all that enters
@@ -546,7 +578,8 @@ class _RegionSource:
         self.fast_at = fast_at+fast_at % 2+2
         end = self.fast_at+(0 if self.shuffle else sets*used*2+2)
         self.table_at, self.table_rows = end+-end % 4, TABLE_BYTES//(16 if k.real == 'float' else 32)
-        self.delay_at = self.table_at+4*self.table_rows
+        self.inverse_at = self.table_at+4*self.table_rows*(self.absorber == 0)           # beside a side wall no code is without loss
+        self.delay_at = self.inverse_at+4*self.table_rows
         self.busy_at = self.delay_at+(4*(T-1)*used*W if 0 in k.pml else 0)
         self.words = self.busy_at+(k.shape[0]+2*T)//32+1      # bits of the positions of a block with something to record
 
@@ -624,6 +657,10 @@ class _RegionSource:
                 out += [f'const bool in{axis}{lane} = {u} < {low} || ({u} >= {n-high} && {u} < {n});',
                         f'const int r{axis}{lane} = !in{axis}{lane} ? {rows} : ({u} < {low} ? {u} : {u}-{n-rows});']
                 out += [f'const {self.real} c{axis}{lane}{j} = coefficient{axis}[6*r{axis}{lane}+{j}];' for j in self.coefficient_set(axis)]
+        if self.absorber == k.fast:
+            out += [f'const {self.real4} loss{lane} = absorber{k.fast}[f0+{lane}];' for lane in self.lanes]
+        elif self.absorber:
+            out.append(f'const {self.real4} loss0 = absorber{k.slow}[s];')
         return out+self.event_masks()+self.state()
 
     def coefficient_set(self, axis):
@@ -1069,11 +1106,26 @@ class _RegionSource:
         scaled = f'{name}*{scale}' if self.k.pml[axis][3] else name
         return f'{{ const {self.real} memory = {old}*{b} + {c}*{name}; n{axis}{t}{lane}.{word} = {kept}; {name} = {scaled} + memory; }}'
 
-    def iteration(self, steady, dense=False, record=False):
+    def update(self, family, old, gain, curl, lane, c, lossy):
+        """The new value of a component. lossy: in the absorber, where `gain` lacks the Courant number and the loss.
+
+        The per-step kernels add the differences to 0, which turns -0 into 0. It matters where the old field can be -0: the
+        factor of the old field is negative in cells of strong loss."""
+        sign = '+' if family == 'E' else '-'
+        if not lossy:
+            return f'{old} {sign} {gain}*{curl}'
+        axis = self.absorber
+        name = f'loss{family if axis == 0 else self.lane_of(axis, lane)}'
+        half = (c == axis) == (family == 'E')                 # E_c lies at the half nodes of its own axis, H_c at those of the others
+        factor = gain if family == 'E' and not self.k.palette else f'({name}.{"zw"[half]}*{gain})'
+        return f'{name}.{"xy"[half]}*{old} {sign} {factor}*({curl} + 0)'
+
+    def iteration(self, steady, dense=False, record=False, lossless=False):
         """All levels at position i. `steady`: no wall, CPML or wrap along x, no source, nothing to record, and a full pass.
 
-        dense: with the sources and recorders that touch every position. record: with all recorders."""
+        dense: with the sources and recorders that touch every position. record: with all recorders. lossless: no absorber along x."""
         k, T, real = self.k, self.T, self.real
+        lossy = self.absorber is not None and not lossless
         nx, out = k.shape[0], []
         axes = self.side_pml if steady else self.pml
         wrap = (lambda e: f'around({e})') if k.periodic[0] and not steady else (lambda e: f'({e})')
@@ -1115,23 +1167,27 @@ class _RegionSource:
             if self.ahead and t == T:                         # E as this level left it at i-1: its registers still hold it
                 out += self.store_fields('Eo', f'ep{T}', wrap(f'i-{T}'))
             if k.two:
-                out += [f'const {self.real4} gain{lane} = make_{self.real4}('+', '.join(f'(code{t-1} & {1 << 8*lane+c}u) ? table.high.{w} : table.low.{w}' for c, w in enumerate('xyz'))+', 0);'
+                high, low = ('table.high_inverse', 'table.low_inverse') if lossy else ('table.high', 'table.low')
+                out += [f'const {self.real4} gain{lane} = make_{self.real4}('+', '.join(f'(code{t-1} & {1 << 8*lane+c}u) ? {high}.{w} : {low}.{w}' for c, w in enumerate('xyz'))+', 0);'
                         for lane in self.lanes]
             elif k.palette:
-                out += [f'const {self.real4} gain{lane} = rows[code{t-1} >> {8*lane} & 255u];' for lane in self.lanes]
+                out += [f'const {self.real4} gain{lane} = {"inverse" if lossy else "rows"}[code{t-1} >> {8*lane} & 255u];' for lane in self.lanes]
+            if lossy and self.absorber == 0:                  # beyond the walls any factors do
+                at = '{}' if steady else f'({{0}} < 0 ? 0 : {{0}} < {nx} ? {{0}} : {nx-1})'
+                out += [f'const {self.real4} loss{family} = absorber0[{at.format(x)}];' for family, x in (('E', 'p'), ('H', 'q'))]
             out += magnetic+curl_h
             for lane in self.lanes:
                 for c in range(3):
                     old = f'e_{lane}_{c}' if t == 1 else f'eo{t-1}{lane}_{c}'
                     gain = f'gain{lane}.{"xyz"[c]}' if k.palette else f'k{t-1}{lane}_{c}'
-                    new = f'{old} + {gain}*c{lane}_{c}'
+                    new = self.update('E', old, gain, f'c{lane}_{c}', lane, c, lossy)
                     out.append(f'en{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
             out += self.inject_dense('E', f'en{t}', t) if dense else [] if steady else self.inject('E', f'en{t}', t, 'xp')
             out += ['{', *curl_e]
             for lane in self.lanes:
                 for c in range(3):
                     old = f'hp{t-1}{lane}_{c}'
-                    new = f'{old} - cm*c{lane}_{c}'
+                    new = self.update('H', old, k.permeability if lossy else 'cm', f'c{lane}_{c}', lane, c, lossy)
                     out.append(f'hn{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
             out += self.inject_dense('H', f'hn{t}', t) if dense else [] if steady else self.inject('H', f'hn{t}', t, 'xq')
             if t == T:
@@ -1192,8 +1248,9 @@ class _RegionSource:
         if k.pace:
             out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*(gridDim.x+{2*len(k.fast_tiles)}); int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
         if k.palette and not k.two:                           # constant memory serves the rows that a warp reads one after the other
-            out += [f'{self.real4}* const rows = ({self.real4}*)(S+{self.table_at});',
-                    f'for (int n = tid; n < {self.table_rows}; n += {self.used}) rows[n] = table.row[n];']
+            for name, values, at in (('rows', 'table.row', self.table_at),)*(self.absorber in (None, 0))+(('inverse', 'inverse_rows', self.inverse_at),)*(self.absorber is not None):
+                out += [f'{self.real4}* const {name} = ({self.real4}*)(S+{at});',
+                        f'for (int n = tid; n < {self.table_rows}; n += {self.used}) {name}[n] = {values}[n];']
         out += self.busy_planes()
         begin, last = max(low+T-1, T), nx-max(high, self.ahead)-1
         dense = bool(self.dense_sources or self.dense_boxes)
@@ -1205,6 +1262,9 @@ class _RegionSource:
             return [f'if (events & {1 << n}u) {name} = i < {first} ? ({name} < {first} ? {name} : {first}) : (i < {end+T} ? i : {name});'
                     for n, (first, end, driven) in enumerate(self.ranges) if driven == source]
         out += limit('stop', True)+['int quiet = stop;']+limit('quiet', False)
+        if self.absorber == 0:                                # the main loop runs where every plane of the levels lies between the layers
+            first, end = k.loss[0][0]+T, nx-k.loss[0][1]
+            out += [f'const bool lossless = i >= {first} && i < {end};', f'if (i < {end} && quiet > (lossless ? {end} : {first})) quiet = lossless ? {end} : {first};']
         if self.sparse:
             out += ['if (thinned && i < quiet) {', 'int next = i-i0; unsigned int bits = busy[next >> 5] >> (next & 31);',
                     'if (!bits) for (next = (next | 31)+1; next < i1-i0 && !(bits = busy[next >> 5]); next += 32);',
@@ -1216,7 +1276,10 @@ class _RegionSource:
         if dense:                                             # its recorders only while every level computes planes of this block
             out += loop(f'(recording || driving) && i < quiet && (!recording || (i >= x0+{T} && i < x1))', 'end',
                         ['const int end = recording && quiet > x1 ? x1 : quiet;', *self.dense_setup()], dense=True)
-        out += loop(f'i < quiet{" && !recording && !driving" if dense else ""}', 'quiet')
+        calm = f'i < quiet{" && !recording && !driving" if dense else ""}'
+        if self.absorber == 0:
+            out += loop(calm+' && lossless', 'quiet', lossless=True)
+        out += loop(calm, 'quiet')
         if k.points or k.groups:                              # up to `loud` some level computes a plane of these recorders
             loud = ['int loud = i+1;', *(f'if ((events & {1 << n}u) && i >= {first} && loud < {end+T}) loud = {end+T};'
                                          for n, (first, end, driven) in enumerate(self.ranges) if not driven)]
@@ -1705,7 +1768,7 @@ def _check_support(grid, monitors):
             ('nonlocal operators', grid.constitutive is not None),
             ('dispersive materials', bool(grid.material_states)),
             ('subpixel interfaces', getattr(grid, 'subpixel', None) is not None),
-            ('absorber faces', grid.absorber is not None),
+            ('absorber faces on more than one axis', len({axis for axis, _ in getattr(grid, 'absorber_faces', ())}) > 1),
             ('TFSF sources', bool(grid.incident_states)),
             ('stored upper PMC faces', bool(grid.pmc_upper))):
         if found:

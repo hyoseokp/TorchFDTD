@@ -183,6 +183,22 @@ class BoundaryFace(Model):
     alpha: float = Field(default=1e-8, ge=0, le=5)
     polynomial: float = Field(default=3, ge=1, le=10)
     alpha_polynomial: float = Field(default=0, ge=0, le=10)
+    # The layers hold a graded, matched electric and magnetic conductivity in place of the CPML (docs/BOUNDARIES.md).
+    absorber: bool = False
+
+    @model_validator(mode='after')
+    def _absorber_layers(self):
+        if self.absorber and self.kind != 'pml':
+            raise ValueError('absorber=True describes the layers of a PML face and requires kind="pml".')
+        return self
+
+    @model_serializer(mode='wrap')
+    def _omit_unset_absorber(self, handler):
+        # A face without it serializes, and therefore hashes and loads in earlier versions, as before the field existed.
+        data = handler(self)
+        if not self.absorber:
+            data.pop('absorber', None)
+        return data
 
 
 class Boundaries(Model):

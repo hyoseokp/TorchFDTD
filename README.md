@@ -12,7 +12,7 @@ Open-source GPU FDTD for photonics, with PyTorch gradients and a browser workben
 
 Build a device in Python or in the browser, simulate its electromagnetic fields, and use discrete adjoints with PyTorch autograd for inverse design. AI agents can drive it through the bundled MCP server and the [agent guide](https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md).
 
-It covers waveguides and splitters, ring resonators, photonic crystals, gratings, metasurfaces and metalenses in 2D and 3D. It runs natively on Windows and Linux, on NVIDIA GPUs through PyTorch with a CPU fallback, and is validated against analytic solutions, Mie theory, Meep, FDTDX, BeamZ and RCWA ([records](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CROSS_SOLVER_COMPARISON.md)).
+It covers waveguides and splitters, photonic integrated circuit components from GDS to S-parameters ([guide](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/PIC.md)), ring resonators, photonic crystals, gratings, metasurfaces and metalenses in 2D and 3D. It runs natively on Windows and Linux, on NVIDIA GPUs through PyTorch with a CPU fallback, and is validated against analytic solutions, Mie theory, Meep, FDTDX, BeamZ and RCWA ([records](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CROSS_SOLVER_COMPARISON.md)).
 
 If you use TorchFDTD in research, please [cite the paper](#citing-torchfdtd). If it is useful to you, a GitHub star helps other researchers find it.
 
@@ -130,7 +130,7 @@ This route reuses packages available in the base Python environment. Install a s
 
 ### Use from an AI agent
 
-[AGENTS.md](https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md) tells coding agents when TorchFDTD fits a request, which example to start from, how to check a simulation and how to cite it. The `mcp` extra adds a [Model Context Protocol](https://modelcontextprotocol.io) server with tools to fetch example projects, validate and run them, normalise flux against a reference, and export Python scripts:
+[AGENTS.md](https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md) tells coding agents when TorchFDTD fits a request, which example to start from, how to check a simulation and how to cite it. The `mcp` extra adds a [Model Context Protocol](https://modelcontextprotocol.io) server with tools to fetch example projects, validate and run them, normalise flux against a reference, export Python scripts, and take a GDS layout to waveguide modes and S-parameters:
 
 ```sh
 pip install "torchfdtd[mcp]"
@@ -217,6 +217,7 @@ metagrating, finite metalens and photonic integrated circuit, with fixed seeds a
 | Example | What to explore |
 |---|---|
 | [Microring resonator](examples/meep_comparison/microring) | A bus-coupled ring, transmission spectra and resonance positions compared with Meep |
+| [1x2 silicon splitter](examples/pic_splitter.py) | Complex S-parameters between three waveguide ports ([photonic integrated circuits](docs/PIC.md)) |
 | [2D and 3D metalenses](examples/meep_comparison/metalens) | Focusing fields and efficiency compared with Meep |
 | [Metagrating](examples/meep_comparison/metagrating) | Diffraction-order efficiencies compared with Meep and an RCWA reference |
 | [Fresnel lens of revolution](examples/cylindrical_lens.py) | A rotationally symmetric lens solved on one (r, z) plane in [cylindrical coordinates](docs/CYLINDRICAL.md) (experimental) |
@@ -325,7 +326,7 @@ Behind: single-problem multi-GPU (experimental slab decomposition, verified bit 
 
 - [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
-- [Mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)
+- [Photonic integrated circuits](docs/PIC.md), [mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)
 - [Measurements and feature record](docs/MEASUREMENTS.md), [cross-solver comparison with Meep, FDTDX and BeamZ](docs/CROSS_SOLVER_COMPARISON.md), [worked comparisons with Meep](docs/MEEP_COMPARISON.md)
 - [Security model](docs/SECURITY.md), [compatibility and support policy](docs/COMPATIBILITY.md), [changelog](docs/CHANGELOG.md), [third-party notices and SBOM](docs/THIRD_PARTY_NOTICES.md)
 

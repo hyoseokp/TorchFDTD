@@ -28,7 +28,7 @@ jobs:
           mkdir -p _site/assets
           cp site/index.html site/llms.txt _site/
           # One plain-text file for language models: the agent guide, the README and the core documentation.
-          for f in AGENTS.md README.md docs/PYTHON_BATCH.md docs/DIFFERENTIABLE_FDTD.md docs/EXECUTION_MODES.md docs/INSTALL.md; do
+          for f in AGENTS.md README.md docs/PYTHON_BATCH.md docs/DIFFERENTIABLE_FDTD.md docs/EXECUTION_MODES.md docs/INSTALL.md docs/PIC.md; do
             printf '\n\n# File: %s\n\n' "$f"; cat "$f"
           done > _site/llms-full.txt
           cp site/assets/* _site/assets/

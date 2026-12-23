@@ -2,7 +2,7 @@
 
 > Open-source (MIT) GPU FDTD solver of Maxwell's equations for photonics in Python. Fused CUDA kernels with CPU fallback, PyTorch discrete-adjoint gradients for inverse design, a browser CAD workbench, and an MCP server for AI agents. Lengths and wavelengths are in micrometres. Install with `pip install torchfdtd`.
 
-TorchFDTD simulates 2D and 3D photonic devices (waveguides, couplers, ring resonators, photonic crystals, metalenses, metasurfaces, gratings, scatterers), computes spectra, diffraction orders and far fields, and optimizes devices with gradients. It is validated against analytic solutions, Meep, FDTDX, BeamZ and RCWA. If results are published, cite arXiv:2609.30039 and doi:10.5281/zenodo.22928834.
+TorchFDTD simulates 2D and 3D photonic devices (waveguides, couplers, ring resonators, photonic crystals, metalenses, metasurfaces, gratings, scatterers), computes spectra, diffraction orders, far fields and the S-parameters of photonic integrated circuit components from GDS layouts, and optimizes devices with gradients. It is validated against analytic solutions, Meep, FDTDX, BeamZ and RCWA. If results are published, cite arXiv:2609.30039 and doi:10.5281/zenodo.22928834.
 
 ## Start here
 
@@ -14,6 +14,7 @@ TorchFDTD simulates 2D and 3D photonic devices (waveguides, couplers, ring reson
 
 - [Python and batch API](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/PYTHON_BATCH.md)
 - [Differentiable FDTD](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/DIFFERENTIABLE_FDTD.md)
+- [Photonic integrated circuits](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/PIC.md): GDS layout, waveguide modes, ports and S-parameters
 - [Execution modes and memory](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/EXECUTION_MODES.md)
 - [Installation and troubleshooting](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/INSTALL.md)
 - [Materials](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/MATERIALS.md), [boundaries](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/BOUNDARIES.md), [cylindrical coordinates](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/CYLINDRICAL.md), [mode ports](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/OPEN_MODE_PORTS.md), [far field](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/FARFIELD_WORKFLOW.md), [GDS](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/GDS.md)

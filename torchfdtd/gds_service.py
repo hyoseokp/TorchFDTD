@@ -34,27 +34,29 @@ class GDSExport(Model):
     precision_m: float = Field(default=1e-9, gt=0)
 
 
+def inspect_gds(data):
+    """Cells, layer/datatype pairs and units of a GDS file given as bytes."""
+    gds._audit_records(data)
+    dependency = gds._gdstk()
+    with gds._gds_io() as path:
+        path.write_bytes(data)
+        unit, precision = dependency.gds_units(path)
+        library = dependency.read_gds(path)
+    cells = []
+    for cell in sorted(library.cells, key=lambda value: value.name):
+        pairs = {(p.layer, p.datatype) for p in cell.polygons}
+        for path in cell.paths:
+            pairs.update(zip(path.layers, path.datatypes))
+        cells.append({'name': cell.name, 'geometry_pairs': sorted(pairs),
+                      'text_pairs': sorted({(p.layer, p.texttype) for p in cell.labels})})
+    return {'cells': cells, 'unit_m': unit, 'precision_m': precision,
+            'sha256': hashlib.sha256(data).hexdigest()}
+
+
 def attach_gds_routes(app, root):
     folder = Path(root) / 'gds'
     folder.mkdir(parents=True, exist_ok=True)
     uploads = {}
-
-    def inspect(data):
-        gds._audit_records(data)
-        dependency = gds._gdstk()
-        with gds._gds_io() as path:
-            path.write_bytes(data)
-            unit, precision = dependency.gds_units(path)
-            library = dependency.read_gds(path)
-        cells = []
-        for cell in sorted(library.cells, key=lambda value: value.name):
-            pairs = {(p.layer, p.datatype) for p in cell.polygons}
-            for path in cell.paths:
-                pairs.update(zip(path.layers, path.datatypes))
-            cells.append({'name': cell.name, 'geometry_pairs': sorted(pairs),
-                          'text_pairs': sorted({(p.layer, p.texttype) for p in cell.labels})})
-        return {'cells': cells, 'unit_m': unit, 'precision_m': precision,
-                'sha256': hashlib.sha256(data).hexdigest()}
 
     @app.post('/api/gds/inspect')
     async def upload(request: Request):
@@ -64,7 +66,7 @@ def attach_gds_routes(app, root):
                 raise HTTPException(413, 'GDS upload exceeds 32 MB.')
             data.extend(chunk)
         try:
-            result = await run_in_threadpool(inspect, bytes(data))
+            result = await run_in_threadpool(inspect_gds, bytes(data))
         except ImportError as exc:
             raise HTTPException(503, str(exc)) from exc
         except (ValueError, RuntimeError, OSError) as exc:

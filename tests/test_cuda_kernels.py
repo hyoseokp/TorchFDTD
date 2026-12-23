@@ -29,8 +29,8 @@ def test_automatic_kernels_resolve_by_scene_and_by_what_works_here(monkeypatch):
         for field in ('cuda_kernel', 'cuda_monitor_kernel'):
             assert resolve(real, field) == ('fused' if works else 'torch')
             assert resolve(cpu, field) == resolve(bloch, field) == 'torch'
-        # Above the fused component index range the Torch update still runs.
-        assert resolve(Region(dimension='3d', size=(90, 90, 90), mesh=.1, pml_cells=8)) == 'torch'
+        # Beyond the index range of the per-step kernels the fused kernel of several steps runs.
+        assert resolve(Region(dimension='3d', size=(90, 90, 90), mesh=.1, pml_cells=8)) == ('fused' if works else 'torch')
     assert resolve(Region(cuda_kernel='fused')) == 'fused' and resolve(Region(cuda_kernel='torch')) == 'torch'
 
 

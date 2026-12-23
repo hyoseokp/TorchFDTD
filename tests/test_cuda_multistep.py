@@ -2,6 +2,7 @@
 import gc
 import math
 import threading
+import weakref
 from types import SimpleNamespace
 
 import fdtd
@@ -362,13 +363,36 @@ def test_sources_and_points_on_more_planes_than_a_kernel_distinguishes():
 @pytest.mark.parametrize('steps, interval, rest', [(4, 50, [2]), (4, 47, [3]), (3, 50, [2]), (4, 48, [])])
 def test_left_over_steps_have_a_kernel_of_their_own(monkeypatch, steps, interval, rest):
     pytest.importorskip('cupy')
-    made, shorten = [], YeePass.shorten
+    made, parts, shorten = [], [], YeePass.shorten
+
+    def shorten_(self, count):
+        shorten(self, count)
+        made.append(count)
+        parts.append(weakref.ref(self.parts[count]))
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
-    monkeypatch.setattr(YeePass, 'shorten', lambda self, count: made.append(count) or shorten(self, count))
+    monkeypatch.setattr(YeePass, 'shorten', shorten_)
     project = planes(scene(walls='oop', steps=1005, snapshot_interval=1005))
     project.region.run_control.check_interval = interval
-    assert_same(project, steps)
-    assert made == rest
+    gc.collect()
+    gc.disable()
+    try:
+        assert_same(project, steps)
+        assert made == rest
+        assert not any(part() for part in parts)              # they would keep the fields of the finished run
+    finally:
+        gc.enable()
+
+
+@gpu
+def test_long_blocks_of_a_narrow_grid_keep_their_samples(monkeypatch):
+    """Few threads mark the positions along x at which a block records."""
+    pytest.importorskip('cupy')
+    p = scene('2d', walls='po', size=(40, .8, 4), steps=400, snapshot_interval=1000)
+    p.sources = [Source(component='Ez', center=(2.*j-14, 0, 0), wavelength=1, pulse_cycles=1) for j in range(15)]
+    p.monitors = [p.monitors[0], FieldMonitor(id='line', normal='y', size=(16, 0, 4), spectrum=SpectrumSettings(sampling='frequency', frequency_points=3, apodization='none'))]
+    allocate = YeePass.allocate
+    monkeypatch.setattr(YeePass, 'allocate', lambda self, **options: self.divide(400) or allocate(self, **options))
+    assert_same(p, 4)
 
 
 @gpu

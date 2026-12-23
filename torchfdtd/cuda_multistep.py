@@ -195,7 +195,7 @@ class YeePass:
     def shorten(self, steps):
         """Compile a kernel for passes of `steps` < T steps on the same arrays, which launch() then uses for them."""
         part = copy.copy(self)
-        part.pace = False
+        part.pace, part.parts = False, {}
         part._plan(steps, self.sizes)
         part.source = part._source()
         part._build()
@@ -786,7 +786,7 @@ class _RegionSource:
         if not self.sparse:
             return out
         out += [f'unsigned int* const busy = (unsigned int*)(S+{self.busy_at});', f'const bool thinned = {" || ".join(f"thinned{j}" for j in self.sparse)};',
-                f'if (thinned) {{ for (int m = tid; m <= (i1-i0)/32; m += {k.threads}) {{ unsigned int bits = 0;', 'for (int b = 0; b < 32; ++b) {']
+                f'if (thinned) {{ for (int m = tid; m <= (i1-i0)/32; m += {self.used}) {{ unsigned int bits = 0;', 'for (int b = 0; b < 32; ++b) {']
         for j in self.sparse:
             group = k.groups[j]
             out.append(f'if (thinned{j}) for (int t = {self.sampled_level(group)}; t < steps; t += {group.every}) {{')

@@ -7,6 +7,13 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- `device_s_parameters` returns the complex S matrix between the waveguide ports of a 3D Project at one or more wavelengths, for bends, splitters, crossings, couplers and rings, and `waveguide_modes` returns neff and the polarization of a cross-section ([PIC.md](PIC.md)). `examples/pic_splitter.py` computes a 1x2 silicon splitter (b54f38f).
+- The MCP server has four more tools for photonic integrated circuits: `inspect_gds`, `project_from_gds`, `waveguide_modes` and `device_s_parameters`. `validate_project`, `run_project` and `python_script` also take the path of a project file (b54f38f).
+
 ## 1.9.0 (2026-12-23)
 
 ### Added

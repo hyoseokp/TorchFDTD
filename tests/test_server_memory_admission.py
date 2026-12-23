@@ -368,7 +368,8 @@ def test_input_limits_of_the_models_hold_under_memory_admission(memory_client):
     cases = {'at most 16 items': dict(base, materials=[base['materials'][0], lorentz, *base['materials'][2:]]),
              'at most 120 characters': dict(base, name='x'*121),
              'at most one million cells': dict(base, region=dict(base['region'], mesh=1e-9)),
-             'signed 32-bit field index of the fused CUDA kernels), which 716,000,000 cells reach': dict(base, region=dict(base['region'], **index_bound))}
+             'signed 32-bit field index of the fused CUDA kernels), which 716,000,000 cells reach': dict(base, region=dict(base['region'], **index_bound, backend='cpu')),
+             'limited to cells below 2**31': dict(base, region=dict(base['region'], **{**index_bound, 'size': (100., 100., 214.8)}))}
     for message, project in cases.items():
         response = memory_client.post('/api/validate', json=project)
         assert response.status_code == 422 and message in response.text, (message, response.text[:300])

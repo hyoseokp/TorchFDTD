@@ -400,8 +400,9 @@ cancelled. The banks are scratch, not a restart journal.
 ## Tiled (approximate, large devices)
 
 The fifth Memory entry runs the [overlapping-tile decomposition](TILED_STITCHING.md)
-forward only. It is not an exact method and Auto never selects it: use it for a
-planar device that fits no memory tier, and read the indicator.
+forward only. It is not an exact method, and Auto selects it only with the
+**Allow approximate tiling in Auto** consent: use it for a planar device that
+fits no memory tier, and read the indicator.
 
 The panel that appears holds `Region.tiling`:
 

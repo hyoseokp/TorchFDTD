@@ -16,16 +16,15 @@ configured now, and the results panel of a finished run shows what was done.
 | Off | `backend="cpu"`, both kernels `"torch"` | NumPy/PyTorch CPU |
 
 A project that sets no kernel has `"auto"` for both. A resident run then uses
-the fused kernels when CuPy imports and compiles a kernel for the device, the
-fields are real and the grid is within the fused index range (3 x cells below
-2^31), and the PyTorch kernels otherwise. The result summary names the kernels
-that ran. `"auto"` is not written to project JSON.
+the fused kernels when CuPy imports and compiles a kernel for the device and the
+fields are real, and the PyTorch kernels otherwise. The result summary names the
+kernels that ran. `"auto"` is not written to project JSON.
 
 A resident run on the fused kernels can advance up to four time steps in one
 launch, in 2D up to eight, with the same result bit for bit. It does so on its own when the run is
 long enough to repay compiling the kernel
-([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run is not
-bound to the index range above: a 3D grid may have up to 2^31 cells.
+([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run takes 3D
+grids of up to 2^31 cells, and every other resident run a third of that.
 
 The switch is disabled, with a tooltip, when `/api/health` reports no CUDA
 device. `/api/health` also reports `cupy`, the GPU name, `gpu_free_bytes`,
@@ -140,7 +139,8 @@ the fused CUDA kernels and the subpixel operator address a field array with
 signed 32-bit integers; the rule applies to every resident path, including the
 Torch and NumPy updates that would not need it. The exception is a real 3D
 CUDA run of `Simulation` that advances several steps per launch
-([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)), which takes grids below 2^31 cells.
+([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)), which takes grids below 2^31 cells,
+counted with z filled up to a multiple of four.
 Auto keeps the lower bound, so such a grid needs Resident in the selector. Under the fixed limits of the
 workbench server a byte budget (`resident_budget_bytes` of the adjoint,
 mode-network and design paths) does not lift the 8,000,000-cell limit; under

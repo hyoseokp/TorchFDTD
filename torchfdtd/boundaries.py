@@ -98,9 +98,9 @@ ABSORBER_PATHS = 'Absorber faces are implemented by the resident Yee Simulation 
 
 
 def chosen_absorber_faces(region):
-    """(axis, side) of the faces with BoundaryFace.absorber."""
+    """(axis, side) of the PML faces with BoundaryFace.absorber."""
     return {(axis, side) for axis in range(3) if region.shape[axis] > 1
-            for side, face in enumerate(region.boundaries.pair(axis)) if face.absorber}
+            for side, face in enumerate(region.boundaries.pair(axis)) if face.absorber and face.kind == 'pml'}
 
 
 def absorber_faces(project):
@@ -114,10 +114,10 @@ def absorber_faces(project):
     Every other source lies in the interior, where the absorber has no loss.
     """
     r = project.region
-    faces = chosen_absorber_faces(r)
+    faces = chosen = chosen_absorber_faces(r)
     if r.pml_dispersion == 'absorber':
         from .stability_checks import dispersive_structures_in_pml
-        faces |= {('xyz'.index(name[0]), int(name.endswith('max'))) for _, names in dispersive_structures_in_pml(project) for name in names}
+        faces = chosen | {('xyz'.index(name[0]), int(name.endswith('max'))) for _, names in dispersive_structures_in_pml(project) for name in names}
     faces = tuple(sorted(faces))
     tolerance = 1e-6*r.reference_step
     for source in project.sources:
@@ -132,7 +132,7 @@ def absorber_faces(project):
                 raise ValueError(f'{source.name}: a soft sheet with extend_through_pml crosses the absorber face '
                                  f'{"xyz"[axis]}_{"max" if side else "min"}; the absorber damps the sheet inside the layer '
                                  '(a 27 to 37 percent power error in the interior, docs/BOUNDARIES.md). End the sheet at the '
-                                 'interior or use pml_dispersion="ade".')
+                                 'interior or '+('keep the CPML on that face.' if (axis, side) in chosen else 'use pml_dispersion="ade".'))
     return faces
 
 

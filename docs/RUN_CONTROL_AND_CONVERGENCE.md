@@ -61,7 +61,7 @@ if result.summary["termination_reason"] == "paused":
 
 The state is also saved when a cancellation token stops the run. It is written beside the old file and then takes its place, so an interrupted write leaves the last complete state. `summary["resumed_from"]` is the step from which a run continued.
 
-The fields, CPML memories, material states, accumulated spectra, traces, frames and checks are saved as they are, so a run in parts gives the result of an uninterrupted run bit for bit. A paused run returns the traces and spectra up to its last step. The state belongs to one project, one precision and device type, one number of steps per launch and one version of TorchFDTD, and anything else is refused. Nonlocal operators, tensor materials, endpoint storage (PMC), streamed and tiled runs, batches and adjoints have no saved state.
+The fields, CPML memories, material states, accumulated spectra, traces, frames and checks are saved as they are, so a run in parts gives the result of an uninterrupted run bit for bit. A paused run returns the traces and spectra up to its last step. The state belongs to one project, one precision and device type, one choice of kernels, outputs, checks and steps per launch, and one version of TorchFDTD. A call that differs in any of them is refused. Nonlocal operators, tensor materials, endpoint storage (PMC), streamed and tiled runs, batches and adjoints have no saved state.
 
 A state in host memory suits several runs that take turns on one GPU, because `RunState` keeps its memory from one save to the next:
 

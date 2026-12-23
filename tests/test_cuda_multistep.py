@@ -170,6 +170,10 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'wide': True}),     # the 64-bit index of grids of 2^31/3 cells and more
     ((37, 47, 53), 'poa', 'float32', 3, {'wide': True, 'grey': True}),
     ((24, 48, 48), 'oep', 'float64', 2, {'wide': True, 'levels': 2}),
+    ((30, 48, 44), 'ppp', 'float32', 4, {'wide': True}),     # in strips of 4 cells, and below of 10 cells and of one
+    ((30, 40, 50), 'poo', 'float32', 4, {'wide': True}),
+    ((24, 47, 53), 'opo', 'float32', 2, {'wide': True}),
+    ((24, 31, 31), 'pee', 'float64', 3, {'shared': 99*1024}),          # only narrow tiles fit
     ((90, 171, 1), 'pp', 'float32', 6, {}),                  # more steps in 2D
     ((150, 300, 1), 'pp', 'float32', 8, {'chunk': 40}),
     ((64, 260, 1), 'oo', 'float32', 12, {}),
@@ -442,6 +446,19 @@ def test_left_over_steps_have_a_kernel_of_their_own(monkeypatch, steps, interval
         assert not any(part() for part in parts)              # they would keep the fields of the finished run
     finally:
         gc.enable()
+
+
+@gpu
+def test_the_material_table_is_complete_before_it_is_read(cuda_backend):
+    cuda_backend('float32')
+    for shape, walls, steps in (((40, 48, 1), 'pp', 4), ((40, 40, 1), 'oo', 8), ((40, 128, 1), 'pp', 8)):
+        grid = YeeGrid(region_of(shape, walls))
+        grid.inverse_permittivity[1:3] = .5
+        grid.inverse_permittivity[3:5] = .25
+        kernel = YeePass(grid, steps, polarizations=(0,))
+        kernel.allocate(codes=material_codes(grid.inverse_permittivity))
+        behind = kernel.source.split('rows[n] = table.row[n];')[1]
+        assert '__syncthreads();' in behind[:behind.index('rows[')]
 
 
 @gpu

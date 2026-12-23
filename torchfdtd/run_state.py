@@ -43,7 +43,7 @@ class RunState:
     def capture(self, arrays, settings, **values):
         """Copy the arrays of a run into host memory, that of the last capture where it fits.
 
-        settings: what the run that continues must have in common with this one."""
+        settings: what the run that continues must have in common with this one, among it the files of the package as `sources`."""
         arrays = [torch.from_numpy(a) if isinstance(a, np.ndarray) else a for a in arrays]
         held = self.data['arrays'] if self.data else []
         if [(a.shape, a.dtype) for a in held] != [(a.shape, a.dtype) for a in arrays]:
@@ -51,13 +51,11 @@ class RunState:
         self.data = None                                      # an interrupted copy is no state
         for a, b in zip(held, arrays):
             a.copy_(b)
-        from .streamed_restart import runtime_sources
-        self.data = dict(format=FORMAT, sources=runtime_sources(), settings=settings, arrays=held, **values)
+        self.data = dict(format=FORMAT, settings=settings, arrays=held, **values)
 
     def check(self, settings):
         """Refuse a state of another project, version or kind of run. A setting 'auto' takes the saved one."""
-        from .streamed_restart import runtime_sources
-        if self.data['sources'] != runtime_sources():
+        if self.data['settings']['sources'] != settings['sources']:
             raise ValueError('Another version of TorchFDTD saved this run. Only the same version continues it.')
         for name, value in self.data['settings'].items():
             if settings[name] not in (value, 'auto'):

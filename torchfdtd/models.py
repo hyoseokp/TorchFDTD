@@ -187,12 +187,6 @@ class BoundaryFace(Model):
     # The layers hold a graded, matched electric and magnetic conductivity in place of the CPML (docs/BOUNDARIES.md).
     absorber: bool = False
 
-    @model_validator(mode='after')
-    def _absorber_layers(self):
-        if self.absorber and self.kind != 'pml':
-            raise ValueError('absorber=True describes the layers of a PML face and requires kind="pml".')
-        return self
-
     @model_serializer(mode='wrap')
     def _omit_unset_absorber(self, handler):
         # A face without it serializes, and therefore hashes and loads in earlier versions, as before the field existed.
@@ -352,7 +346,10 @@ class Region(Model):
         if refusal:
             return refusal
         cells = math.prod(self.shape)
-        several_steps &= self.dimension == '3d' and self.backend != 'cpu' and self.interface_method == 'staircase' and not self.complex_fields
+        nz = self.shape[2]
+        several_steps &= nz > 1 and self.backend != 'cpu' and self.cuda_kernel != 'torch' and self.interface_method == 'staircase' and not self.complex_fields
+        if several_steps:
+            cells = cells//nz*(-(-nz//4)*4)                   # their kernel fills up the last axis
         if (1 if several_steps else 6 if self.complex_fields else 3)*cells >= RESIDENT_INDEX_LIMIT:
             # Applied to every resident path, although only the fused CUDA kernels and the subpixel operator need it.
             return (f'Resident execution is limited to {"" if several_steps else "3 x "}cells below 2**31 (the signed 32-bit field index of the fused '

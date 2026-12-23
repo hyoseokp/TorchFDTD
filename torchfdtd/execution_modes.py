@@ -268,6 +268,7 @@ def _describe(storage, options, reservation, health):
 
 
 def _resident_fit(project, summary, backend, health, cells):
+    from .cuda_multistep import supported
     from .solver import estimate
     summary = summary or estimate(project)
     required = int(summary['estimated_memory_mb']*2**20)
@@ -278,7 +279,7 @@ def _resident_fit(project, summary, backend, health, cells):
     limit = int(free*fraction) if free is not None else None
     fits, reason = True, f'resident estimate {_gib(required)} within {fraction:.0%} of {pool} ({_gib(free)})'
     cell_limit = effective_limit(project.region.resident_cell_limit, 'resident_cells')
-    refusal = project.region.resident_refusal(several_steps=project.region.execution_mode == 'resident')
+    refusal = project.region.resident_refusal(several_steps=project.region.execution_mode == 'resident' and supported(project))
     if project.region.memory_mode == 'streamed':
         fits, reason = False, 'memory_mode is streamed'
     elif cell_limit is not None and cells > cell_limit:
@@ -643,9 +644,9 @@ def _tiled_candidate(project, backend, health):
         plan, notes = _tiled_plan(project)
         # Tiles inherit pml_dispersion: a tile face that a dispersive structure crosses becomes an absorber, and a
         # sheet extended through such a face is refused here (boundaries.absorber_faces), as run_tiled does before any tile runs.
-        from .boundaries import absorber_faces
+        from .boundaries import absorber_faces, chosen_absorber_faces
         faces = [absorber_faces(tile.project) for tile in plan.tiles]
-        absorbed = sum(map(bool, faces))
+        absorbed = sum(bool(set(f)-chosen_absorber_faces(tile.project.region)) for tile, f in zip(plan.tiles, faces))
         if absorbed:
             notes.append(f'pml_dispersion="absorber": {absorbed} of {len(plan.tiles)} tiles have absorber faces where dispersive '
                          'structures cross the tile boundary; they reflect about 1e-2 to 1 at oblique incidence and across '

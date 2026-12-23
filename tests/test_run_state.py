@@ -1,4 +1,5 @@
 """A run that stops and continues from its saved state must give the result of an uninterrupted run bit for bit."""
+import math
 import threading
 
 import numpy as np
@@ -48,12 +49,12 @@ def test_stopped_cpu_runs_continue_to_the_same_result(tmp_path, place):
     p = project()
     p.region.steps, p.region.snapshot_interval = 21, 4
     p.region.run_control.check_interval = 5
-    state = RunState() if place == 'memory' else tmp_path/'run.pt'
+    state = RunState() if place == 'memory' else tmp_path/'new folder'/'run.pt'
     result, parts = in_parts(p, state)
     assert parts == 21 and result.summary['resumed_from'] == 20
     assert_equal(result, Simulation(p).run())
     if place == 'file':
-        assert [path.name for path in tmp_path.iterdir()] == ['run.pt'] and RunState.load(state).steps == 20
+        assert [path.name for path in state.parent.iterdir()] == ['run.pt'] and RunState.load(state).steps == 20
 
 
 def other_states(name, backend='cpu'):
@@ -88,20 +89,39 @@ def test_a_cancelled_run_keeps_its_state_and_intervals_save_it(tmp_path):
     result = Simulation(p).run(checkpoint=path, checkpoint_interval=50, progress=lambda event: steps.append(RunState.load(path).steps))
     assert sorted(set(steps)) == [68, 100, 150] and result.summary['resumed_from'] == 68
     assert_equal(result, Simulation(p).run())
+    # The checks after the save do not enter a state in memory.
+    p.region.run_control.check_interval = 10
+    state, reference = RunState(), Simulation(p).run()
+    for steps in (0, 150):
+        result = Simulation(p).run(checkpoint=state, checkpoint_interval=50)
+        assert result.summary.get('resumed_from', 0) == steps and state.steps == 150
+        assert_equal(result, reference)
 
 
-def test_a_state_is_refused_by_another_run(tmp_path):
+def test_a_state_is_refused_by_another_run(tmp_path, monkeypatch):
     p, state = project(), RunState()
     Simulation(p).run(checkpoint=state, stop_after=0)
     with pytest.raises(ValueError, match='monitors_only=False, this one has True'):
         Simulation(p).run(checkpoint=state, monitors_only=True)
-    other = p.model_copy(deep=True)
-    other.sources[0].amplitude = 2
-    with pytest.raises(ValueError, match='plan_hash'):
-        Simulation(other).run(checkpoint=state)
-    state.data['sources'] = 'other'
+    for name, change in (('plan_hash', lambda q: setattr(q.sources[0], 'amplitude', 2)),
+                         ("precision='float64', this one has 'float32'", lambda q: setattr(q.region, 'precision', 'float32')),
+                         ("field='Ez', this one has 'Hy'", lambda q: setattr(q.region, 'field', 'Hy')),
+                         ('snapshot_interval=37, this one has 20', lambda q: setattr(q.region, 'snapshot_interval', 20)),
+                         ('run_control', lambda q: setattr(q.region.run_control, 'check_interval', 10))):
+        other = p.model_copy(deep=True)
+        change(other)
+        with pytest.raises(ValueError, match=name):
+            Simulation(other).run(checkpoint=state)
+    # The version is that of the files at the start of a run, whatever happens to them later.
+    from torchfdtd import streamed_restart
+    versions = iter('aab')
+    monkeypatch.setattr(streamed_restart, 'runtime_sources', lambda: {'solver.py': next(versions)})
+    state = RunState()
+    for _ in range(2):
+        Simulation(p).run(checkpoint=state, stop_after=0)
     with pytest.raises(ValueError, match='Another version'):
         Simulation(p).run(checkpoint=state)
+    monkeypatch.undo()
     with pytest.raises(ValueError, match='holds no run'):
         RunState().save(tmp_path/'none.pt')
     torch.save({'steps': 3}, tmp_path/'other.pt')
@@ -110,10 +130,22 @@ def test_a_state_is_refused_by_another_run(tmp_path):
     for options in ({'stop_after': 1.}, {'checkpoint_interval': 5}, {'checkpoint': state, 'checkpoint_interval': 0}):
         with pytest.raises(ValueError, match='checkpoint'):
             Simulation(p).run(**options)
+    with pytest.raises(ValueError, match='number of seconds'):
+        Simulation(p).run(checkpoint=state, stop_after=math.nan)
     nonlocal_run = Simulation(p)
     nonlocal_run._filtered = True
     with pytest.raises(ValueError, match='nonlocal'):
         nonlocal_run._run(None, None, True, 1, False, False, 'auto', checkpoint=state)
+
+
+def test_a_loaded_state_does_not_count_as_used_memory(tmp_path, monkeypatch):
+    """It is freed before the results need memory."""
+    p, path = project(), tmp_path/'run.pt'
+    Simulation(p).run(checkpoint=path, stop_after=0)
+    loaded, load = [], RunState.load
+    monkeypatch.setattr(RunState, 'load', lambda path: loaded.append(path) or load(path))
+    monkeypatch.setattr('torchfdtd.memory_profile.host_memory', lambda: dict(available_bytes=0 if loaded else 2**40))
+    assert Simulation(p).run(checkpoint=path).summary['resumed_from'] == 1 and loaded
 
 
 @gpu

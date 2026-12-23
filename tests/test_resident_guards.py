@@ -17,7 +17,8 @@ import numpy as np
 import pytest
 import torch
 
-from torchfdtd import FieldMonitor, Monitor, Project, Region, Simulation, Source, Structure
+from torchfdtd import FieldMonitor, Material, Monitor, Project, Region, Simulation, Source, Structure
+from torchfdtd.cuda_multistep import supported
 from torchfdtd.execution_modes import _resident_fit, resolve_execution
 from torchfdtd.models import SERVER_LIMITS, ProjectLimits, demo_project, effective_limit, server_limit, server_limits
 from torchfdtd.plan import resolve_plan
@@ -174,7 +175,7 @@ def test_cpu_simulation_is_admitted_by_the_available_host_memory(monkeypatch):
         Simulation(p).run()
 
 
-def test_the_32_bit_field_index_bound_holds_without_a_cell_limit():
+def test_the_32_bit_field_index_bound_holds_without_a_cell_limit(monkeypatch):
     # 1000 x 1000 x 716 real cells: 3 x cells reaches 2**31, which the per-step fused kernels cannot address.
     settings = dict(dimension='3d', size=(100., 100., 71.6), mesh=.1, pml_cells=3)
     for change in ({'backend': 'cpu'}, {'interface_method': 'subpixel', 'material_sampling': 'yee'}):
@@ -186,11 +187,26 @@ def test_the_32_bit_field_index_bound_holds_without_a_cell_limit():
         region.require_resident()
     with pytest.raises(ValueError, match='limited to cells below 2\\*\\*31 .* which 2,148,000,000 cells reach'):
         Region(**{**settings, 'size': (100., 100., 214.8)}, execution_mode='resident', backend='cuda')
+    for change in ({'cuda_kernel': 'torch'}, {'size': (129., 129., 129.)}):         # 1290 cells along the last axis are filled up to 1292
+        with pytest.raises(ValueError, match='signed 32-bit'):
+            Region(**{**settings, **change}, execution_mode='resident', backend='cuda')
     region = Region(**settings)
     assert 3*math.prod(region.shape) >= 2**31 and 'signed 32-bit' in region.resident_refusal()
     project = Project(region=region, sources=[Source(center=(0, 0, 0))])
     fit = _resident_fit(project, dict(estimated_memory_mb=1.), 'cpu', dict(CPU_RECORD, host_available_bytes=2**50), math.prod(region.shape))
     assert not fit['fits'] and 'signed 32-bit' in fit['reason'] and fit['cell_limit'] is None
+    # A project whose sources or media need the per-step kernels is refused before anything is planned.
+    region = Region(**settings, execution_mode='resident', backend='cuda')
+    for change, allowed in (({}, True), ({'sources': [Source(kind='tfsf', size=(1, 1, 1))]}, False),
+                            ({'materials': [Material(name='gold', model='drude')], 'structures': [Structure(material='gold')]}, False)):
+        project = Project(**{'region': region, 'sources': [Source(center=(0, 0, 0))], 'monitors': [Monitor()], **change})
+        assert supported(project) == allowed
+        fit = _resident_fit(project, dict(estimated_memory_mb=1.), 'cuda', dict(CPU_RECORD, gpu_free_bytes=2**50, host_available_bytes=2**50), math.prod(region.shape))
+        assert fit['fits'] == allowed
+        if not allowed:
+            with monkeypatch.context() as patch, pytest.raises(ValueError, match='3 x cells below'):
+                patch.setattr(Simulation, '_resolved_plan', None)
+                Simulation(project).run()
     below = Region(**{**settings, 'size': (100., 100., 71.5)}, execution_mode='resident')
     assert 3*math.prod(below.shape) < 2**31 and below.resident_refusal() is None
 

@@ -875,6 +875,8 @@ class Simulation:
         """
         from .cuda_multistep import validate_steps
         validate_steps(steps_per_launch)
+        if stop_after is not None and not stop_after >= 0:
+            raise ValueError('stop_after must be a number of seconds from 0 on.')
         deadline = None if stop_after is None else time.perf_counter()+stop_after
         if checkpoint is None and (checkpoint_interval is not None or stop_after is not None):
             raise ValueError('checkpoint_interval and stop_after require a checkpoint.')
@@ -935,7 +937,8 @@ class Simulation:
         from .cuda_graph import CudaStepGraphs, observation_schedule, validate_graph_steps
         p, r = self.project, self.project.region
         use_cuda = r.backend == 'cuda' or (r.backend == 'auto' and torch.cuda.is_available())
-        r.require_resident(several_steps=use_cuda and steps_per_launch != 1)
+        from .cuda_multistep import supported
+        r.require_resident(several_steps=use_cuda and steps_per_launch != 1 and not fused_ade and not self._filtered and supported(p))
         validate_graph_steps(cuda_graph_steps, use_cuda and cuda_graph)
         if use_cuda and not torch.cuda.is_available():
             raise RuntimeError('CUDA requested but unavailable. Install a CUDA-enabled PyTorch build or choose CPU.')
@@ -947,20 +950,27 @@ class Simulation:
         from .plan import resources_copy
         plan = self._resolved_plan()
         stats = resources_copy(plan)
+        from .memory_profile import host_memory
+        available = host_memory()['available_bytes']          # before a saved state is loaded, whose memory is free again when the results need theirs
         saved = None
         if checkpoint is not None:
             from .run_state import RunState
+            from .streamed_restart import runtime_sources
             held = isinstance(checkpoint, RunState)
+            if not held:
+                Path(checkpoint).parent.mkdir(parents=True, exist_ok=True)
             saved = checkpoint if held else RunState.load(checkpoint) if Path(checkpoint).exists() else RunState()
-            settings = dict(plan_hash=plan.plan_hash, monitors_only=monitors_only, fused_ade=fused_ade, steps_per_launch=steps_per_launch)
+            # What the plan hash leaves out although the state or the result depends on it.
+            settings = dict(sources=runtime_sources(), plan_hash=plan.plan_hash, device='cuda' if use_cuda else 'cpu', cuda_kernel=cuda_kernel,
+                            cuda_monitor_kernel=resolve_cuda_kernel(r, 'cuda_monitor_kernel'),
+                            **r.model_dump(include={'precision', 'field', 'slice_axis', 'slice_position', 'complex_display', 'snapshot_interval', 'run_control'}),
+                            monitors_only=monitors_only, fused_ade=fused_ade, steps_per_launch=steps_per_launch)
             if saved.data:
                 saved.check(settings)
                 steps_per_launch = saved.data['settings']['steps_per_launch']
         # Admission by the resident estimate: 75% of the free device memory and 80% of the
         # available host memory for the run's host arrays, or 80% of the available host memory
         # on the CPU, the margins of the Auto policy.
-        from .memory_profile import host_memory
-        available = host_memory()['available_bytes']
         host_required = stats.get('host_estimated_mb' if use_cuda else 'estimated_memory_mb')
         if use_cuda:
             from .cuda_memory import cuda_mem_info
@@ -1035,7 +1045,7 @@ class Simulation:
                 # The fused tile selects its CPML bank from the same counter
                 # used by the sources and monitors, even inside CUDA graphs.
                 g.step_counter = torch.zeros(1, device=g.E.device, dtype=torch.long)
-        if r.resident_refusal() is None or fused_ade:         # else the grid is too large for them, see prepare_run
+        if r.resident_refusal() is None:                      # else the grid is too large for them, see prepare_run
             configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
@@ -1178,7 +1188,7 @@ class Simulation:
             keep_frames()
             saved.capture(arrays(), dict(settings, steps_per_launch=multistep.T if multistep is not None else 1), steps=completed,
                           seconds=time.perf_counter()-compute_start, traces=torch.as_tensor(host(traces[:completed])),
-                          decision={name: getattr(decision, name) for name in ('peak', 'frozen_peak', 'below', 'history')},
+                          decision=dict(peak=decision.peak, frozen_peak=decision.frozen_peak, below=decision.below, history=list(decision.history)),
                           frames=[torch.as_tensor(frame) for frame in frames], frame_steps=list(frame_steps))
             if not held:
                 saved.save(checkpoint)

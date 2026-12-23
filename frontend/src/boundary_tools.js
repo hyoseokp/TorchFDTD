@@ -13,7 +13,7 @@ export function setupBoundaryTools({state,api,esc,commit}) {
   dialog.querySelectorAll('[data-boundary-preset]').forEach(button=>button.onclick=()=>selects.filter(s=>!s.disabled).forEach(s=>s.value=button.dataset.boundaryPreset));
   dialog.querySelector('[data-endpoint-profile]').onclick=()=>{
    const active=selects.filter(s=>!s.disabled&&s.value==='pml');
-   active.forEach(s=>Object.assign(draft.region.boundaries[s.dataset.face],{layers:null,sigma_scale:1,kappa:1,alpha:0,polynomial:3,alpha_polynomial:0}));
+   active.forEach(s=>Object.assign(draft.region.boundaries[s.dataset.face],{layers:null,sigma_scale:1,kappa:1,alpha:0,polynomial:3,alpha_polynomial:0,absorber:false}));
    dialog.querySelector('[data-boundary-status]').textContent=active.length?'Supported endpoint CPML profile staged for '+active.length+' selected PML faces. Apply to validate.':'Select at least one PML face first.';
   };
   dialog.querySelector('[data-boundary-close]').onclick=()=>dialog.close();

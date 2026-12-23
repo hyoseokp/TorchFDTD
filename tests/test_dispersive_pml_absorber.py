@@ -260,8 +260,17 @@ def test_a_face_without_an_absorber_is_saved_as_before_the_field_existed():
     assert 'absorber' not in BoundaryFace().model_dump() and p.model_dump_json().count('"absorber"') == 1      # the pml_dispersion
     assert Project.model_validate_json(chosen.model_dump_json()) == chosen and chosen.region.boundaries.y_max.absorber
     assert resolve_plan(chosen).plan_hash != resolve_plan(with_absorber_faces(chosen, [(0, 0)])).plan_hash
-    with pytest.raises(ValueError, match='requires kind="pml"'):
-        BoundaryFace(kind='periodic', absorber=True)
+
+
+def test_a_face_of_another_kind_ignores_its_layer_settings():
+    from torchfdtd import FDTD
+    f = FDTD()
+    f.project = with_absorber_faces(slab_project(), [(1, 0), (1, 1)])
+    f.set('y min bc', 'PEC')
+    f.set('y max bc', 'PEC')
+    assert f.project.region.boundaries.y_max.absorber and absorber_faces(f.project) == ((0, 1),)
+    f.set('y min bc', 'PML')
+    assert absorber_faces(f.project) == ((0, 1), (1, 0))
 
 
 def test_chosen_faces_are_those_of_the_dispersive_mode():

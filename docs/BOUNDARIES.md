@@ -248,9 +248,9 @@ The next table shows the price. It lists the reflected power for a wavelength of
 | Absorber, 48 cells, `sigma_scale=1` | 4.1e-15 | 1.4e-4 | 8.5e-3 | 0.14 | 3.0e-2 | -1.9e-6 |
 | Absorber, 96 cells, `sigma_scale=0.30` | 5.7e-6 | 9.5e-8 | 2.4e-8 | 3.4e-3 | 6.4e-3 | -3.7e-8 |
 
-At normal incidence in vacuum the field falls by exp(-τ) on its way to the wall, with τ = 40 · `sigma_scale` · L / ((L + 1)(`polynomial` + 1)) for L layers, and about exp(-4τ) of the power returns. `sigma_scale=0.3` gives τ = 3 for the default `polynomial=3`. A stronger loss starts more abruptly and reflects more at oblique incidence, a deeper layer less.
+At normal incidence in vacuum the field falls by exp(-τ) on its way to the wall, with τ = 40 · `sigma_scale` · L / ((L + 1)(`polynomial` + 1)) for L layers, times the cell size over the smallest step of the mesh, and about exp(-4τ) of the power returns. `sigma_scale=0.3` gives τ = 3 for the default `polynomial=3`. A stronger loss starts more abruptly and reflects more at oblique incidence, a deeper layer less.
 
-`kappa` and `alpha` of such a face must keep their defaults. The faces need `pml` as their kind, staircase interfaces, and no PMC or symmetric face elsewhere. `Simulation` and `run_tensor_batch` implement them, and the other solvers refuse them. On CUDA, runs with absorber faces along one axis advance several steps per launch ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)). They take less time and memory than with a CPML there, because the layer has no memory variables.
+`kappa` and `alpha` of such a face must keep their defaults. The faces need `pml` as their kind. On another kind the setting has no effect, like the other settings of the layer. They also need staircase interfaces and no PMC or symmetric face elsewhere, and a sheet with `extend_through_pml` cannot cross them. `Simulation` and `run_tensor_batch` implement them, and the other solvers refuse them. On CUDA, runs with absorber faces along one axis advance several steps per launch ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)). They take less time and memory than with a CPML there, because the layer has no memory variables.
 
 ```bash
 python -m benchmarks.absorber_layer --layers 48 --cells 20

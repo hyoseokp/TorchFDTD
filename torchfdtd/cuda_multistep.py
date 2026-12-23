@@ -33,7 +33,7 @@ from typing import NamedTuple
 import numpy as np
 import torch
 
-from .boundaries import CURL_TERMS
+from .boundaries import CURL_TERMS, absorber_faces
 from .cuda_kernels import _compile, _direct_cuda_view
 from .cuda_monitors import plane_blocks
 
@@ -145,7 +145,8 @@ def _component(c, names):
 
 
 def _table(name, rows):
-    return f'__constant__ int {name}[{len(rows)}][{len(rows[0])}] = {{'+', '.join('{'+','.join(map(str, row))+'}' for row in rows)+'};'
+    place = '__constant__' if len(rows) <= 2**10 else '__device__ const'               # the constant memory of all tables ends at 64 KiB
+    return f'{place} int {name}[{len(rows)}][{len(rows[0])}] = {{'+', '.join('{'+','.join(map(str, row))+'}' for row in rows)+'};'
 
 
 class YeePass:
@@ -175,8 +176,11 @@ class YeePass:
         self.periodic = [axis in grid.wrap for axis in range(3)]
         self.width = self.nf if self.periodic[self.fast] else -(-self.nf//4)*4
         self.plane = self.ns*self.width
+        self.wide = 3*nx*self.plane >= 2**31                  # the place of a value in the fields needs 64 bits, that in a strip 32
         # 16 cells of FP32 are 64 bytes, the least that a GPU reads from its memory. A 2D grid is one strip.
-        self.strip = self.width if flat else min((n for n in range(12, 33, 4) if self.width % n == 0), key=lambda n: abs(n-16), default=self.width)
+        whole = math.gcd(self.width, 4)                       # a run of cells never lies in two strips
+        lengths = [n for n in (range(whole, self.width+1, whole) if self.wide else range(12, 33, 4)) if self.width % n == 0]
+        self.strip = self.width if flat else min(lengths, key=lambda n: abs(n-16), default=self.width)
         self.strips, self.step = self.width//self.strip, self.ns*self.strip        # step: cells of a strip in one plane
         self.sources = sources or {'E': [], 'H': []}
         self.points, self.boxes = list(points), list(boxes)
@@ -184,7 +188,6 @@ class YeePass:
             raise Unsupported(f'more than {EVENTS} source terms or {EVENTS} recorded points')
         if nx*self.plane >= 2**31 or 3*nx*self.step >= 2**31:
             raise Unsupported('grids of 2^31 cells, or in 2D a third of them')
-        self.wide = 3*nx*self.plane >= 2**31                  # the place of a value in the fields needs 64 bits
         if self.periodic[0] and nx <= steps:
             raise Unsupported(f'a periodic x axis of {nx} cells')
         self._layers()
@@ -197,8 +200,10 @@ class YeePass:
         self.limit = shared or self.attributes['MaxSharedMemoryPerBlockOptin']           # bytes for a block
         self.parts = {}                                       # kernels for shorter passes
         self.palette, self.two = True, False                  # until allocate() knows the medium
-        self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame,
-                               narrow=narrow or (self.slow in self.pml, self.fast in self.pml)))
+        for walls in [narrow] if narrow else [(self.slow in self.pml, self.fast in self.pml), (True, True)]:
+            self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame, narrow=walls))
+            if self.shared <= self.limit:                     # else with narrow tiles at every wall, which take less
+                break
         if chunk:
             self.divide(chunk)
         if self.shared > self.limit:
@@ -240,7 +245,7 @@ class YeePass:
         nx = self.shape[0]
         parts = [fill*self.running//self.blocks for fill in (1, 2, 3, 4)]
         parts += [math.ceil(nx/planes) for planes in (nx, 2*PLANES[0], *PLANES) if planes >= 40 or self.blocks*nx <= 4*self.running*planes]
-        return sorted({math.ceil(nx/max(1, min(p, nx//4))) for p in parts}, reverse=True)
+        return sorted({math.ceil(nx/max(1, min(p, nx//4, 2**16-1))) for p in parts}, reverse=True)
 
     def tune(self, options):
         """Keep the block length of the fastest trial passes and return their seconds per step.
@@ -1306,7 +1311,7 @@ class _RegionSource:
             for name, values, at in (('rows', 'table.row', self.table_at),)*(self.absorber in (None, 0))+(('inverse', 'inverse_rows', self.inverse_at),)*(self.absorber is not None):
                 out += [f'{self.real4}* const {name} = ({self.real4}*)(S+{at});',
                         f'for (int n = tid; n < {self.table_rows}; n += {self.used}) {name}[n] = {values}[n];']
-            out += ['__syncthreads();']*self.alone
+            out += ['__syncthreads();']*self.flat             # its first plane looks the table up
         out += self.busy_planes()
         begin, last = max(low+T-1, T), nx-max(high, self.ahead)-1
         dense = bool(self.dense_sources or self.dense_boxes)
@@ -1822,6 +1827,14 @@ def validate_steps(value):
     return value
 
 
+def supported(project):
+    """Whether the media, sources and faces of a project allow several steps per launch, as far as they tell before the grid exists."""
+    region, used = project.region, {s.material for s in project.structures if s.enabled}
+    return not (any(m.oscillators for m in project.materials if m.name in used) or any(s.enabled and s.kind == 'tfsf' for s in project.sources)
+                or region.cuda_monitor_kernel == 'torch' and any(m.enabled and m.kind == 'field' for m in project.monitors)
+                or len({axis for axis, _ in absorber_faces(project)}) > 1)
+
+
 def _check_support(grid, monitors):
     from .cuda_kernels import resolve_cuda_kernel
     if not grid.is_torch or not grid.E.is_cuda:
@@ -1894,7 +1907,7 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
             kernel.divide(planes)
         elif long or request == 'auto':
             seconds = kernel.tune(kernel.options() if long else [kernel.chunk])
-            if request == 'auto' and not large and _step_seconds(grid, kernel) < seconds:
+            if request == 'auto' and not (large or wide) and _step_seconds(grid, kernel) < seconds:
                 _slower.add(kind)
                 return None
             if long:
@@ -1910,6 +1923,8 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
     except RuntimeError:                                      # out of memory, or a kernel that does not compile
         if request != 'auto' or wide:
             raise
+        grid.E.zero_(), grid.H.zero_()                        # trial passes may have ended with the field of a source
+    kernel = run = None                                       # frees the second bank
     if grid.inverse_permittivity is None:                     # the per-step kernels need it again
         grid.inverse_permittivity = grid.E.new_empty(shape)
         for target, part in zip(grid.inverse_permittivity.view(-1, 3).split(2**24), codes[0].split(2**24)):

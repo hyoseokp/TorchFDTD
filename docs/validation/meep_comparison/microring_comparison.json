@@ -5,7 +5,7 @@
     "torchfdtd": {
       "date": "2026-12-23",
       "geometry_sha256": "f7f2aaf2d0678e0dd1a21f525179549fc4723d27d51f713c8e3461ba6c6c2649",
-      "script_sha256": "39f7ada9c30302c1f3e4a4d03fedfcd21152c2604b1231979426001f02d0f404"
+      "script_sha256": "a279cdf3d2ad5fc4f4cdbb49f153b6928c87803227a32480a2c70ff39be38887"
     },
     "meep": {
       "date": "2026-09-22",
@@ -334,16 +334,16 @@
     "torchfdtd": {
       "mode": "timing",
       "repeats": 3,
-      "setup_seconds": 0.02216089202556759,
-      "stepping_seconds": 2.0414543370716274,
-      "full_seconds": 2.0831261419225484,
-      "straight_run_stepping_seconds": 1.931191110983491,
-      "straight_run_full_seconds": 1.9713790829991922,
-      "host_load_note": "timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %.",
+      "setup_seconds": 0.024050503969192505,
+      "stepping_seconds": 0.7208230840042233,
+      "full_seconds": 0.7663436579750851,
+      "straight_run_stepping_seconds": 0.720732785994187,
+      "straight_run_full_seconds": 0.7624639079440385,
+      "host_load_note": "timed run: one warm-up solve, then three timed solves; load average before [5.81298828125, 4.29296875, 4.0146484375], after [5.66748046875, 4.2880859375, 4.01416015625]; GPU memory used before the run 10.0 MiB, GPU utilisation before the run 0.0 %.",
       "samples": [
-        2.088544207974337,
-        1.9488928880309686,
-        2.0414543370716274
+        0.7208230840042233,
+        0.7184450429631397,
+        0.7213015729794279
       ]
     },
     "meep": {

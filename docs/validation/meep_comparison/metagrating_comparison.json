@@ -1517,9 +1517,9 @@
   "torchfdtd": {
    "timing_mode": "timing",
    "repeats": 3,
-   "setup_seconds": 0.01377205504104495,
-   "stepping_seconds": 0.11042053299024701,
-   "full_seconds": 0.13152695703320205,
+   "setup_seconds": 0.01500188303180039,
+   "stepping_seconds": 0.050951612065546215,
+   "full_seconds": 0.07408870605286211,
    "host_load_note": "timing run: GPU utilisation before 0%",
    "device": "NVIDIA GH200 120GB"
   },

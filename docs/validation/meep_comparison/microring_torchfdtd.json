@@ -5,7 +5,7 @@
   "date": "2026-12-23",
   "geometry_file": "geometry.json",
   "geometry_sha256": "f7f2aaf2d0678e0dd1a21f525179549fc4723d27d51f713c8e3461ba6c6c2649",
-  "script_sha256": "39f7ada9c30302c1f3e4a4d03fedfcd21152c2604b1231979426001f02d0f404",
+  "script_sha256": "a279cdf3d2ad5fc4f4cdbb49f153b6928c87803227a32480a2c70ff39be38887",
   "environment": {
     "platform": "Linux-6.4.0-150600.23.146-64kb-aarch64-with-glibc2.39",
     "python": "3.12.3",
@@ -16,13 +16,13 @@
       "name": "NVIDIA GH200 120GB",
       "driver_version": "580.196.11",
       "memory.total": "97871",
-      "memory.used": "829",
+      "memory.used": "802",
       "utilization.gpu": "0"
     },
     "torch": "2.7.0a0+7c8ec84dab.nv25.03",
     "torch_cuda": "12.8",
     "cupy": "13.3.0",
-    "torchfdtd": "1.9.0",
+    "torchfdtd": "1.10.0",
     "torchfdtd_file": "torchfdtd/__init__.py",
     "device": "cuda",
     "precision": "float32 fields, float64 plane DFT accumulators"
@@ -3353,40 +3353,40 @@
     "repeats": 3,
     "samples": [
       {
-        "setup_seconds": 0.023469978012144566,
-        "stepping_seconds": 2.088544207974337,
-        "full_seconds": 2.1377734480192885,
+        "setup_seconds": 0.09622204804327339,
+        "stepping_seconds": 0.7208230840042233,
+        "full_seconds": 0.8397147500654683,
         "cuda_graph": true,
         "field_peak": 0.0324721559882164,
         "steps": 89219,
         "steps_per_launch": 4
       },
       {
-        "setup_seconds": 0.02216089202556759,
-        "stepping_seconds": 1.9488928880309686,
-        "full_seconds": 1.9948796519311145,
+        "setup_seconds": 0.024050503969192505,
+        "stepping_seconds": 0.7184450429631397,
+        "full_seconds": 0.7663436579750851,
         "cuda_graph": true,
         "field_peak": 0.0324721559882164,
         "steps": 89219,
         "steps_per_launch": 4
       },
       {
-        "setup_seconds": 0.021255668019875884,
-        "stepping_seconds": 2.0414543370716274,
-        "full_seconds": 2.0831261419225484,
+        "setup_seconds": 0.023823183961212635,
+        "stepping_seconds": 0.7213015729794279,
+        "full_seconds": 0.7654725889442489,
         "cuda_graph": true,
         "field_peak": 0.0324721559882164,
         "steps": 89219,
         "steps_per_launch": 4
       }
     ],
-    "setup_seconds": 0.02216089202556759,
-    "stepping_seconds": 2.0414543370716274,
-    "full_seconds": 2.0831261419225484,
+    "setup_seconds": 0.024050503969192505,
+    "stepping_seconds": 0.7208230840042233,
+    "full_seconds": 0.7663436579750851,
     "straight_run": {
-      "setup_seconds": 0.019919223035685718,
-      "stepping_seconds": 1.931191110983491,
-      "full_seconds": 1.9713790829991922,
+      "setup_seconds": 0.021973544033244252,
+      "stepping_seconds": 0.720732785994187,
+      "full_seconds": 0.7624639079440385,
       "cuda_graph": true,
       "field_peak": 1.889046984615561e-06,
       "steps": 89219,
@@ -3394,22 +3394,22 @@
     },
     "load_before": {
       "load_average": [
-        3.64501953125,
-        3.57080078125,
-        2.884765625
+        5.81298828125,
+        4.29296875,
+        4.0146484375
       ],
-      "gpu_memory_used_mib": 11.0,
+      "gpu_memory_used_mib": 10.0,
       "gpu_utilization_percent": 0.0
     },
     "load_after": {
       "load_average": [
-        3.79248046875,
-        3.6083984375,
-        2.9091796875
+        5.66748046875,
+        4.2880859375,
+        4.01416015625
       ],
-      "gpu_memory_used_mib": 829.0,
-      "gpu_utilization_percent": 0.0
+      "gpu_memory_used_mib": 802.0,
+      "gpu_utilization_percent": 36.0
     },
-    "host_load_note": "timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %."
+    "host_load_note": "timed run: one warm-up solve, then three timed solves; load average before [5.81298828125, 4.29296875, 4.0146484375], after [5.66748046875, 4.2880859375, 4.01416015625]; GPU memory used before the run 10.0 MiB, GPU utilisation before the run 0.0 %."
   }
 }

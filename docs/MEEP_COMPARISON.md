@@ -1,17 +1,17 @@
 # Compared with Meep
 
-Rendered by `scripts/render_meep_comparison.py` from the records in `docs/validation/meep_comparison/`; do not edit by hand. Each example sets up one device from one geometry file and runs it in TorchFDTD (1.9.0, NVIDIA GH200 120GB, fused CUDA kernels) and in Meep 1.34.0 (MPI ranks on the 12th Gen Intel(R) Core(TM) i7-12700) on the same grid, time step, step count, source, monitors and staircase material sampling; the agreement criteria were declared in each example's `criteria.json` before the first comparison run.
+Rendered by `scripts/render_meep_comparison.py` from the records in `docs/validation/meep_comparison/`; do not edit by hand. Each example sets up one device from one geometry file and runs it in TorchFDTD (1.10.0, NVIDIA GH200 120GB, fused CUDA kernels) and in Meep 1.34.0 (MPI ranks on the 12th Gen Intel(R) Core(TM) i7-12700) on the same grid, time step, step count, source, monitors and staircase material sampling; the agreement criteria were declared in each example's `criteria.json` before the first comparison run.
 
-The agreement tables come from the version above. In the timing tables the TorchFDTD times are medians of three solves with TorchFDTD 1.9.0, 4 time steps per kernel launch, without the first solve, which compiles the kernels. The Meep times are single development runs with 4 ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds.
+The agreement tables come from the version above. In the timing tables the TorchFDTD times are medians of three solves with TorchFDTD 1.10.0, 4 time steps per kernel launch, without the first solve, which compiles the kernels. The Meep times are single development runs with 4 ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds.
 
 ## Summary
 
 | Example | Cells x steps | Agreement (headline metric) | Criteria | TorchFDTD stepping (s) | Meep stepping (s), ranks | Ratio |
 |---|---|---|---|---|---|---|
-| [Microring resonator](#microring-resonator) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm) | 5/5 pass | 2.04 | 217.05, 4 ranks (development run, shared host) | 106.3 |
-| [Metalens: 2D ridge lens (Part A)](#metalens-2d-ridge-lens-part-a) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01) | 4/4 pass | 0.14 | 13.29, 4 ranks (development run, shared host) | 94.5 |
-| [Metalens: 3D pillar lens (Part B)](#metalens-3d-pillar-lens-part-b) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01) | 5/5 pass | 0.49 | 128.60, 4 ranks (development run, shared host) | 260.0 |
-| [Metagrating with an RCWA oracle](#metagrating-with-an-rcwa-oracle) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01) | 5/5 pass | 0.11 | 1.49, 4 ranks (development run, shared host) | 13.5 |
+| [Microring resonator](#microring-resonator) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm) | 5/5 pass | 0.72 | 217.05, 4 ranks (development run, shared host) | 301.1 |
+| [Metalens: 2D ridge lens (Part A)](#metalens-2d-ridge-lens-part-a) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01) | 4/4 pass | 0.06 | 13.29, 4 ranks (development run, shared host) | 234.5 |
+| [Metalens: 3D pillar lens (Part B)](#metalens-3d-pillar-lens-part-b) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01) | 5/5 pass | 0.17 | 128.60, 4 ranks (development run, shared host) | 743.4 |
+| [Metagrating with an RCWA oracle](#metagrating-with-an-rcwa-oracle) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01) | 5/5 pass | 0.05 | 1.49, 4 ranks (development run, shared host) | 29.3 |
 
 ## Microring resonator
 
@@ -57,9 +57,9 @@ Declared criteria: 5 of 5 pass.
 
 | Cells | Steps | TorchFDTD stepping (s), NVIDIA GH200 120GB | Meep stepping (s), CPU | Meep ranks | Ratio Meep / TorchFDTD | Timing mode |
 |---|---|---|---|---|---|---|
-| 469,500 | 89,219 | 2.04 (2.08 full) | 217.05 (217.11 full) | 4 | 106.3 | TorchFDTD 1.9.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
+| 469,500 | 89,219 | 0.72 (0.77 full) | 217.05 (217.11 full) | 4 | 301.1 | TorchFDTD 1.10.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
 
-Load condition, TorchFDTD (`microring_torchfdtd.json`): timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %.
+Load condition, TorchFDTD (`microring_torchfdtd.json`): timed run: one warm-up solve, then three timed solves; load average before [5.81298828125, 4.29296875, 4.0146484375], after [5.66748046875, 4.2880859375, 4.01416015625]; GPU memory used before the run 10.0 MiB, GPU utilisation before the run 0.0 %.
 
 Load condition, Meep (`microring_meep.json`): development run with 4 MPI ranks on a shared workstation (20 logical CPUs; other jobs may have been running); WSL load average before [2.9169921875, 3.0263671875, 2.87890625], after [4.0, 3.76171875, 3.29150390625].
 
@@ -128,7 +128,7 @@ Declared criteria: 4 of 4 pass.
 
 | Cells | Steps | TorchFDTD stepping (s), NVIDIA GH200 120GB | Meep stepping (s), CPU | Meep ranks | Ratio Meep / TorchFDTD | Timing mode |
 |---|---|---|---|---|---|---|
-| 825,600 | 5,200 | 0.14 (0.18 full) | 13.29 (13.39 full) | 4 | 94.5 | TorchFDTD 1.9.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
+| 825,600 | 5,200 | 0.06 (0.10 full) | 13.29 (13.39 full) | 4 | 234.5 | TorchFDTD 1.10.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
 
 Load condition, TorchFDTD (`metalens_2d_torchfdtd.json`): timing run: one warm-up, three timed solves, medians reported
 
@@ -200,7 +200,7 @@ Declared criteria: 5 of 5 pass.
 
 | Cells | Steps | TorchFDTD stepping (s), NVIDIA GH200 120GB | Meep stepping (s), CPU | Meep ranks | Ratio Meep / TorchFDTD | Timing mode |
 |---|---|---|---|---|---|---|
-| 3,430,400 | 2,500 | 0.49 (0.63 full) | 128.60 (129.07 full) | 4 | 260.0 | TorchFDTD 1.9.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
+| 3,430,400 | 2,500 | 0.17 (0.31 full) | 128.60 (129.07 full) | 4 | 743.4 | TorchFDTD 1.10.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
 
 Load condition, TorchFDTD (`metalens_3d_torchfdtd.json`): timing run: one warm-up, three timed solves, medians reported
 
@@ -280,7 +280,7 @@ Order efficiencies at the design wavelength:
 
 | Cells | Steps | TorchFDTD stepping (s), NVIDIA GH200 120GB | Meep stepping (s), CPU | Meep ranks | Ratio Meep / TorchFDTD | Timing mode |
 |---|---|---|---|---|---|---|
-| 18,200 | 12,000 | 0.11 (0.13 full) | 1.49 (1.50 full) | 4 | 13.5 | TorchFDTD 1.9.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
+| 18,200 | 12,000 | 0.05 (0.07 full) | 1.49 (1.50 full) | 4 | 29.3 | TorchFDTD 1.10.0, 4 time steps per kernel launch: timed run (`--timing`, median of three). Meep: development run, shared host |
 
 Load condition, TorchFDTD (`metagrating_torchfdtd.json`): timing run: GPU utilisation before 0%
 

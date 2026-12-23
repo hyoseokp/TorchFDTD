@@ -10,7 +10,7 @@
   "python": "3.12.3",
   "wsl_distribution": null,
   "packages": {
-   "torchfdtd": "1.9.0",
+   "torchfdtd": "1.10.0",
    "torch": "2.7.0a0+7c8ec84dab.nv25.3",
    "cupy-cuda12x": "13.3.0",
    "numpy": "1.26.4"
@@ -20,7 +20,7 @@
    "name": "NVIDIA GH200 120GB",
    "driver_version": "580.196.11",
    "memory_total_mb": "97871",
-   "memory_used_mb": "15",
+   "memory_used_mb": "13",
    "utilization_percent": "0"
   },
   "torchfdtd_file": "torchfdtd/__init__.py",
@@ -68699,39 +68699,39 @@
   "repeats": 3,
   "samples": [
    {
-    "setup_seconds": 0.01377205504104495,
-    "stepping_seconds": 0.1100073610432446,
-    "full_seconds": 0.13149162998888642,
+    "setup_seconds": 0.014963324065320194,
+    "stepping_seconds": 0.05103631492238492,
+    "full_seconds": 0.07373806100804359,
     "steps_per_launch": 4
    },
    {
-    "setup_seconds": 0.013314372044987977,
-    "stepping_seconds": 0.11042053299024701,
-    "full_seconds": 0.13152695703320205,
+    "setup_seconds": 0.01537892792839557,
+    "stepping_seconds": 0.050951612065546215,
+    "full_seconds": 0.07408870605286211,
     "steps_per_launch": 4
    },
    {
-    "setup_seconds": 0.020288940984755754,
-    "stepping_seconds": 0.11104816501028836,
-    "full_seconds": 0.2031082509784028,
+    "setup_seconds": 0.01500188303180039,
+    "stepping_seconds": 0.04964989109430462,
+    "full_seconds": 0.08863223402295262,
     "steps_per_launch": 4
    }
   ],
-  "setup_seconds": 0.01377205504104495,
-  "stepping_seconds": 0.11042053299024701,
-  "full_seconds": 0.13152695703320205,
+  "setup_seconds": 0.01500188303180039,
+  "stepping_seconds": 0.050951612065546215,
+  "full_seconds": 0.07408870605286211,
   "reference": {
-   "setup_seconds": 2.191904031089507,
-   "stepping_seconds": 0.10922578105237335,
-   "full_seconds": 2.3946123890345916,
+   "setup_seconds": 2.3148949259193614,
+   "stepping_seconds": 0.04906430991832167,
+   "full_seconds": 2.4622196910204366,
    "steps_per_launch": 4
   },
   "gpu_after": {
    "name": "NVIDIA GH200 120GB",
    "driver_version": "580.196.11",
    "memory_total_mb": "97871",
-   "memory_used_mb": "758",
-   "utilization_percent": "100"
+   "memory_used_mb": "756",
+   "utilization_percent": "48"
   },
   "host_cpu_percent_before": null,
   "host_cpu_percent_after": null,

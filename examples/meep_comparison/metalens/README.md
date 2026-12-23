@@ -81,7 +81,7 @@ OMP_NUM_THREADS=1 mpirun -np 4 python examples/meep_comparison/metalens/meep_met
 python examples/meep_comparison/metalens/compare.py
 ```
 
-`--part 3d` runs Part B with the same two solver commands (about 0.6 s per solve on an NVIDIA GH200; 129 to 167 s per solve for Meep with 4 ranks on the shared CPU, two solves per script).
+`--part 3d` runs Part B with the same two solver commands (about 0.3 s per solve on an NVIDIA GH200; 129 to 167 s per solve for Meep with 4 ranks on the shared CPU, two solves per script).
 Both solver scripts take `--out <path>` and `--timing` (one warm-up, then three timed lens solves; the medians go into the record).
 `--steps-per-launch 4` makes the TorchFDTD script advance four time steps per kernel launch from the first run on ([docs/CUDA_MULTISTEP.md](../../../docs/CUDA_MULTISTEP.md)); the results are the same bit for bit.
 `compare.py` reads the four records and `criteria.json`, writes `docs/validation/meep_comparison/metalens_comparison.json`, renders
@@ -121,10 +121,10 @@ The tables are the output of `compare.py` (a test regenerates them from the reco
 
 | Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |
 |---|---|---|---|---|---|---|---|---|
-| TorchFDTD | NVIDIA GH200 120GB | float32 | 825600 | 5200 | 0.03 | 0.14 | 0.18 | timing |
+| TorchFDTD | NVIDIA GH200 120GB | float32 | 825600 | 5200 | 0.03 | 0.06 | 0.10 | timing |
 | Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 825600 | 5200 | 0.10 | 13.29 | 13.39 | development |
 
-Stepping ratio Meep / TorchFDTD: 94.5; full-run ratio: 73.0. Load condition: timing run: one warm-up, three timed solves, medians reported
+Stepping ratio Meep / TorchFDTD: 234.5; full-run ratio: 129.2. Load condition: timing run: one warm-up, three timed solves, medians reported
 
 ### 3D pillar lens (Part B): agreement at 1.55 um
 
@@ -149,10 +149,10 @@ Stepping ratio Meep / TorchFDTD: 94.5; full-run ratio: 73.0. Load condition: tim
 
 | Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |
 |---|---|---|---|---|---|---|---|---|
-| TorchFDTD | NVIDIA GH200 120GB | float32 | 3430400 | 2500 | 0.07 | 0.49 | 0.63 | timing |
+| TorchFDTD | NVIDIA GH200 120GB | float32 | 3430400 | 2500 | 0.07 | 0.17 | 0.31 | timing |
 | Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 3430400 | 2500 | 0.47 | 128.60 | 129.07 | development |
 
-Stepping ratio Meep / TorchFDTD: 260.0; full-run ratio: 204.6. Load condition: timing run: one warm-up, three timed solves, medians reported
+Stepping ratio Meep / TorchFDTD: 743.4; full-run ratio: 411.0. Load condition: timing run: one warm-up, three timed solves, medians reported
 
 Timing: the TorchFDTD records are timed on one GPU of an NVIDIA GH200 node with `--timing --steps-per-launch 4`, the Meep records are development runs on the shared
 workstation (other agents used the CPU during the runs), one sample each; the maintainer's `--timing` runs with 12 Meep ranks on a quiet

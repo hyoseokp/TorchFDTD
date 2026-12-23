@@ -16,11 +16,11 @@
    "name": "NVIDIA GH200 120GB",
    "driver_version": "580.196.11",
    "memory.total": "97871",
-   "memory.used": "831",
-   "utilization.gpu": "0"
+   "memory.used": "816",
+   "utilization.gpu": "54"
   },
   "packages": {
-   "torchfdtd": "1.9.0",
+   "torchfdtd": "1.10.0",
    "torch": "2.7.0a0+7c8ec84dab.nv25.3",
    "cupy-cuda12x": "13.3.0",
    "numpy": "1.26.4",
@@ -10093,61 +10093,61 @@
   "timing_mode": "timing",
   "samples": [
    {
-    "setup_seconds": 0.03462571802083403,
-    "stepping_seconds": 0.1411194740794599,
-    "full_seconds": 0.2617502690991387,
+    "setup_seconds": 0.03849541104864329,
+    "stepping_seconds": 0.056671244907192886,
+    "full_seconds": 0.1137847489444539,
     "steps": 5200,
-    "mcells_per_second": 30421.882082572673,
+    "mcells_per_second": 75754.82075663922,
     "steps_per_launch": 4
    },
    {
-    "setup_seconds": 0.027088890899904072,
-    "stepping_seconds": 0.14057824003975838,
-    "full_seconds": 0.18326054699718952,
+    "setup_seconds": 0.031707136891782284,
+    "stepping_seconds": 0.056672236998565495,
+    "full_seconds": 0.10359628894366324,
     "steps": 5200,
-    "mcells_per_second": 30539.00801991701,
+    "mcells_per_second": 75753.49460986812,
     "steps_per_launch": 4
    },
    {
-    "setup_seconds": 0.024852021946571767,
-    "stepping_seconds": 0.14044128300156444,
-    "full_seconds": 0.17980242893099785,
+    "setup_seconds": 0.03139293799176812,
+    "stepping_seconds": 0.056336759007535875,
+    "full_seconds": 0.10243536392226815,
     "steps": 5200,
-    "mcells_per_second": 30568.789377637462,
+    "mcells_per_second": 76204.59670791021,
     "steps_per_launch": 4
    }
   ],
   "warmup": {
-   "setup_seconds": 0.026819169986993074,
-   "stepping_seconds": 0.1399027049774304,
-   "full_seconds": 0.1884905529441312,
+   "setup_seconds": 0.09592058591078967,
+   "stepping_seconds": 0.05748913995921612,
+   "full_seconds": 0.16995319409761578,
    "steps": 5200,
-   "mcells_per_second": 30686.468862003643,
+   "mcells_per_second": 74677.06079871122,
    "steps_per_launch": 4
   },
   "bare_run": {
-   "setup_seconds": 2.9617697979556397,
-   "stepping_seconds": 0.14026653592009097,
-   "full_seconds": 3.1982954149134457,
+   "setup_seconds": 2.8345290110446513,
+   "stepping_seconds": 0.05612166097853333,
+   "full_seconds": 3.044989202055149,
    "steps": 5200,
-   "mcells_per_second": 30606.87263600611,
+   "mcells_per_second": 76496.66679755128,
    "steps_per_launch": 4
   },
   "host_load_note": {
    "note": "timing run: one warm-up, three timed solves, medians reported",
    "load_average_1_5_15": [
-    3.8251953125,
-    3.6220703125,
-    2.9208984375
+    5.86279296875,
+    4.13134765625,
+    3.9541015625
    ],
    "gpu": {
-    "memory_used_mb": 12.0,
+    "memory_used_mb": 8.0,
     "utilization_percent": 0.0
    },
-   "sampled_at": "2026-12-23T04:21:30"
+   "sampled_at": "2026-12-23T23:20:18"
   },
-  "setup_seconds": 0.027088890899904072,
-  "stepping_seconds": 0.14057824003975838,
-  "full_seconds": 0.18326054699718952
+  "setup_seconds": 0.031707136891782284,
+  "stepping_seconds": 0.056671244907192886,
+  "full_seconds": 0.10359628894366324
  }
 }

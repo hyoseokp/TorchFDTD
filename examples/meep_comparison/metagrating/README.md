@@ -114,7 +114,7 @@ development`, one run on a shared host with 45-62 % host CPU use before the run)
 
 | solver | setup s | stepping s | full s |
 |---|---|---|---|
-| TorchFDTD, NVIDIA GH200, fused CUDA kernels, 4 steps per launch, float32 | 0.014 | 0.110 | 0.132 |
+| TorchFDTD, NVIDIA GH200, fused CUDA kernels, 4 steps per launch, float32 | 0.015 | 0.051 | 0.074 |
 | Meep 1.34.0, 4 MPI ranks, float64 | 0.005 | 1.491 | 1.496 |
 
 The cell is 18,200 cells; kernel launch and MPI synchronisation overheads dominate at this size,

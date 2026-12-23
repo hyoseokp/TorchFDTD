@@ -164,18 +164,18 @@
   "timing": {
    "torchfdtd": {
     "timing_mode": "timing",
-    "setup_seconds": 0.027088890899904072,
-    "stepping_seconds": 0.14057824003975838,
-    "full_seconds": 0.18326054699718952,
+    "setup_seconds": 0.031707136891782284,
+    "stepping_seconds": 0.056671244907192886,
+    "full_seconds": 0.10359628894366324,
     "samples": 3,
     "host_load_note": "timing run: one warm-up, three timed solves, medians reported",
     "load_average_1_5_15": [
-     3.8251953125,
-     3.6220703125,
-     2.9208984375
+     5.86279296875,
+     4.13134765625,
+     3.9541015625
     ],
     "gpu_at_start": {
-     "memory_used_mb": 12.0,
+     "memory_used_mb": 8.0,
      "utilization_percent": 0.0
     },
     "hardware": "NVIDIA GH200 120GB",
@@ -204,8 +204,8 @@
     "cells": 825600,
     "steps": 5200
    },
-   "stepping_ratio_meep_over_torchfdtd": 94.54396775233796,
-   "full_ratio_meep_over_torchfdtd": 73.04862635930944
+   "stepping_ratio_meep_over_torchfdtd": 234.52501554827202,
+   "full_ratio_meep_over_torchfdtd": 129.2221117233294
   }
  },
  "3d": {
@@ -403,18 +403,18 @@
   "timing": {
    "torchfdtd": {
     "timing_mode": "timing",
-    "setup_seconds": 0.06632482400164008,
-    "stepping_seconds": 0.49465127603616565,
-    "full_seconds": 0.6308037120616063,
+    "setup_seconds": 0.07157200993970037,
+    "stepping_seconds": 0.1729819659376517,
+    "full_seconds": 0.3140257290797308,
     "samples": 3,
     "host_load_note": "timing run: one warm-up, three timed solves, medians reported",
     "load_average_1_5_15": [
-     3.9326171875,
-     3.6513671875,
-     2.93798828125
+     6.052734375,
+     4.2568359375,
+     3.99853515625
     ],
     "gpu_at_start": {
-     "memory_used_mb": 14.0,
+     "memory_used_mb": 10.0,
      "utilization_percent": 0.0
     },
     "hardware": "NVIDIA GH200 120GB",
@@ -443,10 +443,10 @@
     "cells": 3430400,
     "steps": 2500
    },
-   "stepping_ratio_meep_over_torchfdtd": 259.9792951299212,
-   "full_ratio_meep_over_torchfdtd": 204.60631021682096
+   "stepping_ratio_meep_over_torchfdtd": 743.424838432867,
+   "full_ratio_meep_over_torchfdtd": 411.00587641094023
   }
  },
  "all_pass": true,
- "tables_markdown": "### 2D ridge lens (Part A): agreement at 1.55 um\n\n| Metric | TorchFDTD | Meep | Difference | Criterion | Pass |\n|---|---|---|---|---|---|\n| Focal position (um) | 5.6000 | 5.5992 | 7.87e-04 um | <= 0.1 um | yes |\n| Focal-plane FWHM (um) | 1.1629 | 1.1629 | 1.38e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane profile RMS difference / peak | 9.5296 | 9.5303 | 1.67e-05 of the peak | <= 0.03 of the peak | yes |\n| Focusing efficiency | 0.5571 | 0.5571 | 3.96e-06 | <= 0.01 | yes |\n| Transmission through the aperture plane | 0.6740 | 0.6741 | 1.18e-04 | (information) | - |\n| On-axis peak intensity / incident | 9.5137 | 9.5143 | 6.67e-04 | (information) | - |\n\n2D ridge lens (Part A): extra wavelengths (information, from the records)\n\n| Wavelength (um) | Focal position TorchFDTD / Meep (um) | FWHM (um) TorchFDTD / Meep | Efficiency TorchFDTD / Meep | Transmission TorchFDTD / Meep |\n|---|---|---|---|---|\n| 1.60 | 5.5949 / 5.5967 | 1.2159 / 1.2159 | 0.5111 / 0.5112 | 0.6599 / 0.6600 |\n| 1.50 | 5.7176 / 5.7178 | 1.0671 / 1.0671 | 0.4850 / 0.4850 | 0.6796 / 0.6796 |\n\n2D ridge lens (Part A): wall time of the lens run\n\n| Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |\n|---|---|---|---|---|---|---|---|---|\n| TorchFDTD | NVIDIA GH200 120GB | float32 | 825600 | 5200 | 0.03 | 0.14 | 0.18 | timing |\n| Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 825600 | 5200 | 0.10 | 13.29 | 13.39 | development |\n\nStepping ratio Meep / TorchFDTD: 94.5; full-run ratio: 73.0. Load condition: timing run: one warm-up, three timed solves, medians reported\n\n### 3D pillar lens (Part B): agreement at 1.55 um\n\n| Metric | TorchFDTD | Meep | Difference | Criterion | Pass |\n|---|---|---|---|---|---|\n| Focal position (um) | 1.6061 | 1.6088 | 0.0027 um | <= 0.1 um | yes |\n| Focal-plane FWHM along x (um) | 1.3229 | 1.3228 | 1.65e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane FWHM along y (um) | 1.1239 | 1.1239 | 1.12e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane profile RMS difference / peak | 12.9387 | 12.9390 | 5.65e-06 of the peak | <= 0.03 of the peak | yes |\n| Focusing efficiency | 0.6232 | 0.6232 | 2.13e-06 | <= 0.01 | yes |\n| Transmission through the aperture plane | 0.8408 | 0.8407 | 1.72e-05 | (information) | - |\n| On-axis peak intensity / incident | 12.8747 | 12.8747 | 7.55e-05 | (information) | - |\n\n3D pillar lens (Part B): extra wavelengths (information, from the records)\n\n| Wavelength (um) | Focal position TorchFDTD / Meep (um) | FWHM x, y (um) TorchFDTD / Meep | Efficiency TorchFDTD / Meep | Transmission TorchFDTD / Meep |\n|---|---|---|---|---|\n| 1.60 | 1.7174 / 1.7177 | 1.3748, 1.1612 / 1.3747, 1.1612 | 0.6159 / 0.6159 | 0.8391 / 0.8390 |\n| 1.50 | 1.3987 / 1.3991 | 1.2548, 1.0960 / 1.2548, 1.0960 | 0.6263 / 0.6263 | 0.8767 / 0.8767 |\n\n3D pillar lens (Part B): wall time of the lens run\n\n| Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |\n|---|---|---|---|---|---|---|---|---|\n| TorchFDTD | NVIDIA GH200 120GB | float32 | 3430400 | 2500 | 0.07 | 0.49 | 0.63 | timing |\n| Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 3430400 | 2500 | 0.47 | 128.60 | 129.07 | development |\n\nStepping ratio Meep / TorchFDTD: 260.0; full-run ratio: 204.6. Load condition: timing run: one warm-up, three timed solves, medians reported\n"
+ "tables_markdown": "### 2D ridge lens (Part A): agreement at 1.55 um\n\n| Metric | TorchFDTD | Meep | Difference | Criterion | Pass |\n|---|---|---|---|---|---|\n| Focal position (um) | 5.6000 | 5.5992 | 7.87e-04 um | <= 0.1 um | yes |\n| Focal-plane FWHM (um) | 1.1629 | 1.1629 | 1.38e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane profile RMS difference / peak | 9.5296 | 9.5303 | 1.67e-05 of the peak | <= 0.03 of the peak | yes |\n| Focusing efficiency | 0.5571 | 0.5571 | 3.96e-06 | <= 0.01 | yes |\n| Transmission through the aperture plane | 0.6740 | 0.6741 | 1.18e-04 | (information) | - |\n| On-axis peak intensity / incident | 9.5137 | 9.5143 | 6.67e-04 | (information) | - |\n\n2D ridge lens (Part A): extra wavelengths (information, from the records)\n\n| Wavelength (um) | Focal position TorchFDTD / Meep (um) | FWHM (um) TorchFDTD / Meep | Efficiency TorchFDTD / Meep | Transmission TorchFDTD / Meep |\n|---|---|---|---|---|\n| 1.60 | 5.5949 / 5.5967 | 1.2159 / 1.2159 | 0.5111 / 0.5112 | 0.6599 / 0.6600 |\n| 1.50 | 5.7176 / 5.7178 | 1.0671 / 1.0671 | 0.4850 / 0.4850 | 0.6796 / 0.6796 |\n\n2D ridge lens (Part A): wall time of the lens run\n\n| Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |\n|---|---|---|---|---|---|---|---|---|\n| TorchFDTD | NVIDIA GH200 120GB | float32 | 825600 | 5200 | 0.03 | 0.06 | 0.10 | timing |\n| Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 825600 | 5200 | 0.10 | 13.29 | 13.39 | development |\n\nStepping ratio Meep / TorchFDTD: 234.5; full-run ratio: 129.2. Load condition: timing run: one warm-up, three timed solves, medians reported\n\n### 3D pillar lens (Part B): agreement at 1.55 um\n\n| Metric | TorchFDTD | Meep | Difference | Criterion | Pass |\n|---|---|---|---|---|---|\n| Focal position (um) | 1.6061 | 1.6088 | 0.0027 um | <= 0.1 um | yes |\n| Focal-plane FWHM along x (um) | 1.3229 | 1.3228 | 1.65e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane FWHM along y (um) | 1.1239 | 1.1239 | 1.12e-05 (relative) | <= 0.03 (relative) | yes |\n| Focal-plane profile RMS difference / peak | 12.9387 | 12.9390 | 5.65e-06 of the peak | <= 0.03 of the peak | yes |\n| Focusing efficiency | 0.6232 | 0.6232 | 2.13e-06 | <= 0.01 | yes |\n| Transmission through the aperture plane | 0.8408 | 0.8407 | 1.72e-05 | (information) | - |\n| On-axis peak intensity / incident | 12.8747 | 12.8747 | 7.55e-05 | (information) | - |\n\n3D pillar lens (Part B): extra wavelengths (information, from the records)\n\n| Wavelength (um) | Focal position TorchFDTD / Meep (um) | FWHM x, y (um) TorchFDTD / Meep | Efficiency TorchFDTD / Meep | Transmission TorchFDTD / Meep |\n|---|---|---|---|---|\n| 1.60 | 1.7174 / 1.7177 | 1.3748, 1.1612 / 1.3747, 1.1612 | 0.6159 / 0.6159 | 0.8391 / 0.8390 |\n| 1.50 | 1.3987 / 1.3991 | 1.2548, 1.0960 / 1.2548, 1.0960 | 0.6263 / 0.6263 | 0.8767 / 0.8767 |\n\n3D pillar lens (Part B): wall time of the lens run\n\n| Solver | Hardware | Precision | Cells | Steps | Setup (s) | Stepping (s) | Full (s) | Timing mode |\n|---|---|---|---|---|---|---|---|---|\n| TorchFDTD | NVIDIA GH200 120GB | float32 | 3430400 | 2500 | 0.07 | 0.17 | 0.31 | timing |\n| Meep | 4 MPI ranks, 12th Gen Intel(R) Core(TM) i7-12700 | float64 | 3430400 | 2500 | 0.47 | 128.60 | 129.07 | development |\n\nStepping ratio Meep / TorchFDTD: 743.4; full-run ratio: 411.0. Load condition: timing run: one warm-up, three timed solves, medians reported\n"
 }

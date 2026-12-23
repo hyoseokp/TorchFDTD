@@ -104,7 +104,7 @@ print(Result.load("results/first.npz").summary["backend"])
 
 </details>
 
-The [unreleased Python API](docs/design/1.8-simulation-api.md) uses
+The [Python API](docs/design/1.8-simulation-api.md) uses
 `Simulation` for project runs and `DifferentiableSimulation` for tensor
 inputs and gradients. The guide includes a CPU example, supported
 combinations and a migration table for existing simulations.
@@ -262,31 +262,31 @@ The repository includes analytical tests, convergence and gradient checks, and c
 
 Time stepping speed on one NVIDIA GH200 (96 GB HBM3), in 10⁹ cell updates per second. One update advances E and H of a cell by one time step.
 
-| Scene | Cells | flaport/fdtd 0.2.2 | TorchFDTD 1.8.2 | TorchFDTD 1.9.0 | 1.9.0 against 1.8.2 |
-|---|---|---:|---:|---:|---:|
-| Box, CPML on all faces | 128 × 128 × 128 | 1.6 | 22.3 | 58.6 | **2.6×** |
-| Box, CPML on all faces | 256 × 256 × 256 | 3.2 | 29.8 | 102.5 | **3.4×** |
-| Box, CPML on all faces | 512 × 512 × 512 | 3.9 | 33.2 | 121.1 | **3.7×** |
-| Box, CPML on all faces, double precision | 256 × 256 × 256 |  | 17.4 | 36.1 | **2.1×** |
-| 2D, CPML on all sides | 4096 × 4096 |  | 39.1 | 218.3 | **5.6×** |
-| Unit cell, periodic in y and z, two planes of 20 frequencies | 512 × 192 × 192 |  | 32.1 | 81.0 | **2.5×** |
-| Film, periodic in x and y, 48 CPML layers, two planes of 20 frequencies | 800 × 800 × 1056 |  | 33.3 | 121.2 | **3.6×** |
+| Scene | Cells | flaport/fdtd 0.2.2 | TorchFDTD 1.8.2 | TorchFDTD 1.9.0 | TorchFDTD 1.10.0 | 1.10.0 against 1.8.2 |
+|---|---|---:|---:|---:|---:|---:|
+| Box, CPML on all faces | 128 × 128 × 128 | 1.6 | 22.3 | 57.5 | 64.0 | **2.9×** |
+| Box, CPML on all faces | 256 × 256 × 256 | 3.2 | 29.8 | 103.0 | 115.6 | **3.9×** |
+| Box, CPML on all faces | 512 × 512 × 512 | 3.9 | 33.2 | 130.7 | 144.4 | **4.4×** |
+| Box, CPML on all faces, double precision | 256 × 256 × 256 |  | 17.4 | 38.6 | 38.9 | **2.2×** |
+| 2D, CPML on all sides | 4096 × 4096 |  | 39.1 | 216.3 | 680.3 | **17.4×** |
+| Unit cell, periodic in y and z, two planes of 20 frequencies | 512 × 192 × 192 |  | 32.1 | 80.5 | 160.0 | **5.0×** |
+| Film, periodic in x and y, 48 CPML layers, two planes of 20 frequencies | 800 × 800 × 1056 |  | 33.3 | 121.8 | 144.8 | **4.3×** |
 
-TorchFDTD 1.9.0 [advances several time steps per kernel launch](docs/CUDA_MULTISTEP.md), with the same results bit for bit. These runs set `steps_per_launch=4` (2 in double precision); by default a run takes several steps per launch once it is long enough to repay compiling the kernel. Each speed is the median of three runs that follow a first run, which also compiles the kernels. The scenes are in [benchmarks/throughput.py](benchmarks/throughput.py) and the times in [docs/validation/throughput_gh200.json](docs/validation/throughput_gh200.json).
+TorchFDTD 1.9.0 and later [advance several time steps per kernel launch](docs/CUDA_MULTISTEP.md), with the same results bit for bit. These runs set `steps_per_launch=4` (2 in double precision, and 8 in 2D with 1.10.0); by default a run takes several steps per launch once it is long enough to repay compiling the kernel. Each speed is the median of three runs, with 1.9.0 and 1.10.0 of three on each of two GPUs, that follow a first run, which also compiles the kernels. The scenes are in [benchmarks/throughput.py](benchmarks/throughput.py) and the times in [docs/validation/throughput_gh200.json](docs/validation/throughput_gh200.json).
 
 [docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) compares TorchFDTD with Meep, FDTDX and BeamZ. [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) holds the measurements on other hardware, and [docs/BEYOND_VRAM_FP32.md](docs/BEYOND_VRAM_FP32.md) and [docs/BEYOND_VRAM_RESTART.md](docs/BEYOND_VRAM_RESTART.md) those of runs larger than the GPU memory.
 
 <!-- meep-comparison:start -->
 ## Compared with Meep
 
-Three devices were each set up once from one geometry file and run in TorchFDTD (NVIDIA GH200 120GB, float32, fused CUDA kernels) and in Meep 1.34.0 (CPU, float64, MPI) on the same grid, time step, step count, source, monitors and staircase material sampling, with the agreement criteria declared before the first comparison run. Every number in the table is read from the records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; the TorchFDTD times are medians of three solves with TorchFDTD 1.9.0, 4 time steps per kernel launch, without the first solve, which compiles the kernels. The Meep times are single development runs with 4 ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds.
+Three devices were each set up once from one geometry file and run in TorchFDTD (NVIDIA GH200 120GB, float32, fused CUDA kernels) and in Meep 1.34.0 (CPU, float64, MPI) on the same grid, time step, step count, source, monitors and staircase material sampling, with the agreement criteria declared before the first comparison run. Every number in the table is read from the records in `docs/validation/meep_comparison/` by `scripts/render_meep_comparison.py`; the TorchFDTD times are medians of three solves with TorchFDTD 1.10.0, 4 time steps per kernel launch, without the first solve, which compiles the kernels. The Meep times are single development runs with 4 ranks on a shared host. They bound the time of Meep from above, so the ratios are upper bounds.
 
 | Device | Cells x steps | Agreement versus its criterion | TorchFDTD GPU stepping (s) | Meep CPU stepping (s), 4 ranks | Ratio |
 |---|---|---|---|---|---|
-| [2D microring resonator with a bus waveguide (Ez)](examples/meep_comparison/microring) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm); 5/5 pass | 2.04 | 217.05 (4 ranks; development run, shared host) | 106.3 |
-| [2D silicon ridge metalens (Ez)](examples/meep_comparison/metalens) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01); 4/4 pass | 0.14 | 13.29 (4 ranks; development run, shared host) | 94.5 |
-| [3D silicon pillar metalens (Ex)](examples/meep_comparison/metalens) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01); 5/5 pass | 0.49 | 128.60 (4 ranks; development run, shared host) | 260.0 |
-| [2D silicon metagrating on silica, with an RCWA oracle (Ez)](examples/meep_comparison/metagrating) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01); 5/5 pass | 0.11 | 1.49 (4 ranks; development run, shared host) | 13.5 |
+| [2D microring resonator with a bus waveguide (Ez)](examples/meep_comparison/microring) | 469,500 x 89,219 | resonance wavelengths, max difference 5.6e-05 nm (limit 0.2 nm); 5/5 pass | 0.72 | 217.05 (4 ranks; development run, shared host) | 301.1 |
+| [2D silicon ridge metalens (Ez)](examples/meep_comparison/metalens) | 825,600 x 5,200 | focusing efficiency, difference 4.0e-06 (limit 0.01); 4/4 pass | 0.06 | 13.29 (4 ranks; development run, shared host) | 234.5 |
+| [3D silicon pillar metalens (Ex)](examples/meep_comparison/metalens) | 3,430,400 x 2,500 | focusing efficiency, difference 2.1e-06 (limit 0.01); 5/5 pass | 0.17 | 128.60 (4 ranks; development run, shared host) | 743.4 |
+| [2D silicon metagrating on silica, with an RCWA oracle (Ez)](examples/meep_comparison/metagrating) | 18,200 x 12,000 | order efficiencies, max difference 2.0e-04 (limit 0.01); 5/5 pass | 0.05 | 1.49 (4 ranks; development run, shared host) | 29.3 |
 
 Per-example device and fixture tables, all criteria, timing with load notes, figures, run commands and fairness limits: [docs/MEEP_COMPARISON.md](docs/MEEP_COMPARISON.md); the examples live under [examples/meep_comparison](examples/meep_comparison).
 <!-- meep-comparison:end -->
@@ -308,7 +308,7 @@ The workbench's FDTD panel has a **GPU** switch and a **Memory** selector; `/api
 |---|---|---|---|
 | GPU switch ([docs](docs/EXECUTION_MODES.md#gpu-switch)) | A CUDA device is reported; CuPy adds the fused kernels | Nothing beyond the device | Without CuPy the PyTorch kernels run and streamed tiles fall back to the CPU |
 | Resident ([docs](docs/EXECUTION_MODES.md#memory-modes)) | The estimate fits 75% of free VRAM and its host arrays 80% of RAM (the whole estimate on CPU); the workbench server also limits it to 8 million cells unless started with `--memory-admission` | The fastest path, live frames | The whole grid in one memory |
-| Streamed DRAM ([docs](docs/EXECUTION_MODES.md#how-auto-decides)) | The grid exceeds the device but the conservative reservation fits 80% of available RAM | Slab traffic every temporal block; 5.5 to 11 times the resident time in the records | Forward only, one final snapshot, no dispersive/TFSF/subpixel/PMC scenes |
+| Streamed DRAM ([docs](docs/EXECUTION_MODES.md#how-auto-decides)) | The grid exceeds the device but the conservative reservation fits 80% of available RAM | Slab traffic every temporal block; 5.5 to 11 times the resident time in the records | Forward only, one final snapshot, no dispersive/TFSF/subpixel/PMC/absorber-face scenes |
 | Streamed disk ([docs](docs/EXECUTION_MODES.md#choosing-a-scratch-disk)) | Explicit opt-in only, never chosen by Auto: the DRAM banks do not fit and scratch space is admitted up to 80% of the free volume | The same slabs through buffered file I/O; 1.9 to 2.4 times the DRAM time in the records | As above, plus a scratch directory to manage |
 | Tiled approximate ([docs](docs/TILED_STITCHING.md)) | A planar device fits neither VRAM nor DRAM; Auto selects it only with the "allow approximate tiling" consent, else the Tiled mode is explicit | Overlapping resident tiles: about 2.5 times the device cells at 1.5 um overlap, longer than the whole device would take | Exact only for an empty region or when every tile holds every scatterer; near-field error of 5 to 12% in the records, read the mismatch indicator; forward only in the browser |
 

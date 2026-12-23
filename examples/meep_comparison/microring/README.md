@@ -104,7 +104,7 @@ PyTorch and CuPy for the first command, and to the Meep environment (a conda-for
 install) for the second (the record was taken in a WSL2 Ubuntu distribution on the Windows host):
 
 ```bash
-# 1. TorchFDTD on the GPU (about 2 s per run on an NVIDIA GH200 with --steps-per-launch 4, two runs)
+# 1. TorchFDTD on the GPU (about 1 s per run on an NVIDIA GH200 with --steps-per-launch 4, two runs)
 PYTHONPATH=$PWD python examples/meep_comparison/microring/torchfdtd_microring.py
 
 # 2. Meep on the CPU, 4 MPI ranks (100 to 220 s per run on the shared host, two runs)
@@ -165,11 +165,11 @@ output of `compare.py` on the committed records (a test regenerates them).
 | Timing (ring run) | TorchFDTD (NVIDIA GH200 120GB, float32) | Meep (CPU, float64, 4 ranks) |
 |---|---|---|
 | Cells x steps | 750 x 626 = 469500 cells, 89219 steps | same |
-| Stepping (s) | 2.04 | 217.05 |
-| Full solve (s) | 2.08 | 217.11 |
-| Straight-bus run, stepping (s) | 1.93 | 180.81 |
+| Stepping (s) | 0.72 | 217.05 |
+| Full solve (s) | 0.77 | 217.11 |
+| Straight-bus run, stepping (s) | 0.72 | 180.81 |
 | Timing mode | timing (3 samples) | development (1 sample) |
-| Load note | timed run: one warm-up solve, then three timed solves; load average before [3.64501953125, 3.57080078125, 2.884765625], after [3.79248046875, 3.6083984375, 2.9091796875]; GPU memory used before the run 11.0 MiB, GPU utilisation before the run 0.0 %. | development run with 4 MPI ranks on a shared workstation (20 logical CPUs; other jobs may have been running); WSL load average before [2.9169921875, 3.0263671875, 2.87890625], after [4.0, 3.76171875, 3.29150390625]. |
+| Load note | timed run: one warm-up solve, then three timed solves; load average before [5.81298828125, 4.29296875, 4.0146484375], after [5.66748046875, 4.2880859375, 4.01416015625]; GPU memory used before the run 10.0 MiB, GPU utilisation before the run 0.0 %. | development run with 4 MPI ranks on a shared workstation (20 logical CPUs; other jobs may have been running); WSL load average before [2.9169921875, 3.0263671875, 2.87890625], after [4.0, 3.76171875, 3.29150390625]. |
 
 Reading the tables:
 

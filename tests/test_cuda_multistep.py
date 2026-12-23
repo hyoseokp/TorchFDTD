@@ -13,7 +13,8 @@ import torch
 
 from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, TimeSignal, cuda_multistep
 from torchfdtd.boundaries import CURL_TERMS, YeeGrid, chosen_absorber_faces
-from torchfdtd.cuda_multistep import POLARIZATIONS, TILES, Unsupported, YeePass, material_codes, prepare_run, tile_plan
+from torchfdtd.cuda_multistep import POLARIZATIONS, TILES, TINY, Unsupported, YeePass, material_codes, prepare_run, tile_plan
+from torchfdtd.field_monitors import FrequencyPlane
 from torchfdtd.tuning import _result_digest
 from test_solver import small
 
@@ -177,6 +178,7 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'shared': 99*1024}),                    # the shared memory of a GeForce RTX 30 or 40
     ((40, 48, 48), 'ppp', 'float32', 4, {'interior': TILES[1], 'levels': 2}),    # tiles for small grids
     ((40, 48, 48), 'ooo', 'float32', 3, {'interior': TILES[1]}),
+    ((30, 48, 48), 'ooo', 'float32', 2, {'interior': TILES[1], 'levels': 2}),    # which start in the middle of a run of four cells
     ((37, 47, 53), 'ppo', 'float32', 4, {'interior': TILES[1], 'levels': 2}),
     ((37, 53, 47), 'eep', 'float32', 2, {'interior': TILES[1], 'grey': True}),
     ((40, 41, 50), 'poe', 'float32', 2, {'interior': TILES[1], 'mesh': (.1, .08, .12)}),
@@ -417,6 +419,7 @@ def assert_same_monitors(a, b):
     (3, lambda: planes(scene(walls='poo', source='+'), dft_precision='float64')),
     (4, lambda: planes(scene(walls='oop'), time_downsample=3)),
     (2, lambda: planes(scene(walls='pep', **uneven(40, 41, 42)))),
+    (2, lambda: planes(scene(walls='poo'))),
     (4, lambda: planes(scene(walls='opo', **uneven(39, 40, 44)))),
     (4, lambda: mixed(planes(scene()))),
     (4, lambda: planes(scene('2d'))),
@@ -845,11 +848,18 @@ def test_small_grids_take_the_steps_and_tiles_of_least_effort(cuda_backend, monk
     """The fastest or nearly the fastest of them on a GH200, which has 132 multiprocessors."""
     cuda_backend('float32')
     monkeypatch.setattr(YeePass, 'running', property(lambda kernel: 132, lambda kernel, value: None), raising=False)
+    monkeypatch.setattr(cuda_multistep, 'TINY', TINY)
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: math.inf)
+    monkeypatch.setattr(cuda_multistep, '_slower', set())
+    counter = torch.zeros(1, dtype=torch.long, device='cuda')
     large, small = TILES
     for shape, walls, best in (((48, 48, 48), 'ppp', (2, small)), ((128, 32, 32), 'poo', (2, small)), ((50, 50, 200), 'oop', (3, large)), ((128, 128, 128), 'ppp', (3, large)),
                                ((192, 192, 192), 'ppp', (4, large)), ((256, 64, 64), 'poo', (4, large))):
         grid = YeeGrid(region_of(shape, walls, pml=8))
         assert best == min(itertools.product((4, 3, 2), TILES), key=lambda plan: YeePass(grid, plan[0], interior=plan[1], shared=227*1024).effort())
+        run = prepare_run(grid, 'auto', 100, {'E': [], 'H': []}, [], [], counter, None)
+        assert best == (run.T, run.kernel.sizes['interior'])
 
 
 @gpu
@@ -887,19 +897,27 @@ def test_memory_admission_covers_the_allocations(cuda_backend, monkeypatch):
     cuda_backend('float32')
     from torchfdtd import cuda_memory
     counter = torch.zeros(1, dtype=torch.long, device='cuda')
-    for shape, walls in (((96, 96, 96), 'ppp'), ((90, 91, 93), 'ppp'), ((128, 96, 96), 'ooo')):
+    plane = FieldMonitor(id='p', normal='x', center=(.03, 0, 0), size=(0, 40, 51.2),
+                         spectrum=SpectrumSettings(sampling='frequency', frequency_points=1, apodization='none'))
+    for shape, walls, monitors in (((96, 96, 96), 'ppp', []), ((90, 91, 93), 'ppp', []), ((128, 96, 96), 'ooo', []), ((8, 400, 512), 'eoo', [plane])):
         grid = YeeGrid(region_of(shape, walls))
+        monitors = [FrequencyPlane(grid, monitor) for monitor in monitors]         # 200,000 points with eight corners
         requested = []
-        monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', lambda device, size: requested.append(size) or size)
-        torch.cuda.reset_peak_memory_stats()
-        before = torch.cuda.memory_allocated()
-        run = prepare_run(grid, 3, 1, {'E': [], 'H': []}, [], [], counter, None)
-        assert torch.cuda.max_memory_allocated()-before <= requested[-1]
+
+        def limit(device, size):
+            torch.cuda.reset_peak_memory_stats()
+            requested.append((size, torch.cuda.memory_allocated()))
+            return size
+        monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', limit)
+        run = prepare_run(grid, 3, 1, {'E': [], 'H': []}, [], monitors, counter, None)
+        size, before = requested[-1]
+        assert torch.cuda.max_memory_allocated()-before <= size
+        assert all(spectra.maps is None for spectra in run.spectra)
         del run
         monkeypatch.setattr(cuda_memory, 'cuda_budget_limit', lambda device, size: size-1)
         with pytest.raises(ValueError, match='free GPU memory'):
-            prepare_run(grid, 3, 1, {'E': [], 'H': []}, [], [], counter, None)
-        assert prepare_run(grid, 'auto', 10**9, {'E': [], 'H': []}, [], [], counter, None) is None
+            prepare_run(grid, 3, 1, {'E': [], 'H': []}, [], monitors, counter, None)
+        assert prepare_run(grid, 'auto', 10**9, {'E': [], 'H': []}, [], monitors, counter, None) is None
 
 
 @gpu

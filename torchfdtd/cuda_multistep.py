@@ -1461,6 +1461,7 @@ class PlaneSpectra:
             self.owners += arrays
             corners, points = maps[0][0].shape
             rows.append([*(a.data_ptr() for a in arrays), points, len(m.frequency), corners, len(m.components), sum(c[0] == 'E' for c in m.components)])
+        self.maps = None                                      # the run needs only the tables made from them
         # Blocks of 32 tiles of four points; so many of 128 threads and up to 128 registers run at the same time that 1024 fill the largest GPUs twice.
         blocks = plane_blocks([(j, -(-m.value.shape[1]//4)*len(m.components), len(m.frequency)) for j, m in enumerate(self.monitors)], least=1024, each=32)
         phases = [[w.data_ptr(), h.data_ptr(), phase.data_ptr(), phase.shape[1]] for w, h, phase in groups.values()]
@@ -1713,8 +1714,9 @@ class MultistepRun:
         rows = [k.pml[axis][2] if axis in k.pml else 0 for axis in range(3)]
         required = (real*6*(2*k.cells-math.prod(k.shape))+(2*k.cells if palette else 3*real*k.cells)
                     + 8*real*(rows[0]*k.plane+(nx+1)*(rows[k.slow]*k.width+rows[k.fast]*k.ns))+32*2**20)
-        corners = [weight.numel() for spectra in self.spectra for maps in spectra.maps for _, weight in maps]
-        required += (4+real)*sum(corners)+80*max(corners, default=0)              # their index tables, and to make one of them
+        corners = [weight for spectra in self.spectra for maps in spectra.maps for _, weight in maps]
+        required += (4+real)*sum(w.numel() for w in corners)                      # the tables of the interpolation
+        required += 80*max((min(w.numel(), max(2**20, w.shape[1])) for w in corners), default=0)           # to make a part of them
         least = {spectra: 2**math.ceil(math.log2(math.ceil(k.T/spectra.every))) for spectra in self.spectra}       # the samples of a pass
         for spectra in self.spectra:                          # the registers of two blocks hold half as many doubles
             spectra.slots = max(SLOTS >> (spectra.monitors[0].value.dtype == torch.complex128), least[spectra])
@@ -1929,7 +1931,7 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
         if wide:
             raise ValueError(f'A grid of 2^31/3 cells or more needs several time steps per launch, which does not support {reason}.') from None
         if request != 'auto':
-            raise ValueError(f'steps_per_launch={request} does not support {reason}. Use steps_per_launch="auto" or 1.') from None
+            raise ValueError(f'steps_per_launch={request} does not support {reason}. Use steps_per_launch="auto" or 1. A saved run continues only with its own number.') from None
     except RuntimeError:                                      # out of memory, or a kernel that does not compile
         if request != 'auto' or wide:
             raise

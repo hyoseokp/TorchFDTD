@@ -1,0 +1,141 @@
+{
+  "kind": "workbench_journey_record",
+  "schema_version": 1,
+  "timestamp": "20261223T145748Z",
+  "commit": "101fb3227e07874f3e164a40bfceb017214b1140",
+  "dirty_paths": [],
+  "server_url": "http://127.0.0.1:64127",
+  "server_started_here": true,
+  "server_health": {
+    "cuda": false,
+    "gpu": null,
+    "gpu_memory_gb": 0,
+    "torch": "2.10.0+cu126",
+    "engine": "TorchFDTD Yee/CPML on fdtd grid",
+    "cpu_threads": 2,
+    "cupy": false,
+    "gpu_free_bytes": 0,
+    "gpu_total_bytes": 0,
+    "host_total_bytes": 85628207104,
+    "host_available_bytes": 45966381056,
+    "version": "0.15.0",
+    "admission": "fixed",
+    "server_limits": {
+      "resident_cells": 8000000,
+      "structures": 1000,
+      "sources": 512,
+      "monitors": 512,
+      "materials": 100,
+      "mesh_refinements": 64,
+      "monitor_samples": 12000000,
+      "steps": 100000,
+      "frequency_points": 2001,
+      "signal_samples": 100000,
+      "sheet_cells": 8000000,
+      "plane_points": 12000000
+    }
+  },
+  "environment": {
+    "platform": "Windows-10-10.0.26300-SP0",
+    "python": "3.10.2",
+    "node": "v22.18.0",
+    "playwright": null,
+    "torch": "2.10.0+cu126",
+    "cuda_visible_to_server": false
+  },
+  "backend": "cpu (every spec selects the CPU resource)",
+  "specs": {
+    "tests/ui/g8-journey.spec.js": "6a7089b107de1b7267f2cda3dc2047cd033173ed6bc4b4444535d1e451c7473e",
+    "tests/ui/g8-editing.spec.js": "f17796593bdd6456a9d04433fc8d6e994301eaf4057b0b868aa3fa4075b0e4aa"
+  },
+  "bundle": {
+    "torchfdtd/web/assets/index-BaJSkf1a.js": "e857673c7554813ba1466c8ee53184c0558ca65f358edcd340ca6263bab77bd3",
+    "torchfdtd/web/assets/index-DErGp_7h.css": "aaefe25d640c4dc92a69ab20f49335885e1dc69c8325da46f6ed2c1507ac7ebc",
+    "torchfdtd/web/index.html": "42662b48b19ede4fba92b2e62b377b0c61a416249ed417a39d96a6c2606e3aea"
+  },
+  "playwright_exit_code": 0,
+  "wall_seconds": 77.843,
+  "tests": [
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "undo and redo restore edits and the history is bounded",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 38139,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "multi-select, duplicate all, copy, paste and delete all",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 2608,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "autosave to browser storage and recovery after reload",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 2396,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "the saved project carries a monotonic revision and a content hash the server confirms",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 2760,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "non-finite and out-of-range values are refused with a visible message",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 1703,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-editing.spec.js",
+      "title": "results are marked stale when the plan changes after a run and current again when it is restored",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 6512,
+      "attempts": 1,
+      "error": null
+    },
+    {
+      "file": "tests/ui/g8-journey.spec.js",
+      "title": "workbench journey: GDS import, materials, source, boundaries, mesh preview, preflight, queue, cancel, results, exports",
+      "status": "expected",
+      "outcome": "passed",
+      "duration_ms": 13572,
+      "attempts": 1,
+      "error": null,
+      "journey_timing_ms": {
+        "gds_import": 2033,
+        "materials": 2460,
+        "source_monitor": 3425,
+        "boundaries": 4152,
+        "mesh_preview": 4508,
+        "preflight": 4745,
+        "cancel": 5952,
+        "rerun": 11593,
+        "results_overlay": 11802,
+        "exports": 13483,
+        "total_ms": 13483
+      }
+    }
+  ],
+  "all_passed": true,
+  "report": {
+    "path": "docs/validation/workbench/20261223T145748Z-101fb322.playwright.json",
+    "sha256": "c8a8f96137792f67f917668fc9556f88c87bf9d26d76da2524c6512707d0e47b"
+  }
+}

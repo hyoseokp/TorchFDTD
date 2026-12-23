@@ -108,7 +108,7 @@ def measure_undisturbed(name, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--scenes', nargs='+', default=list(SCENES), choices=list(SCENES))
-    parser.add_argument('--settings', nargs='+', type=int, default=[1, 2, 3, 4])
+    parser.add_argument('--settings', nargs='+', type=int, default=[1, 2, 3, 4, 6, 8])
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--precision', default='float32', choices=['float32', 'float64'])
     parser.add_argument('--idle-limit-mb', type=float, help='GPU memory that other programs may hold while the GPU counts as idle')

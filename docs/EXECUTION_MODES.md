@@ -22,7 +22,7 @@ fields are real and the grid is within the fused index range (3 x cells below
 that ran. `"auto"` is not written to project JSON.
 
 A resident run on the fused kernels can advance up to four time steps in one
-launch, with the same result bit for bit. It does so on its own when the run is
+launch, in 2D up to eight, with the same result bit for bit. It does so on its own when the run is
 long enough to repay compiling the kernel
 ([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run is not
 bound to the index range above: a 3D grid may have up to 2^31 cells.

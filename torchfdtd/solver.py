@@ -865,7 +865,7 @@ class Simulation:
         Fixed-step fused CUDA diagnostics can report failure at the end of a
         batch of checks. A field limit or decay shutoff keeps checks immediate.
         fused_ade=True opts into the experimental real CUDA material correction.
-        steps_per_launch is the number of time steps one CUDA kernel launch advances: 'auto', or 1 to 4.
+        steps_per_launch is the number of time steps one CUDA kernel launch advances: 'auto', or 1 to 4, in 2D to 8.
         The result is the same bit for bit. 'auto' takes several steps where the scene supports it and the
         run is long enough to repay compiling the kernel.
         checkpoint: a file, or a RunState in host memory, for the state of an unfinished resident run. It is written

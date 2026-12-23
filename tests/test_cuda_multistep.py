@@ -11,8 +11,8 @@ import pytest
 import torch
 
 from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, TimeSignal, cuda_multistep
-from torchfdtd.boundaries import YeeGrid, chosen_absorber_faces
-from torchfdtd.cuda_multistep import Unsupported, YeePass, material_codes, prepare_run, tile_plan
+from torchfdtd.boundaries import CURL_TERMS, YeeGrid, chosen_absorber_faces
+from torchfdtd.cuda_multistep import POLARIZATIONS, Unsupported, YeePass, material_codes, prepare_run, tile_plan
 from torchfdtd.tuning import _result_digest
 from test_solver import small
 
@@ -20,8 +20,8 @@ gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable
 KINDS = {'p': 'pml', 'o': 'periodic', 'e': 'pec', 'a': 'pml'}                # a: with an absorber in place of the CPML
 
 
-@pytest.mark.parametrize('steps', [2, 3, 4])
-@pytest.mark.parametrize('shape', [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (9, 33)])
+@pytest.mark.parametrize('steps, shape', [(steps, shape) for shape in [(48, 48), (47, 53), (30, 200), (61, 96), (1, 128), (1, 70), (1, 71), (1, 131), (1, 300), (9, 33)]
+                                          for steps in ((2, 3, 4) if shape[0] > 1 else (2, 3, 4, 6, 8, 12))])
 @pytest.mark.parametrize('walls', [((0, 0), (0, 0)), ((9, 8), (0, 0)), ((0, 0), (1, 1)), ((13, 12), (9, 8)), ((1, 9), (8, 1))])
 @pytest.mark.parametrize('narrow', [(True, True), (True, False), (False, False)])
 def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, shape, walls, narrow):
@@ -51,9 +51,16 @@ def test_tiles_store_every_cell_once_and_far_enough_from_their_cut_edges(steps, 
     assert (stored == 1).all()
 
 
+def test_polarizations_do_not_act_on_each_other():
+    assert sorted(c for fields in POLARIZATIONS for c in fields.E) == sorted(c for fields in POLARIZATIONS for c in fields.H) == [0, 1, 2]
+    for axis, component, output, _ in CURL_TERMS:
+        for fields in POLARIZATIONS if axis < 2 else ():
+            assert (component in fields.H) == (output in fields.E) and (component in fields.E) == (output in fields.H)
+
+
 def test_argument_checks():
-    for value in (0, 5, True, 2.0, 'fast'):
-        with pytest.raises(ValueError, match="'auto' or an integer from 1 to 4"):
+    for value in (0, 9, True, 2.0, 'fast'):
+        with pytest.raises(ValueError, match="'auto' or an integer from 1 to 4, in 2D to 8"):
             Simulation(small()).run(steps_per_launch=value)
     with pytest.raises(ValueError, match='does not support CPU runs'):
         Simulation(small()).run(steps_per_launch=2)
@@ -163,6 +170,22 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'wide': True}),     # the 64-bit index of grids of 2^31/3 cells and more
     ((37, 47, 53), 'poa', 'float32', 3, {'wide': True, 'grey': True}),
     ((24, 48, 48), 'oep', 'float64', 2, {'wide': True, 'levels': 2}),
+    ((90, 171, 1), 'pp', 'float32', 6, {}),                  # more steps in 2D
+    ((150, 300, 1), 'pp', 'float32', 8, {'chunk': 40}),
+    ((64, 260, 1), 'oo', 'float32', 12, {}),
+    ((90, 140, 1), 'pe', 'float32', 8, {'grey': True}),
+    ((90, 240, 1), 'ep', 'float32', 12, {'mesh': (.1, .08, .1)}),
+    ((90, 200, 1), 'po', 'float32', 10, {}),
+    ((37, 71, 1), 'oo', 'float32', 8, {'chunk': 9}),
+    ((64, 130, 1), 'pp', 'float64', 4, {}),
+    ((90, 200, 1), 'pp', 'float32', 4, {'pace': True, 'chunk': 13}),
+    ((90, 200, 1), 'pp', 'float32', 8, {'polarizations': (0,)}),
+    ((90, 200, 1), 'pp', 'float32', 5, {'polarizations': (1,)}),
+    ((90, 171, 1), 'ap', 'float32', 8, {}),
+    ((150, 300, 1), 'pa', 'float32', 6, {'chunk': 40}),
+    ((90, 200, 1), 'ae', 'float32', 8, {'polarizations': (0,)}),
+    ((64, 260, 1), 'oa', 'float32', 8, {'grey': True, 'polarizations': (1,)}),
+    ((90, 200, 1), 'pa', 'float64', 4, {}),
 ])
 def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, shape, walls, precision, steps, options):
     cuda_backend(precision)
@@ -189,6 +212,9 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, 
     order = (0, 3, 1, 2) if shape[2] > 1 else (0, 3, 2, 1)
     for name, field in (('E', grid.E), ('H', grid.H)):
         field.normal_(generator=random)
+        for component in range(3):
+            if not any(component in getattr(fields, name) for fields in kernel.sets):
+                field[..., component] = 0
         # Zero tangential E and normal H on lower electric walls, as every run has them.
         for axis in range(3):
             if walls[axis:axis+1] == 'e':
@@ -290,7 +316,7 @@ def assert_same(project, steps, *, expected=None, **options):
     reference = Simulation(project).run(steps_per_launch=1, **options)
     result = Simulation(project).run(steps_per_launch=steps, **options)
     assert reference.summary['steps_per_launch'] == 1
-    assert result.summary['steps_per_launch'] == (expected or (4 if steps == 'auto' else steps))
+    assert result.summary['steps_per_launch'] == (expected or (steps if steps != 'auto' else 6 if project.region.dimension == '2d' else 4))
     assert _result_digest(result) == _result_digest(reference)
     for key in ('diagnostics', 'field_peak', 'steps', 'termination_reason'):
         assert result.summary[key] == reference.summary[key]
@@ -330,6 +356,41 @@ def test_runs_are_bitwise_equal(steps, project):
     pytest.importorskip('cupy')
     result = assert_same(project(), steps)
     assert result.summary['cuda_graph_replays'] < result.summary['steps']
+
+
+@gpu
+@pytest.mark.parametrize('steps, project', [
+    (6, lambda: planes(scene('2d'))),
+    (8, lambda: planes(scene('2d', walls='oo'), time_downsample=3)),
+    (8, lambda: planes(scene('2d', walls='po', source='-', size=(6.4, 25.6, 4)))),
+    (7, lambda: planes(scene('2d', walls='pe', size=(12.8, 12.8, 4)))),
+    (8, lambda: planes(scene('2d', walls='pp', size=(12.8, 12.8, 4)), time_downsample=8)),
+    (4, lambda: planes(scene('2d', precision='float64'))),
+    (8, lambda: planes(scene('2d', walls='ap', size=(12.8, 12.8, 4)))),
+    (6, lambda: planes(scene('2d', walls='pa'), time_downsample=2)),
+    (5, lambda: one_sided('y', dimension='2d')),
+])
+def test_more_steps_in_2d(steps, project):
+    pytest.importorskip('cupy')
+    assert_same(project(), steps)
+
+
+@gpu
+def test_3d_runs_take_at_most_four_steps():
+    pytest.importorskip('cupy')
+    with pytest.raises(ValueError, match='3D grids, which take at most 4 steps per launch'):
+        Simulation(scene()).run(steps_per_launch=5)
+
+
+@gpu
+@pytest.mark.parametrize('components, sets', [(('Ez', 'Hx'), POLARIZATIONS[:1]), (('Ex',), POLARIZATIONS[1:]), (('Ez', 'Hz'), POLARIZATIONS)])
+def test_polarizations_without_a_source_are_not_computed(monkeypatch, components, sets):
+    pytest.importorskip('cupy')
+    project, made, allocate = planes(scene('2d')), [], YeePass.allocate
+    monkeypatch.setattr(YeePass, 'allocate', lambda self, **options: made.append(self.sets) or allocate(self, **options))
+    project.sources = [Source(component=c, center=(.3*k-.4, .2*k, 0), wavelength=1, pulse_cycles=1) for k, c in enumerate(components)]
+    assert_same(project, 4)
+    assert made == [sets]
 
 
 @gpu
@@ -594,7 +655,7 @@ def test_unsupported_scenes_keep_the_per_step_kernels(monkeypatch):
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
     monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: math.inf)
     project = scene('2d')
-    assert Simulation(project).run().summary['steps_per_launch'] == 4
+    assert Simulation(project).run().summary['steps_per_launch'] == 6
     for reason, change in (
             ('Bloch fields', lambda p: (setattr(p.region, 'cuda_kernel', 'torch'), setattr(p.region.boundaries.y_min, 'kind', 'bloch'),
                                         setattr(p.region.boundaries.y_max, 'kind', 'bloch'), setattr(p.region, 'bloch_phase', (0, .3, 0)))),
@@ -627,11 +688,11 @@ def test_automatic_choice_counts_equal_runs(monkeypatch):
     first = Simulation(project).run()
     assert first.summary['steps_per_launch'] == 1
     elapsed, = cuda_multistep._elapsed.values()
-    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 2.5*elapsed/2/8)       # repaid by three runs
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 2.5*elapsed/2/12)      # repaid by three runs
     moved = project.model_copy(deep=True)
     moved.sources[0].center = (-.7, .2, 0)
     results = [first, Simulation(project).run(), Simulation(moved).run(), Simulation(project).run()]
-    assert [result.summary['steps_per_launch'] for result in results] == [1, 1, 1, 4] and trials == [1]
+    assert [result.summary['steps_per_launch'] for result in results] == [1, 1, 1, 6] and trials == [1]
     # Grids whose per-step kernels are faster keep them, without another trial.
     monkeypatch.setattr(cuda_multistep, '_step_seconds', lambda *_: trials.append(1) or 0.)
     results += [Simulation(project).run() for _ in range(2)]
@@ -644,6 +705,7 @@ def test_automatic_choice_counts_equal_runs(monkeypatch):
 def test_trial_passes_leave_no_trace(monkeypatch, project):
     pytest.importorskip('cupy')
     monkeypatch.setattr(cuda_multistep, '_blocks', {})
+    monkeypatch.setattr(cuda_multistep, '_slower', set())
     monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
     project = project()
     assert_same(project, 4)

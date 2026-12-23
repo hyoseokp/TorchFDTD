@@ -11,6 +11,11 @@ two field components that its neighbours need go through shared memory, or by sh
 neighbours are in the same warp. The outer T cells of a tile are computed from incomplete data: every cell is stored by
 the one tile that holds it at least T cells from a cut edge.
 
+In 2D, Ez with Hx and Hy and Hz with Ex and Ey do not act on each other. Each of these polarizations has blocks of its
+own, which hold half as much per step in their registers. One without a source stays zero and is not computed. The loops
+of these blocks take two positions per round, in which the planes change their registers without moves, and a tile in one
+warp needs no barriers.
+
 Every value is computed by the expressions of the per-step kernels in the same order. Inside a run the fast axis is
 padded to a multiple of four cells and cut into strips of about 16 cells: the fields lie as F[strip][x][component][y][z].
 A block then reads from the same few memory pages on its whole way along x. In the order of the grid every plane of a
@@ -33,7 +38,7 @@ from .cuda_kernels import _compile, _direct_cuda_view
 from .cuda_monitors import plane_blocks
 
 TERMS = {axis: [term for term in CURL_TERMS if term[0] == axis] for axis in range(3)}
-MAX_STEPS = 4
+MAX_STEPS, FLAT_STEPS = 4, 8       # per launch, in 3D and in 2D
 TABLE_BYTES = 3072                 # material table: a kernel argument, all of which take 4096 bytes at most before CUDA 12.1
 EVENTS = 32                        # source terms, and separately recorded points, of one kernel
 SLOTS = 64                         # samples of a plane that wait for one launch of its DFT at most
@@ -56,6 +61,17 @@ class Tile(NamedTuple):
     first: int
     end: int
     wall: bool                     # holds a wall or layers
+
+
+class Fields(NamedTuple):
+    """The components of E and H that a block advances, and which half of a 2D array of CPML memory is theirs."""
+    E: tuple
+    H: tuple
+    half: int = 0
+
+
+ALL = Fields((0, 1, 2), (0, 1, 2))
+POLARIZATIONS = Fields((2,), (0, 1)), Fields((0, 1), (2,), 1)
 
 
 class Region(NamedTuple):
@@ -119,6 +135,15 @@ def _select(index, values, first=0):
     return f'({index} < {first+half} ? {_select(index, values[:half], first)} : {_select(index, values[half:], first+half)})' if half else values[0]
 
 
+def _component(c, names):
+    """The name of component c, which is only known in the kernel, among {component: name}."""
+    first, *others = names
+    if not others:
+        return names[first]
+    rest = _component(c, {other: names[other] for other in others})
+    return f'{c} == {first} ? {names[first]} : '+(f'({rest})' if len(others) > 1 else rest)
+
+
 def _table(name, rows):
     return f'__constant__ int {name}[{len(rows)}][{len(rows[0])}] = {{'+', '.join('{'+','.join(map(str, row))+'}' for row in rows)+'};'
 
@@ -131,13 +156,15 @@ class YeePass:
     sources: {'E': [...], 'H': [...]} of (component, box, values per step)
     points:  [(family, component, cell)], recorded into traces[step, point]
     boxes:   [PlaneSpectra], whose cells are recorded on the steps that they sample, each into its own ring
+    polarizations: the places in POLARIZATIONS of those that a 2D grid advances, None for both. The others have to be zero.
     """
     def __init__(self, grid, steps, *, sources=None, points=(), boxes=(), chunk=None, threads=None, interior=None,
-                 frame=None, narrow=None, pace=None, shared=None):
+                 frame=None, narrow=None, pace=None, shared=None, polarizations=None):
         import cupy
         flat = grid.E.shape[2] == 1
         interior, frame = interior or ((1, 4) if flat else (32, 4)), frame or ((64, 2) if flat else (16, 2))
         self.threads = threads or (32 if flat else 256)
+        self.sets = tuple(POLARIZATIONS[n] for n in polarizations or (0, 1)) if flat else (ALL,)
         self.grid, self.cp = grid, cupy
         self.shape = nx, ny, nz = tuple(grid.E.shape[:3])
         self.dtype, self.tensor_device, self.device = grid.E.dtype, grid.E.device, grid.E.device.index
@@ -184,11 +211,12 @@ class YeePass:
             steps, (self.ns, self.width), (self.periodic[self.slow], self.periodic[self.fast]),
             (self._walls(self.slow), self._walls(self.fast)), **sizes)
         self.tiles = len(self.slow_tiles)*len(self.fast_tiles)
+        self.blocks = self.tiles*len(self.sets)               # for each part of x
         # Without a trial: the least work for the busiest SM, whose blocks compute about 2T more positions than they have planes.
         self.divide(min((planes for planes in self.options() if planes <= PLANES[0]),
-                        key=lambda planes: math.ceil(self.tiles*math.ceil(self.shape[0]/planes)/self.running)*(planes+2*steps)))
+                        key=lambda planes: math.ceil(self.blocks*math.ceil(self.shape[0]/planes)/self.running)*(planes+2*steps)))
         for self.early in (True, False):                      # E for the neighbours is shared one position before its use where it fits
-            self.shared = (max(_RegionSource(self, region).words for region in self.regions)+8)*self.dtype.itemsize
+            self.shared = (max(_RegionSource(self, region, self.sets[0]).words for region in self.regions)+8)*self.dtype.itemsize
             if self.shared <= self.limit:
                 break
 
@@ -210,8 +238,8 @@ class YeePass:
     def options(self):
         """Block lengths worth a trial: the blocks fill the SMs of the device once to four times, or have PLANES planes."""
         nx = self.shape[0]
-        parts = [fill*self.running//self.tiles for fill in (1, 2, 3, 4)]
-        parts += [math.ceil(nx/planes) for planes in (nx, 2*PLANES[0], *PLANES) if planes >= 40 or self.tiles*nx <= 4*self.running*planes]
+        parts = [fill*self.running//self.blocks for fill in (1, 2, 3, 4)]
+        parts += [math.ceil(nx/planes) for planes in (nx, 2*PLANES[0], *PLANES) if planes >= 40 or self.blocks*nx <= 4*self.running*planes]
         return sorted({math.ceil(nx/max(1, min(p, nx//4))) for p in parts}, reverse=True)
 
     def tune(self, options):
@@ -277,7 +305,7 @@ class YeePass:
         self._events(counter, traces)
         if self.pace:
             parts = -(-self.shape[0]//min(self.chunk, *self.options()))
-            self._argument('progress', self._zeros(parts*(self.tiles+2*len(self.fast_tiles)), dtype=torch.int32), 'volatile int')
+            self._argument('progress', self._zeros(parts*(self.tiles+2*len(self.fast_tiles))*len(self.sets), dtype=torch.int32), 'volatile int')
         self.source = self._source()
         self.parity = 0
         self._build()
@@ -401,7 +429,8 @@ class YeePass:
             self._argument(f'absorber{axis}', rows, self.real+'4')
 
     def _memory(self):
-        """CPML memory: one real4 per cell and axis, (two E terms of plane p, two H terms of plane p-1)."""
+        """CPML memory: one real4 per cell and axis, (two E terms of plane p, two H terms of plane p-1). In 2D a polarization has one
+        term of each: a real2, those of the second behind those of the first."""
         nx, self.memory = self.shape[0], {}
         for axis, (low, _, rows, _) in self.pml.items():
             n = self.shape[axis]
@@ -416,7 +445,7 @@ class YeePass:
             shape = {0: (rows, self.plane), self.slow: (nx+(not self.periodic[0]), rows, self.width),
                      self.fast: (nx+(not self.periodic[0]), self.ns, rows)}[axis]
             self.memory[axis] = [self._zeros(*shape, 4) for _ in range(2)]
-            self._pair(f'psi{axis}', self.memory[axis], self.real+'4')
+            self._pair(f'psi{axis}', self.memory[axis], self.real+('4' if self.sets[0] is ALL else '2'))
 
     def _walls(self, axis):
         if self.periodic[axis] or self.shape[axis] == 1:
@@ -487,7 +516,7 @@ class YeePass:
         """Advance by `steps` <= T steps from step index counter+shift."""
         part, i32 = self.parts.get(steps, self), np.int32
         with self.cp.cuda.Device(self.device), self._stream():
-            part.kernel((part.tiles, part.chunks), (part.threads,),
+            part.kernel((part.tiles, part.chunks, len(part.sets)), (part.threads,),
                         part.arguments[self.parity]+(i32(part.chunk), i32(self.T if steps is None else steps), i32(shift)),
                         shared_mem=part.shared)
         self.parity ^= 1
@@ -496,7 +525,7 @@ class YeePass:
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
     NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'wide', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
-             'loss', 'palette', 'two', 'early', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'driven')
+             'loss', 'palette', 'two', 'early', 'sets', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'driven')
 
     def __hash__(self):
         return hash(repr(self))
@@ -511,8 +540,10 @@ def _kernel_text(k):
             tables.append(_table(name, rows))
     for name, tiles in (('slow', k.slow_tiles), ('fast', k.fast_tiles)):
         tables.append(_table(name+'_tile', [(t.origin, t.first, t.end, int(t.wall)) for t in tiles]))
-    for region in k.regions:
-        bodies += [f'if ({"" if region.slow_wall else "!"}us[3] && {"" if region.fast_wall else "!"}uf[3]) {{', *_RegionSource(k, region).lines(), 'return; }']
+    for n, fields in enumerate(k.sets):
+        for region in k.regions:
+            bodies += [f'if ({f"blockIdx.z == {n} && "*(len(k.sets) > 1)}{"" if region.slow_wall else "!"}us[3] && {"" if region.fast_wall else "!"}uf[3]) {{',
+                       *_RegionSource(k, region, fields).lines(), 'return; }']
     rows = TABLE_BYTES//(16 if k.real == 'float' else 32)
     head = [*_loads(k.real), *(f'__device__ __forceinline__ {k.real} from_{name}({k.real} v{more}) {{ return __shfl_{call}sync(0xffffffffu, v, {lane}); }}'
                                for name, more, call, lane in (('next', '', 'down_', '1'), ('last', '', 'up_', '1'), ('lane', ', int lane', '', 'lane'))),
@@ -546,10 +577,11 @@ def _loads(real):
 
 
 class _RegionSource:
-    """Kernel text of one tile region. kernel: the YeePass or its _TextInput."""
+    """Kernel text of one tile region and set of fields. kernel: the YeePass or its _TextInput."""
 
-    def __init__(self, kernel, region):
+    def __init__(self, kernel, region, fields):
         self.k, self.region = kernel, region
+        self.fields, self.E, self.H = fields, fields.E, fields.H
         k, W = kernel, region.run
         self.T, self.W, self.real, self.real2, self.real4 = k.T, W, k.real, k.real+'2', k.real+'4'
         self.lanes = range(W)
@@ -562,12 +594,19 @@ class _RegionSource:
         self.side_pml = [axis for axis in self.pml if axis]
         self.absorber = next((axis for axis in k.loss if axis == 0 or self.wall[axis]), None)        # its axis if these tiles hold one
         self.vector = 4 if W == 4 and k.width % 4 == 0 else 2 if W >= 2 and k.width % 2 == 0 else 1
-        self.ahead = k.real == 'float'                        # registers for one more plane of H, and a later store of E
-        self.sooner = self.ahead and W == self.vector == 2 and k.palette       # and for one more plane of all that enters
-        self.code_ahead = self.ahead and W == self.vector == 4 and k.palette   # or of the material only
+        self.flat = fields is not ALL
+        single = self.flat and len(self.E) == 1               # one gain per cell
+        self.ahead = k.real == 'float' and (not self.flat or single or self.T <= 8)      # registers for one more plane of H, and a later store of E
+        self.sooner = self.ahead and k.palette and W == self.vector and (W == 2 or W == 4 and self.flat)       # and for one more plane of all that enters
+        self.code_ahead = self.ahead and k.palette and W == self.vector == 4 and not self.sooner               # or of the material only
+        self.table = k.palette and (self.absorber is not None or not (single and self.T <= 10))      # every level looks its gains up. Otherwise they stay in registers
         self.shuffle = 32 % self.runs == 0                    # the runs of a row are in one warp
-        # The slow neighbour needs the two components tangential to that axis, the fast neighbour likewise.
-        self.cross = {k.slow: tuple(c for c in range(3) if c != k.slow), k.fast: tuple(c for c in range(3) if c != k.fast)}
+        self.alone = self.flat and self.shuffle               # and no other warp shares its memory
+        self.unroll = 1+self.flat                             # positions per round of a loop
+        # The neighbours need the components tangential to their axis: of E the lower one, of H the upper one.
+        self.cross = {(axis, last): tuple(c for c in (self.H if last else self.E) if c != axis) for axis in (k.slow, k.fast) for last in (False, True)}
+        self.terms = len(self.cross[k.fast, True])            # derivatives of E, and of H, along an axis
+        self.psi = f'{self.real}{2*self.terms}'               # their CPML memory
         self._shared_layout()
 
     def _shared_layout(self):
@@ -579,11 +618,11 @@ class _RegionSource:
         sets = 2+T if k.early else 4
         fast_at = self.slow_at+sets*used*self.slow_words+pad
         self.fast_at = fast_at+fast_at % 2+2
-        end = self.fast_at+(0 if self.shuffle else sets*used*2+2)
+        end = self.fast_at+(0 if self.shuffle else sets*used*self.terms+2)
         self.table_at, self.table_rows = end+-end % 4, TABLE_BYTES//(16 if k.real == 'float' else 32)
         self.inverse_at = self.table_at+4*self.table_rows*(self.absorber == 0)           # beside a side wall no code is without loss
         self.delay_at = self.inverse_at+4*self.table_rows
-        self.busy_at = self.delay_at+(4*(T-1)*used*W if 0 in k.pml else 0)
+        self.busy_at = self.delay_at+(2*self.terms*(T-1)*used*W if 0 in k.pml else 0)
         self.words = self.busy_at+(k.shape[0]+2*T)//32+1      # bits of the positions of a block with something to record
 
     # Shared memory places
@@ -598,25 +637,28 @@ class _RegionSource:
         return f'(({kind}*)(S+{self.slow_at+(level*self.slow_words+4*j)*self.used}))[tid{offset}]'
 
     def fast_slot(self, level, offset):
-        return f'(({self.real2}*)(S+{self.fast_at+level*self.used*2}))[tid{offset}]'
+        return f'(({self.real2 if self.terms == 2 else self.real}*)(S+{self.fast_at+level*self.used*self.terms}))[tid{offset}]'
 
     def delay_slot(self, level, lane):
-        return f'(({self.real4}*)(S+{self.delay_at+4*(level-2)*self.used*self.W}))[tid+{lane*self.used}]'
+        return f'(({self.psi}*)(S+{self.delay_at+2*self.terms*(level-2)*self.used*self.W}))[tid+{lane*self.used}]'
 
-    def declare(self, name, count=3):
-        return f'{self.real} '+', '.join(f'{name}{c} = 0' for c in range(count))+';'
+    def declare(self, name, components):
+        return f'{self.real} '+', '.join(f'{name}{c} = 0' for c in components)+';'
+
+    def pack(self, values):
+        return f'make_{self.real}{len(values)}({", ".join(values)})' if len(values) > 1 else values[0]
 
     def lane_of(self, axis, lane):
         return lane if axis == self.k.fast else 0
 
     def memory_at(self, axis, x, lane, row=None):
         """Index into the CPML memory of an axis."""
-        k = self.k
+        k, rows = self.k, self.k.pml[axis][2]
+        half = f'+{(rows*k.plane if axis == 0 else (k.shape[0]+(not k.periodic[0]))*k.ns*rows)*self.fields.half}' if self.fields.half else ''
         if axis == 0:
-            return f'{row}*{k.plane}+s*{k.width}+f0+{lane}'
-        rows = k.pml[axis][2]
+            return f'{row}*{k.plane}+s*{k.width}+f0+{lane}{half}'
         if axis == k.fast:
-            return f'(({x})*{k.ns}+s)*{rows}+r{axis}{lane}'
+            return f'(({x})*{k.ns}+s)*{rows}+r{axis}{lane}{half}'
         return f'(({x})*{rows}+r{axis}0)*{k.width}+f0+{lane}'
 
     # Setup of a thread
@@ -674,28 +716,29 @@ class _RegionSource:
         """Registers of a run: H of level t on plane q (hp), E on plane q (ep), the entering plane (h_, e_), H of the next (hh)."""
         T, out = self.T, []
         for lane in self.lanes:
-            out += [self.declare(f'hp{t}{lane}_') for t in range(T)]+[self.declare(f'ep{t}{lane}_') for t in range(1, T+1)]
-            out += [self.declare(f'{name}{lane}_') for name in ('h_', 'e_', *['hh']*self.ahead)]
-            out += [f'{self.real4} g{axis}{lane} = {self.zero};' for axis in self.side_pml]
-            out += [f'{self.real4} u{axis}{t}{lane} = {self.zero};' for axis in self.side_pml for t in range(1, T)]
+            out += [self.declare(f'hp{t}{lane}_', self.H) for t in range(T)]+[self.declare(f'ep{t}{lane}_', self.E) for t in range(1, T+1)]
+            out += [self.declare(f'{name}{lane}_', components) for name, components in (('h_', self.H), ('e_', self.E), *[('hh', self.H)]*self.ahead)]
+            out += [f'{self.psi} g{axis}{lane} = {self.zero};' for axis in self.side_pml]
+            out += [f'{self.psi} u{axis}{t}{lane} = {self.zero};' for axis in self.side_pml for t in range(1, T)]
         if self.sooner:
-            out += [self.declare(f'ee{lane}_') for lane in self.lanes]+[f'{self.real4} gg{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
+            out += [self.declare(f'ee{lane}_', self.E) for lane in self.lanes]+[f'{self.psi} gg{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
         if self.sooner or self.code_ahead:
             out.append('unsigned int next_code = 0;')
         if self.k.palette:
             out.append('unsigned int code = 0, '+', '.join(f'code{t} = 0' for t in range(T))+';')
         else:
-            out += [self.declare(f'k{lane}_') for lane in self.lanes]
-            out += [self.declare(f'k{t}{lane}_') for t in range(T) for lane in self.lanes]
+            out += [self.declare(f'k{lane}_', self.E) for lane in self.lanes]
+        if not self.table:
+            out += [self.declare(f'k{t}{lane}_', self.E) for t in range(T) for lane in self.lanes]
         return out
 
     @property
     def zero(self):
-        return f'make_{self.real4}(0, 0, 0, 0)'
+        return f'make_{self.psi}({", ".join("0"*2*self.terms)})'
 
     def move(self, steady):
         """x + (-0) is x bit for bit, and a GPU issues twice as many additions per cycle as moves."""
-        return ' + minus_zero' if steady and self.W == 4 and self.real == 'float' else ''
+        return ' + minus_zero' if steady and self.W == 4 and self.real == 'float' and self.unroll == 1 else ''
 
     # Sources and recorders
 
@@ -703,6 +746,9 @@ class _RegionSource:
         """One bit per source and recorded point that touches the run of this thread, and per box that a level of this pass
         records cells of the run into."""
         k, out = self.k, []
+        # The boxes of these fields, by group. Sources and points have to be of one of them.
+        self.groups = {j: boxes for j, group in enumerate(k.groups) for boxes in [group._replace(boxes=tuple(b for b in group.boxes if b.component in getattr(self.fields, b.family)))] if boxes.boxes}
+        mine = lambda family, component: '' if self.fields is ALL else f' && ({sum(1 << c for c in getattr(self.fields, family))}u >> {component} & 1u)'
         near = f's >= {{t}}[m][2] && s < {{t}}[m][3] && f0+{self.W-1} >= {{t}}[m][4] && f0 < {{t}}[m][5]'
         if any(k.driven.values()):
             out.append('unsigned int driven = 0;')
@@ -712,7 +758,7 @@ class _RegionSource:
         for family in 'EH':
             if k.driven[family]:
                 self.bits[f'source{family}'] = bit
-                out.append(f'for (int m = 0; m < {k.driven[family]}; ++m) if ({near.format(t="source"+family)}) driven |= 1u << (m+{bit});')
+                out.append(f'for (int m = 0; m < {k.driven[family]}; ++m) if ({near.format(t="source"+family)}{mine(family, f"source{family}[m][6]")}) driven |= 1u << (m+{bit});')
                 bit += k.driven[family]
         bit = 0
         for family in 'EH':
@@ -720,23 +766,23 @@ class _RegionSource:
             if k.tables[table]:
                 self.bits[table] = bit
                 out.append(f'for (int m = 0; m < {len(k.tables[table])}; ++m) if (own && {table}[m][0] >= x0 && {table}[m][0] < x1 && s == {table}[m][1] && '
-                           f'{table}[m][2] >= f0 && {table}[m][2] < f0+{self.W}) recorded |= 1u << (m+{bit});')
+                           f'{table}[m][2] >= f0 && {table}[m][2] < f0+{self.W}{mine(family, f"{table}[m][3]")}) recorded |= 1u << (m+{bit});')
                 bit += len(k.tables[table])
         bit = 0
-        for j, group in enumerate(k.groups):
+        for j, group in self.groups.items():
             self.bits[f'group{j}'] = bit
             bit += len(group.boxes)
         self.words = [f'sampled{word}' for word in range(-(-bit//32))]
         out += [f'unsigned int {word} = 0;' for word in self.words]
-        for j, group in enumerate(k.groups):
+        for j, group in self.groups.items():
             out.append(f'if (own && {self.sampled_level(group)} < steps) {{')
             for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
                 out.append(f'if (({self.held(box, 1, "s")} & 1u) && ({self.held(box, 2, "f0")} & {2**self.W-1}u)) {self.words[bit//32]} |= 1u << {bit % 32};')
             out.append('}')
         # Those that touch every position at every step have a loop of their own.
         self.dense_boxes, self.dense_sources = [], [(family, m, row, m+self.bits[f'source{family}']) for family in 'EH' for m, row in enumerate(k.tables[f'source{family}'])
-                              if row[0] == 0 and row[1] == k.shape[0]]
-        for j, group in enumerate(k.groups):                  # boxes that hold the same rows and cells share an address
+                              if row[0] == 0 and row[1] == k.shape[0] and row[6] in getattr(self.fields, family)]
+        for j, group in self.groups.items():                  # boxes that hold the same rows and cells share an address
             alike = {}
             for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
                 if group.every == 1 and box.held[0] is None:
@@ -755,7 +801,7 @@ class _RegionSource:
                     if (word, m+self.bits[name+family]) in dense:
                         continue
                     ranges.setdefault((row[0], row[1] if name == 'source' else row[0]+1, name == 'source'), []).append((word, m+self.bits[name+family]))
-        for j, group in enumerate(k.groups):
+        for j, group in self.groups.items():
             for bit, box in enumerate(group.boxes, self.bits[f'group{j}']):
                 if group.sparse:
                     break
@@ -773,22 +819,22 @@ class _RegionSource:
             if dense or recorders:
                 masks = {word: sum(1 << bit for other, bit in marks if other == word) for word, _ in sorted(marks)}
                 out.append(f'const bool {name} = {f"""__syncthreads_or({" | ".join(f"({word} & {mask}u)" for word, mask in masks.items())})""" if marks else "false"};')
-        self.sparse = [j for j, group in enumerate(k.groups) if group.sparse]
+        self.sparse = [j for j, group in self.groups.items() if group.sparse]
         for j in self.sparse:
-            bits = range(self.bits[f'group{j}'], self.bits[f'group{j}']+len(k.groups[j].boxes))
+            bits = range(self.bits[f'group{j}'], self.bits[f'group{j}']+len(self.groups[j].boxes))
             masks = {word: sum(1 << b % 32 for b in bits if b//32 == w) for w, word in enumerate(self.words)}
             out.append(f'const bool thinned{j} = __syncthreads_or({" | ".join(f"({word} & {mask}u)" for word, mask in masks.items() if mask)});')
         return out
 
     def busy_planes(self):
         """Mark the positions i0 .. i1 at which a level computes planes of this block that thinned planes sample."""
-        k, out = self.k, []
+        out = []
         if not self.sparse:
             return out
         out += [f'unsigned int* const busy = (unsigned int*)(S+{self.busy_at});', f'const bool thinned = {" || ".join(f"thinned{j}" for j in self.sparse)};',
                 f'if (thinned) {{ for (int m = tid; m <= (i1-i0)/32; m += {self.used}) {{ unsigned int bits = 0;', 'for (int b = 0; b < 32; ++b) {']
         for j in self.sparse:
-            group = k.groups[j]
+            group = self.groups[j]
             out.append(f'if (thinned{j}) for (int t = {self.sampled_level(group)}; t < steps; t += {group.every}) {{')
             for family, x in (('E', 'i0+32*m+b-t'), ('H', 'i0+32*m+b-t-1')):
                 words = dict.fromkeys(self.held(box, 0, 'x') for box in group.boxes if box.family == family)
@@ -830,8 +876,8 @@ class _RegionSource:
                f'if ((driven >> (m+{bit}) & 1u) && {x} >= {d}[0] && {x} < {d}[1]) {{',
                f'const {self.real} value = wave[{d}[7]+step0+{level-1}];']
         for lane in self.lanes:
-            out.append(f'if (f0+{lane} >= {d}[4] && f0+{lane} < {d}[5]) {{ if ({d}[6] == 0) {name}{lane}_0 += value; '
-                       f'else if ({d}[6] == 1) {name}{lane}_1 += value; else {name}{lane}_2 += value; }}')
+            *others, last = getattr(self.fields, family)
+            out.append(f'if (f0+{lane} >= {d}[4] && f0+{lane} < {d}[5]) {{ {"".join(f"if ({d}[6] == {c}) {name}{lane}_{c} += value; else " for c in others)}{name}{lane}_{last} += value; }}')
         return out+['}']
 
     def record(self, steady=False):
@@ -846,9 +892,9 @@ class _RegionSource:
                 out.append(f'if (recorded & {((1 << count)-1) << bit}u) for (int m = 0; m < {count}; ++m) if (recorded >> (m+{bit}) & 1u) {{')
                 for t in range(1, T+1):
                     out.append(f'if (p{t}-{back} == {d}[0]{"" if steady else f" && {t} <= steps"}) {{ {self.real}* to = traces+(long long)(step0+{t-1})*{len(k.points)}+{d}[4];')
-                    out += [f'if (f0+{lane} == {d}[2]) *to = {d}[3] == 0 ? {name}{t}{lane}_0 : ({d}[3] == 1 ? {name}{t}{lane}_1 : {name}{t}{lane}_2);' for lane in self.lanes]+['}']
+                    out += [f'if (f0+{lane} == {d}[2]) *to = {_component(f"{d}[3]", {c: f"{name}{t}{lane}_{c}" for c in getattr(self.fields, family)})};' for lane in self.lanes]+['}']
                 out.append('}')
-        for j, group in enumerate(k.groups):
+        for j, group in self.groups.items():
             bits = range(self.bits[f'group{j}'], self.bits[f'group{j}']+len(group.boxes))
             out.append(f'if ({" || ".join(f"({word} & {mask}u)" for w, word in enumerate(self.words) for mask in [sum(1 << b % 32 for b in bits if b//32 == w)] if mask)}) {{')
             if group.every >= T:                                  # one level at most
@@ -887,9 +933,9 @@ class _RegionSource:
 
     def record_dense(self):
         """All levels at position i of the boxes that are recorded at every step on all planes: every plane lies in this block."""
-        k, T, W, out = self.k, self.T, self.W, []
+        T, W, out = self.T, self.W, []
         for n, (j, boxes) in enumerate(self.dense_boxes):
-            group, (a, b, c), bit = k.groups[j], boxes[0][1].strides, boxes[0][0]
+            group, (a, b, c), bit = self.groups[j], boxes[0][1].strides, boxes[0][0]
             whole = boxes[0][1].held[2] is None and c == 1 and self.vector == W > 1
             out.append(f'if ({self.words[bit//32]} >> {bit % 32} & 1u) {{ {self.real}* const at = ring{j}+((long long)i*{a}+(int)(us{n} >> 4)*{b});')
             out += [f'{self.real}* const at{t} = at+(long long)((unsigned int)(step0+{t-1}) & {group.slots-1}u)*{group.stride};' for t in range(1, T+1)]
@@ -965,21 +1011,21 @@ class _RegionSource:
         def plane(array, name, x):
             kind = {4: self.real4, 2: self.real2, 1: self.real}[v]
             lines = [f'{{ const {self.real}* a = {array}+{place(x)}*{3*k.step}+row;']
-            for c in range(3):
+            for c in self.H if array == 'Hi' else self.E:
                 for j in range(0, W, v):
                     lines.append(f'{{ const {kind} v = load((const {kind}*)(a+{c*k.step+j})); '
                                  + ' '.join(f'{name}{j+m}_{c} = v{"."+"xyzw"[m] if v > 1 else ""};' for m in range(v))+' }')
             return lines+['}']
         if self.sooner:
-            out = [f'h_{lane}_{c} = hh{lane}_{c}; e_{lane}_{c} = ee{lane}_{c};' for lane in self.lanes for c in range(3)]
+            out = [' '.join([f'h_{lane}_{c} = hh{lane}_{c};']*(c in self.H)+[f'e_{lane}_{c} = ee{lane}_{c};']*(c in self.E)) for lane in self.lanes for c in range(3)]
             out += [f'g{axis}{lane} = gg{axis}{lane};' for axis in self.side_pml for lane in self.lanes]+['code = next_code;']
             later = place(f'{x}+1')
             memory = [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = load(psi{axis}i+{self.memory_at(axis, later, lane)});'
                       for axis in self.side_pml for lane in self.lanes]
-            code = f'next_code = load((const unsigned short*)(codes+{later}*{k.step}+cell));'
+            code = f'next_code = load((const unsigned {"int" if W == 4 else "short"}*)(codes+{later}*{k.step}+cell));'
             return out+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1')+plane('Ei', 'ee', f'{x}+1')+[code])+inside(f'{x}+1', memory, k.shape[0])
         if self.ahead:
-            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in range(3)]+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
+            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in self.H]+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
         else:
             out = inside(x, plane('Hi', 'h_', x))
         if not k.palette:
@@ -999,7 +1045,7 @@ class _RegionSource:
     def store_fields(self, array, name, x, when='keep'):
         k, W, v = self.k, self.W, self.vector
         out = [f'if ({when}) {{', f'{self.real}* a = {array}+({x})*{3*k.step}+row;']
-        for c in range(3):
+        for c in self.H if array == 'Ho' else self.E:
             if v == 1:
                 out += [f'a[{c*k.step+lane}] = {name}{lane}_{c};' for lane in self.lanes]
             else:
@@ -1011,7 +1057,7 @@ class _RegionSource:
         """Publish one field of the run for the neighbours: E for the lower ones, H (last cell) for the upper ones."""
         k, W, out = self.k, self.W, []
         if k.ns > 1:
-            a, b = self.cross[k.slow]
+            a, b = self.cross[k.slow, last]
             words = [f'{name}{lane}_{a}' for lane in self.lanes]+[f'{name}{lane}_{b}' for lane in self.lanes]
             if W == 1:
                 out.append(f'{self.slow_slot(level, "", 0)} = make_{self.real2}({words[0]}, {words[1]});')
@@ -1019,9 +1065,8 @@ class _RegionSource:
                 out += [f'{self.slow_slot(level, "", j)} = make_{self.real4}({", ".join(words[4*j:4*j+4])});' for j in range(W//2)]
         if self.shuffle:
             return out
-        a, b = self.cross[k.fast]
         end = W-1 if last else 0
-        return out+[f'{self.fast_slot(level, "")} = make_{self.real2}({name}{end}_{a}, {name}{end}_{b});']
+        return out+[f'{self.fast_slot(level, "")} = {self.pack([f"{name}{end}_{c}" for c in self.cross[k.fast, last]])};']
 
     # Arithmetic
 
@@ -1040,28 +1085,30 @@ class _RegionSource:
             else:
                 loads += [f'const {self.real4} v{tag}{j} = {self.slow_slot(level, offset, j)};' for j in range(W//2)]
         offset, end = (self.next_f, 0) if forward else (self.last_f, W-1)
+        crossing = self.cross[k.fast, not forward]
         if self.shuffle:
             move = {'+1': 'from_next(%s)', '-1': 'from_last(%s)'}.get(offset, f'from_lane(%s, tid{offset} & 31)')
-            loads.append(f'const {self.real2} v{tag}f = make_{self.real2}({", ".join(move % f"{here}{end}_{c}" for c in self.cross[k.fast])});')
+            beyond = self.pack([move % f'{here}{end}_{c}' for c in crossing])
         else:
-            loads.append(f'const {self.real2} v{tag}f = {self.fast_slot(level, offset)};')
+            beyond = self.fast_slot(level, offset)
+        loads.append(f'const {self.real2 if self.terms == 2 else real} v{tag}f = {beyond};')
 
         def neighbour(axis, lane, component):
             if axis == 0:
                 return f'{beside}{lane}_{component}'
             if axis == k.slow:
-                word = self.cross[axis].index(component)*W+lane
+                word = self.cross[axis, not forward].index(component)*W+lane
                 return f'v{tag}{word//4}.{"xyzw"[word % 4]}'
             j = lane+1 if forward else lane-1
             if 0 <= j < W:
                 return f'{here}{j}_{component}'
-            return f'v{tag}f.{"xy"[self.cross[axis].index(component)]}'
+            return f'v{tag}f'+(f'.{"xy"[crossing.index(component)]}' if self.terms == 2 else '')
 
         for lane in self.lanes:
-            sums = {0: [], 1: [], 2: []}
+            sums = {c: [] for c in (self.H if forward else self.E)}
             for axis, component, output, sign in CURL_TERMS:
                 n = k.shape[axis]
-                if n == 1:
+                if n == 1 or output not in sums:
                     continue
                 name = f'd{axis}{component}{lane}'
                 position = {0: x, k.slow: 's', k.fast: f'(f0+{lane})'}[axis]
@@ -1090,7 +1137,8 @@ class _RegionSource:
                     difference = f'{inside} ? {difference} : {outside}'
                 out.append(f'{real} {name} = {difference};')
                 if axis in self.pml and not (axis == 0 and steady):
-                    out.append(self.stretch(t, forward, axis, lane, name, TERMS[axis].index((axis, component, output, sign)), steady))
+                    term = [term for term in TERMS[axis] if term[2] in sums].index((axis, component, output, sign))
+                    out.append(self.stretch(t, forward, axis, lane, name, term, steady))
                 sums[output].append((sign, name))
             for output, terms in sums.items():
                 # First the added difference, then the subtracted one, as c += d and c -= d on c = 0 give.
@@ -1101,7 +1149,7 @@ class _RegionSource:
 
     def stretch(self, t, forward, axis, lane, name, term, steady):
         """One CPML derivative: memory = b*memory + c*d, d = d/kappa + memory."""
-        word = 'xyzw'[term+2*forward]
+        word = 'xyzw'[term+self.terms*forward]
         old = f'{"g" if t == 1 else "o"}{axis}{lane}.{word}'
         b, c, scale = ((f'cx{t}{3*forward+j}' if axis == 0 else f'c{axis}{self.lane_of(axis, lane)}{3*forward+j}') for j in range(3))
         # The planes q = -1 and p = nx beyond the walls keep their zero memory.
@@ -1139,14 +1187,16 @@ class _RegionSource:
             out += [f'while (seen{j} && i > seen{j}) seen{j} = progress[{at}];' for j, at in enumerate(beside)]
             out += [f'seen{j} = progress[{at}];' for j, at in enumerate(beside)]+['}']
         out.append(f'const bool keep = own && i >= x0+{T};')  # planes q of level T from x0 on
-        if k.palette:
+        if self.table:
             out.append('code0 = code;')
+        elif k.palette:
+            out += [f'k0{lane}_{c} = rows[code >> {8*lane} & 255u].{"xyz"[c]};' for lane in self.lanes for c in self.E]
         else:
-            out += [f'k0{lane}_{c} = k{lane}_{c};' for lane in self.lanes for c in range(3)]
+            out += [f'k0{lane}_{c} = k{lane}_{c};' for lane in self.lanes for c in self.E]
         for t in range(1, T+1):
-            out += [f'// level {t}', '__syncthreads();']
-            out += [self.declare(f'en{t}{lane}_') for lane in self.lanes]+[self.declare(f'hn{t}{lane}_') for lane in self.lanes]
-            out += [f'{self.real4} n{axis}{t}{lane} = {self.zero};' for axis in axes for lane in self.lanes]
+            out += [f'// level {t}', *['__syncthreads();']*(not self.alone)]
+            out += [self.declare(f'en{t}{lane}_', self.E) for lane in self.lanes]+[self.declare(f'hn{t}{lane}_', self.H) for lane in self.lanes]
+            out += [f'{self.psi} n{axis}{t}{lane} = {self.zero};' for axis in axes for lane in self.lanes]
             out.append(f'const int p{t} = i-{t-1};')
             if 0 in axes:
                 low, high, rows, _ = k.pml[0]
@@ -1159,9 +1209,9 @@ class _RegionSource:
                 out += [f'const {real} cx{t}{j} = coefficient0[6*rx{t}+{j}];' for j in self.coefficient_set(0)]
                 for lane in self.lanes:
                     place = f'psi0i[{self.memory_at(0, None, lane, "rx1")}]' if t == 1 else self.delay_slot(t, lane)
-                    out.append(f'{self.real4} {"g" if t == 1 else "o"}0{lane} = {self.zero}; if (inx{t}) {"g" if t == 1 else "o"}0{lane} = {place};')
+                    out.append(f'{self.psi} {"g" if t == 1 else "o"}0{lane} = {self.zero}; if (inx{t}) {"g" if t == 1 else "o"}0{lane} = {place};')
             if t > 1:
-                out += [f'const {self.real4} o{axis}{lane} = u{axis}{t-1}{lane};' for axis in self.side_pml for lane in self.lanes]
+                out += [f'const {self.psi} o{axis}{lane} = u{axis}{t-1}{lane};' for axis in self.side_pml for lane in self.lanes]
             electric, curl_h = self.curl(t, False, steady)
             magnetic, curl_e = self.curl(t, True, steady)
             out += electric
@@ -1174,22 +1224,22 @@ class _RegionSource:
                 high, low = ('table.high_inverse', 'table.low_inverse') if lossy else ('table.high', 'table.low')
                 out += [f'const {self.real4} gain{lane} = make_{self.real4}('+', '.join(f'(code{t-1} & {1 << 8*lane+c}u) ? {high}.{w} : {low}.{w}' for c, w in enumerate('xyz'))+', 0);'
                         for lane in self.lanes]
-            elif k.palette:
+            elif self.table:
                 out += [f'const {self.real4} gain{lane} = {"inverse" if lossy else "rows"}[code{t-1} >> {8*lane} & 255u];' for lane in self.lanes]
             if lossy and self.absorber == 0:                  # beyond the walls any factors do
                 at = '{}' if steady else f'({{0}} < 0 ? 0 : {{0}} < {nx} ? {{0}} : {nx-1})'
                 out += [f'const {self.real4} loss{family} = absorber0[{at.format(x)}];' for family, x in (('E', 'p'), ('H', 'q'))]
             out += magnetic+curl_h
             for lane in self.lanes:
-                for c in range(3):
+                for c in self.E:
                     old = f'e_{lane}_{c}' if t == 1 else f'eo{t-1}{lane}_{c}'
-                    gain = f'gain{lane}.{"xyz"[c]}' if k.palette else f'k{t-1}{lane}_{c}'
+                    gain = f'gain{lane}.{"xyz"[c]}' if self.table else f'k{t-1}{lane}_{c}'
                     new = self.update('E', old, gain, f'c{lane}_{c}', lane, c, lossy)
                     out.append(f'en{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
             out += self.inject_dense('E', f'en{t}', t) if dense else [] if steady else self.inject('E', f'en{t}', t, 'xp')
             out += ['{', *curl_e]
             for lane in self.lanes:
-                for c in range(3):
+                for c in self.H:
                     old = f'hp{t-1}{lane}_{c}'
                     new = self.update('H', old, k.permeability if lossy else 'cm', f'c{lane}_{c}', lane, c, lossy)
                     out.append(f'hn{t}{lane}_{c} = {new if steady else f"on ? {new} : {old}"};')
@@ -1198,7 +1248,7 @@ class _RegionSource:
                 out += self.record_dense() if dense else self.record(steady) if record or not steady else []
             out.append('}')
             if t == 1:
-                out += [f'hp0{lane}_{c} = h_{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in range(3)]
+                out += [f'hp0{lane}_{c} = h_{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in self.H]
                 out += self.enter('i+1', steady)              # behind level 1: the first use of a loaded value waits for all loads before it
                 if self.code_ahead and steady:                # the compiler moves loads down to the barrier, but not across this
                     out.append('asm volatile("pmevent 0;");')
@@ -1216,16 +1266,16 @@ class _RegionSource:
                 if 0 in axes:
                     out.append(f'if (inx{t-1}) {{ '+' '.join(f'{self.delay_slot(t, lane)} = n0{t-1}{lane};' for lane in self.lanes)+' }')
                 out += [f'u{axis}{t-1}{lane} = n{axis}{t-1}{lane};' for axis in self.side_pml for lane in self.lanes]
-                out += [f'hp{t-1}{lane}_{c} = hn{t-1}{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in range(3)]
-            out += [f'const {real} eo{t}{lane}_{c} = ep{t}{lane}_{c}; ep{t}{lane}_{c} = en{t}{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in range(3)]
+                out += [f'hp{t-1}{lane}_{c} = hn{t-1}{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in self.H]
+            out += [f'const {real} eo{t}{lane}_{c} = ep{t}{lane}_{c}; ep{t}{lane}_{c} = en{t}{lane}_{c}{self.move(steady)};' for lane in self.lanes for c in self.E]
             following = t % T+1
-            if (t-following) % 2 == 0:
+            if (t-following) % 2 == 0 and not self.alone:
                 out.append('__syncthreads();')            # the last of an odd number of levels: both use the same set
             out += self.share(self.place(following, False), f'hn{t}' if t < T else 'h_', True)
             if not k.early:
                 out += self.share(self.place(following, True), f'ep{following}', False)
         for t in range(T-1, 0, -1):
-            out += [f'code{t} = code{t-1};'] if k.palette else [f'k{t}{lane}_{c} = k{t-1}{lane}_{c};' for lane in self.lanes for c in range(3)]
+            out += [f'code{t} = code{t-1};'] if self.table else [f'k{t}{lane}_{c} = k{t-1}{lane}_{c};' for lane in self.lanes for c in self.E]
         return out
 
     def lines(self):
@@ -1237,24 +1287,26 @@ class _RegionSource:
         out.append(f'const int i0 = {first}, i1 = x1+{T};')
         start = 'around(i0-1)' if periodic else '(i0-1)'
         out.append(f'{"" if periodic else "if (i0 > 0) "}{{ const {self.real}* a = Hi+{start}*{3*k.step}+row; '
-                   + ' '.join(f'hp0{lane}_{c} = a[{c*k.step+lane}];' for lane in self.lanes for c in range(3))+' }')
+                   + ' '.join(f'hp0{lane}_{c} = a[{c*k.step+lane}];' for lane in self.lanes for c in self.H)+' }')
         if self.ahead:
-            out += [f'hh{lane}_{c} = Hi[{"around(i0)" if periodic else "i0"}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in range(3)]
+            out += [f'hh{lane}_{c} = Hi[{"around(i0)" if periodic else "i0"}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in self.H]
         at = 'around(i0)' if periodic else 'i0'
         if self.sooner:
-            out += [f'ee{lane}_{c} = Ei[{at}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in range(3)]
+            out += [f'ee{lane}_{c} = Ei[{at}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in self.E]
             out += [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = psi{axis}i[{self.memory_at(axis, at, lane)}];' for axis in self.side_pml for lane in self.lanes]
         if self.sooner or self.code_ahead:
-            out.append(f'next_code = *(const unsigned {"int" if self.code_ahead else "short"}*)(codes+{at}*{k.step}+cell);')
+            out.append(f'next_code = *(const unsigned {"int" if self.W == 4 else "short"}*)(codes+{at}*{k.step}+cell);')
         out += self.enter('i0', False)+self.share(self.place(1, False), 'h_', True)
         for t in range(1, T+1):                               # E = 0
             out += self.share(self.place(t, True), f'ep{t}', False)
         if k.pace:
-            out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*(gridDim.x+{2*len(k.fast_tiles)}); int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
+            row = f'(gridDim.x+{2*len(k.fast_tiles)})'
+            out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*{row}{f"+blockIdx.z*gridDim.y*{row}"*(len(k.sets) > 1)}; int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
         if k.palette and not k.two:                           # constant memory serves the rows that a warp reads one after the other
             for name, values, at in (('rows', 'table.row', self.table_at),)*(self.absorber in (None, 0))+(('inverse', 'inverse_rows', self.inverse_at),)*(self.absorber is not None):
                 out += [f'{self.real4}* const {name} = ({self.real4}*)(S+{at});',
                         f'for (int n = tid; n < {self.table_rows}; n += {self.used}) {name}[n] = {values}[n];']
+            out += ['__syncthreads();']*self.alone
         out += self.busy_planes()
         begin, last = max(low+T-1, T), nx-max(high, self.ahead)-1
         dense = bool(self.dense_sources or self.dense_boxes)
@@ -1275,7 +1327,7 @@ class _RegionSource:
                     'next += i0+(bits ? __ffs(bits)-1 : 0);', 'if (next < quiet) quiet = next;', '}']
 
         def loop(test, end, before=(), **options):
-            return [f'if ({test}) {{', *before, '#pragma unroll 1', f'for (; i < {end}; ++i) {{', *self.iteration(True, **options), '}',
+            return [f'if ({test}) {{', *before, f'#pragma unroll {1 if options.get("record") else self.unroll}', f'for (; i < {end}; ++i) {{', *self.iteration(True, **options), '}',
                     *(['if (tid == 0) progress[me] = 0;'] if k.pace else []), 'continue;', '}']
         if dense:                                             # its recorders only while every level computes planes of this block
             out += loop(f'(recording || driving) && i < quiet && (!recording || (i >= x0+{T} && i < x1))', 'end',
@@ -1284,7 +1336,7 @@ class _RegionSource:
         if self.absorber == 0:
             out += loop(calm+' && lossless', 'quiet', lossless=True)
         out += loop(calm, 'quiet')
-        if k.points or k.groups:                              # up to `loud` some level computes a plane of these recorders
+        if k.points or self.groups:                           # up to `loud` some level computes a plane of these recorders
             loud = ['int loud = i+1;', *(f'if ((events & {1 << n}u) && i >= {first} && loud < {end+T}) loud = {end+T};'
                                          for n, (first, end, driven) in enumerate(self.ranges) if not driven)]
             if dense:
@@ -1765,8 +1817,8 @@ class MultistepRun:
 
 
 def validate_steps(value):
-    if value != 'auto' and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_STEPS):
-        raise ValueError(f"steps_per_launch must be 'auto' or an integer from 1 to {MAX_STEPS}.")
+    if value != 'auto' and (isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= FLAT_STEPS):
+        raise ValueError(f"steps_per_launch must be 'auto' or an integer from 1 to {MAX_STEPS}, in 2D to {FLAT_STEPS}.")
     return value
 
 
@@ -1803,10 +1855,14 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
     wide, large = 3*cells >= 2**31, cells >= LARGE and grid.E.dtype == torch.float32         # wide: beyond the index of the per-step kernels
     try:
         _check_support(grid, monitors)
+        if request != 'auto' and request > MAX_STEPS and shape[2] > 1:
+            raise Unsupported(f'3D grids, which take at most {MAX_STEPS} steps per launch')
         terms = {family: [(loc[3], tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, shape[:3])), values)
                           for values, _, loc, _ in sources[family]] for family in 'EH'}
         places = [(name[0], 'xyz'.index(name[1].lower()), tuple(map(int, cell))) for name, cell in points]
-        kind = repr((region.shape, region.boundaries, region.pml_cells, grid.E.dtype, grid.E.device))
+        # The fields of a run start at zero, and in 2D a polarization without a source keeps them there.
+        polarizations = [n for n, fields in enumerate(POLARIZATIONS) if any(term[0] in getattr(fields, family) for family in 'EH' for term in terms[family])] if shape[2] == 1 else []
+        kind = repr((region.shape, region.boundaries, region.pml_cells, grid.E.dtype, grid.E.device, polarizations))
         if request == 'auto' and not wide:
             driven = [term[:2] for family in 'EH' for term in terms[family]]
             contents = repr((kind, driven, steps if len(driven) > 1 else None, places, [m.monitor.model_dump(exclude={'id', 'name'}) for m in monitors],
@@ -1817,13 +1873,12 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
         for m in monitors:
             groups.setdefault((m.monitor.time_downsample, m.value.dtype), []).append(m)
         spectra = [PlaneSpectra(group) for group in groups.values()]
-        # More steps per launch were faster on every tested GPU in FP32. In FP64 their registers do not fit any more.
-        counts = (request,) if request != 'auto' else (2,) if grid.E.dtype == torch.float64 else range(MAX_STEPS, 1, -1)
+        counts = (request,) if request != 'auto' else range(_best_steps(grid), 1, -1)
         for count in counts:
             for group in spectra:
                 group.last = soft and group.every % count == 0
             try:
-                kernel = YeePass(grid, count, sources=terms, points=places, boxes=[group for group in spectra if not group.last])
+                kernel = YeePass(grid, count, sources=terms, points=places, boxes=[group for group in spectra if not group.last], polarizations=polarizations)
                 break
             except Unsupported as exc:
                 reason = str(exc)                             # not the exception, which would keep the grid alive
@@ -1862,6 +1917,15 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
     return None
 
 
+def _best_steps(grid):
+    """The steps per launch that 'auto' takes where they fit. With more, the registers of a thread do not suffice, and the
+    blocks of a small grid compute too many cells twice."""
+    double, cells = grid.E.dtype == torch.float64, math.prod(grid.E.shape[:3])
+    if grid.E.shape[2] > 1:
+        return 2 if double else MAX_STEPS
+    return 4 if double else FLAT_STEPS if cells >= 2**22 else 6
+
+
 def _compile_seconds(grid, steps):
     """Typical time to compile a kernel of `steps` steps for this grid."""
     walls = sum(n > 1 and axis not in grid.wrap for axis, n in enumerate(grid.E.shape[:3]) if axis)
@@ -1883,11 +1947,11 @@ def _worthwhile(grid, steps, contents):
     import cupy
     attributes = cupy.cuda.Device(grid.E.device.index).attributes
     bandwidth = .8*attributes['MemoryClockRate']*1e3*2*attributes['GlobalMemoryBusWidth']/8
-    if not bandwidth or steps < MAX_STEPS:
+    if not bandwidth or steps < _best_steps(grid):
         return False
     # The per-step kernels move 21 values per cell, and their launches take 10 us or more per step.
     _elapsed[contents] = _elapsed.get(contents, 0.)+steps*(21*grid.E.element_size()*math.prod(grid.region.shape)/bandwidth+1e-5)
-    return _elapsed[contents]/2 > _compile_seconds(grid, MAX_STEPS)
+    return _elapsed[contents]/2 > _compile_seconds(grid, _best_steps(grid))
 
 
 def _step_seconds(grid, kernel):

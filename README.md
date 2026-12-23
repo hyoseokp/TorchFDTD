@@ -240,7 +240,7 @@ For gradients and optimization, start with [differentiable FDTD](docs/DIFFERENTI
 <details>
 <summary>Materials, boundaries, sources, gradients and memory modes</summary>
 
-- **Native CUDA engine.** Fused Yee and CPML kernels that advance up to four time steps per launch, CUDA Graphs, FP32/FP64, complex Bloch fields, CPU fallback.
+- **Native CUDA engine.** Fused Yee and CPML kernels that advance up to four time steps per launch, in 2D up to eight, CUDA Graphs, FP32/FP64, complex Bloch fields, CPU fallback.
 - **Browser workbench.** Objects tree, XY/XZ/YZ and perspective CAD views, materials, simulation region, layout/analysis modes, field viewer, monitor traces, Python export.
 - **Python first.** One `Project` JSON shared with the browser, `BatchRunner` for independent cases across processes and GPUs with resume, `run_tensor_batch` for many structures in one CUDA launch, seeded differential evolution.
 - **Inverse design.** Checkpointed and reversible Torch adjoints for dielectric, dispersive (ADE), Bloch, CPML, PEC/PMC, density, polygon/spline shape and source-waveform parameters. Objectives on point signals, plane spectra, N-port S-parameters, far-field and near-zone projections.

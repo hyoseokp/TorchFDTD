@@ -1,6 +1,6 @@
 # Several time steps per CUDA launch
 
-A resident CUDA run can advance up to four time steps in one kernel launch. Fields, point traces, plane spectra, frames and the checks of the field energy are the ones of the per-step kernels, bit for bit.
+A resident CUDA run can advance up to four time steps in one kernel launch, in 2D up to eight. Fields, point traces, plane spectra, frames and the checks of the field energy are the ones of the per-step kernels, bit for bit.
 
 ```python
 from torchfdtd import Project, Simulation
@@ -14,9 +14,9 @@ result = Simulation(project).run(steps_per_launch=3)     # three steps per launc
 
 | `steps_per_launch` | Meaning |
 | --- | --- |
-| `"auto"` (default) | Four steps in FP32 and two in FP64, or fewer where four do not fit, once the time saved is expected to exceed the time to compile the kernel. Equal runs of one process count together, so a sweep of short runs changes over after some cases. |
+| `"auto"` (default) | In 3D four steps in FP32 and two in FP64. In 2D four in FP64, six in FP32 and eight on FP32 grids of 2^22 cells (4.2 million) and more. Fewer where these do not fit. The run changes over once the time saved is expected to exceed the time to compile the kernel. Equal runs of one process count together, so a sweep of short runs changes over after some cases. |
 | `1` | The per-step kernels. |
-| `2`, `3`, `4` | This number of steps. A scene or a GPU that does not support it raises a `ValueError` that names the reason. |
+| `2` to `4`, in 2D to `8` | This number of steps. A scene or a GPU that does not support it raises a `ValueError` that names the reason. |
 
 Compiling takes 0.3 to 2.5 s on a GH200. The kernel is compiled once per process for a grid shape, its boundaries, sources and monitors.
 
@@ -25,9 +25,10 @@ A run with `"auto"`, and every long run, starts with a few trial passes over emp
 ## Supported runs
 
 - Real FP32 and FP64 fields with the fused kernels, in 2D and 3D, on uniform, graded and explicit meshes.
+- In 2D, Ez, Hx, Hy and Hz, Ex, Ey do not act on each other and are computed apart. Three components without a source stay zero and take no time. The per-step kernels can give such zeros a minus sign in an absorber.
 - CPML, periodic, PEC and antisymmetric faces, and [absorber faces](BOUNDARIES.md#absorber-faces-for-long-runs) along one axis.
 - Soft and one-way point, sheet and plane sources, point monitors and frequency planes with the fused monitor kernel: at most 32 source terms (a one-way source has at least two) and 32 recorded points, and any number of planes.
-- Frames, progress callbacks, decay shutoff and field checks. They stop the kernel at the same steps as before, with a shorter launch where the number of steps is not a multiple. A cancellation token is read between groups of at most 64 steps. With `monitors_only=True` and without decay shutoff, a check waits for the end of the launch that contains its step, so its record can name a step up to three later.
+- Frames, progress callbacks, decay shutoff and field checks. They stop the kernel at the same steps as before, with a shorter launch where the number of steps is not a multiple. A cancellation token is read between groups of at most 64 steps. With `monitors_only=True` and without decay shutoff, a check waits for the end of the launch that contains its step, so its record can name a step up to three later, in 2D up to seven.
 
 Bloch fields, dispersive materials, subpixel interfaces, TFSF sources, absorber faces along several axes, PMC and symmetric faces and the Torch kernels keep the per-step kernels, as do tensor batches, adjoints, streamed and tiled runs. With `"auto"` such a run needs no change.
 
@@ -36,7 +37,7 @@ The kernel keeps the values of neighbouring threads and the table of materials i
 ## Large and long runs
 
 - Frequency planes that need every step cost more than thinned ones. `time_downsample` records every n-th step where the spectrum allows it. With `monitors_only=True`, a multiple of the steps per launch costs least: the kernel then records nothing, and the samples are copied from the fields after a launch.
-- Every check, frame and progress callback ends a launch. A `check_interval` that is a multiple of 48, such as 960, leaves no shorter launches with two, three or four steps. A long run whose interval is not a multiple compiles a second kernel for the shorter launches.
+- Every check, frame and progress callback ends a launch. A `check_interval` that is a multiple of 48, such as 960, leaves no shorter launches with two, three, four, six or eight steps. A long run whose interval is not a multiple compiles a second kernel for the shorter launches.
 - Large cross-sections run fastest with a multiple of 16 cells along the last axis.
 - Small cross-sections, and planes that record every step, can be faster with two or three steps than with four ([Speed](#speed)). Time them once before a long campaign.
 - `steps_per_launch=4` in place of `"auto"` raises an error instead of falling back when the second copy of the fields does not fit the GPU.
@@ -74,7 +75,7 @@ The gain comes from the memory traffic. A per-step update reads and writes 84 by
 
 ## Method
 
-The cross-section is cut into overlapping tiles. A block of threads holds one tile and moves along x. At each position it computes the first step on the entering plane, the second step one plane behind it, and so on, with the planes in between in registers and the values for neighbouring threads in shared memory or, along the last axis, passed on within a warp. The outer cells of a tile are computed from incomplete neighbours and dropped, and another tile stores them. Tiles at CPML and walls run their own code, and so do the positions along x with sources, recorded planes or points. Sources and planes that touch every position along x at every step have a loop of their own. Fields and material codes are loaded one or two planes ahead of their use, which hides the latency of the memory. In FP32 the values move from one step to the next in registers as x + (-0), which keeps every bit and runs at twice the rate of a move. During a run they lie in strips of about 16 cells along the last axis, each with all of its planes along x. A block then reads from the same few memory pages on its whole way along x, and 16 cells in FP32 are the 64 bytes that the memory delivers at once. The expressions and their order are those of the per-step kernels, so rounding does not change.
+The cross-section is cut into overlapping tiles. A block of threads holds one tile and moves along x. At each position it computes the first step on the entering plane, the second step one plane behind it, and so on, with the planes in between in registers and the values for neighbouring threads in shared memory or, along the last axis, passed on within a warp. The outer cells of a tile are computed from incomplete neighbours and dropped, and another tile stores them. In 2D a tile is 128 cells of one row, and a block holds the three components of one polarization. Tiles at CPML and walls run their own code, and so do the positions along x with sources, recorded planes or points. Sources and planes that touch every position along x at every step have a loop of their own. Fields and material codes are loaded one or two planes ahead of their use, which hides the latency of the memory. In FP32 the values move from one step to the next in registers as x + (-0), which keeps every bit and runs at twice the rate of a move. During a run they lie in strips of about 16 cells along the last axis, each with all of its planes along x. A block then reads from the same few memory pages on its whole way along x, and 16 cells in FP32 are the 64 bytes that the memory delivers at once. The expressions and their order are those of the per-step kernels, so rounding does not change.
 
 ## Tests and reproduction
 

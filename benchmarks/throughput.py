@@ -6,8 +6,8 @@
     python -m benchmarks.throughput --table docs/validation/throughput_gh200.json
 
 Every scene runs once to compile its kernels and then --repeats times; the median counts. TorchFDTD
-from 1.9.0 on advances four time steps per kernel launch, or two in FP64, which "auto" also takes once
-equal runs are long enough together. A run adds its solver to the scenes that --output already holds.
+from 1.9.0 on advances four time steps per kernel launch, or two in FP64, and from 1.10.0 on eight in 2D.
+"auto" also takes them once equal runs are long enough together. A run adds its solver to the scenes that --output already holds.
 --table prints the table of the README.
 """
 import argparse
@@ -15,6 +15,7 @@ import importlib.metadata
 import inspect
 import json
 import math
+import re
 import statistics
 import time
 from pathlib import Path
@@ -71,7 +72,9 @@ def torchfdtd_runs(project):
     """Seconds of the time loop and time steps per launch, run after run."""
     simulation, options = Simulation(project), dict(monitors_only=True)
     if 'steps_per_launch' in inspect.signature(simulation.run).parameters:
-        options['steps_per_launch'] = 4 if project.region.precision == 'float32' else 2
+        from torchfdtd import cuda_multistep
+        flat = getattr(cuda_multistep, 'FLAT_STEPS', 4)
+        options['steps_per_launch'] = 2 if project.region.precision == 'float64' else flat if project.region.dimension == '2d' else 4
     while True:
         summary = simulation.run(**options).summary
         yield summary['seconds'], summary.get('steps_per_launch', 1)
@@ -86,7 +89,8 @@ def flaport_runs(project):
 
 def speed_table(record):
     """The README table of a record: 1e9 cell updates per second."""
-    names = sorted({name for scene in record['scenes'].values() for name in scene['solvers']})
+    names = sorted({name for scene in record['scenes'].values() for name in scene['solvers']},
+                   key=lambda name: [name.split()[0], *map(int, re.findall(r'\d+', name))])
     *_, old, new = names
     lines = ['| Scene | Cells | '+' | '.join(name.replace('torchfdtd', 'TorchFDTD') for name in names)+f' | {new.split()[1]} against {old.split()[1]} |',
              '|---|---|'+'---:|'*(len(names)+1)]

@@ -54,7 +54,7 @@ def _result_digest(result):
         arrays.extend(monitor[key] for key in ('frequency_hz','points_um','weights','fields','poynting','flux')
                       if monitor[key] is not None)
     for array in arrays:
-        array = np.ascontiguousarray(array)
+        array = np.ascontiguousarray(array)+0                 # a zero has no sign
         h.update(str((array.shape, array.dtype.str)).encode())
         h.update(array.tobytes())
     return h.hexdigest()

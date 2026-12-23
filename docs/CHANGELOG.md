@@ -11,17 +11,24 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Added
 
-- `BoundaryFace(absorber=True)` puts a graded, matched electric and magnetic loss in place of the CPML on a face, whatever the media ([BOUNDARIES.md](BOUNDARIES.md#absorber-faces-for-long-runs)). It never returns energy to fields that decay towards the layer, which a CPML can do, so lossless modes near a boundary do not grow in runs of very many steps. Runs with such faces along one axis advance several steps per CUDA launch. `benchmarks/absorber_layer.py` lists the reflection of both layers (a2a177a).
+- `BoundaryFace(absorber=True)` puts a graded, matched electric and magnetic loss in place of the CPML on a face, whatever the media ([BOUNDARIES.md](BOUNDARIES.md#absorber-faces-for-long-runs)). It never returns energy to fields that decay towards the layer, which a CPML can do, so lossless modes near a boundary do not grow in runs of very many steps. Runs with such faces along one axis advance several steps per CUDA launch. `benchmarks/absorber_layer.py` lists the reflection of both layers. Earlier versions refuse project files with such a face (a2a177a).
 - `Simulation.run(checkpoint=..., stop_after=..., checkpoint_interval=...)` saves the state of an unfinished resident run to a file or a `RunState` in host memory, and the same call continues from it ([RUN_CONTROL_AND_CONVERGENCE.md](RUN_CONTROL_AND_CONVERGENCE.md#stopping-and-continuing-a-run)). The result is that of an uninterrupted run bit for bit. A run that stops at its time limit has the termination reason `"paused"` (989015e).
 - 3D CUDA runs of several steps per launch take grids of up to 2^31 cells instead of a third of that. In FP32 grids of 2^25 cells and more the material codes take the place of the permittivity array during the run, which saves 12 bytes per cell (d037c7b).
 
 ### Changed
 
+- 2D CUDA runs advance up to eight steps per launch instead of four: with `"auto"` six in FP32, eight on FP32 grids of 2^22 cells and more, and four in FP64. The components Ez, Hx, Hy and Hz, Ex, Ey, which do not act on each other in 2D, are computed apart, and three of them without a source take no time. Results are unchanged (02ac15e).
 - The kernels of several steps per launch and their recording of frequency planes take less time. Results are unchanged (d67e9ab, 24a64ab).
+- With `monitors_only=True` and without decay shutoff, a field check of a run with several steps per launch waits for the end of the launch that contains its step, and its record in `summary["diagnostics"]` names that step, for example 52 in place of 50 (24a64ab).
+
+### Results change
+
+- Frequency planes of 1.9.0 could miss samples on grids that are narrow across x and thousands of cells long, such as 2D runs with at most 16 cells along y. This happened with two to four steps per launch, also when `"auto"` chose them, to planes that cover more than four and at most half of the positions along x. With 8 cells along y it starts at about 7,000 cells along x on a GPU with 28 multiprocessors (GeForce RTX 3060) and at about 31,000 on a GH200. In a test of 8000 × 8 cells, 599 of 3000 points were wrong, by up to 28% of the largest value. Fields, frames and point traces were right. Earlier result files stay readable. Run such cases again, with 1.9.0 under `steps_per_launch=1` (dee7c9c).
 
 ### Fixed
 
 - A run that follows larger runs in the same process is no longer refused for lack of GPU memory that only the cache of PyTorch holds (ed194e5).
+- A finished run releases its fields at once where a second kernel took its shorter launches. They stayed on the GPU until the next garbage collection (dee7c9c).
 
 ## 1.9.0 (2026-12-23)
 

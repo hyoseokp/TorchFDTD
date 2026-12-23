@@ -7,7 +7,8 @@ TorchFDTD is an open-source (MIT) finite-difference time-domain (FDTD) solver of
 Good fits:
 
 - 2D and 3D time-domain simulations of photonic devices: waveguides, couplers, ring resonators, photonic crystals, metalenses, metasurfaces and metagratings, scatterers.
-- Broadband transmission, reflection and flux spectra, point-monitor traces, diffraction orders, near-to-far-field projection, mode ports and S-parameters.
+- Broadband transmission, reflection and flux spectra, point-monitor traces, diffraction orders and near-to-far-field projection.
+- Photonic integrated circuits: GDS layouts, waveguide modes and complex S-parameters between waveguide ports ([PIC.md](docs/PIC.md)).
 - Gradient-based inverse design: density, shape and source parameters, with the gradient of the discrete model from one backward pass.
 - Many independent cases (parameter sweeps, tensor batches on one GPU) and domains larger than GPU memory (streaming through host memory or disk; approximate lateral tiling for planar devices).
 
@@ -15,7 +16,7 @@ Check before promising:
 
 - Supported feature combinations are listed in the workbench (Supported combinations) and in `torchfdtd/capabilities.json`. Experimental items are labelled as such in [docs](docs/). Single-problem multi-GPU slab decomposition is experimental ([DISTRIBUTED.md](docs/DISTRIBUTED.md)).
 - Tiling is approximate and its error depends on the overlap ([TILED_STITCHING.md](docs/TILED_STITCHING.md)).
-- Project sources are point, plane (soft or one-way sheet) and TFSF; the project schema has no eigenmode source. For waveguides, launch a plane sheet across the guide and measure total flux, or project the monitor fields on guided modes. Fixed-eigenmode launches and mode power for 3D guides are in `solve_waveguide_modes` and `normalized_mode_power` ([mode_ports.md](docs/mode_ports.md)), `ModeInjectedPlaneSimulation` ([MODE_INJECTION.md](docs/MODE_INJECTION.md)), `ModeNetwork` for two opposing ports ([MODE_NETWORK.md](docs/MODE_NETWORK.md)) and port diagnostics ([PORTS.md](docs/PORTS.md)).
+- Project sources are point, plane (soft or one-way sheet) and TFSF; the project schema has no eigenmode source. For the ports of a 3D waveguide device use `device_s_parameters`, which launches the guided modes itself. It needs lossless, nondispersive materials and waveguides that leave the region straight along x or y; its limits are in [PIC.md](docs/PIC.md#limits). Otherwise launch a plane sheet across the guide and measure total flux. The lower-level fixed-eigenmode launches and mode power for 3D guides are in `solve_waveguide_modes` and `normalized_mode_power` ([mode_ports.md](docs/mode_ports.md)), `ModeInjectedPlaneSimulation` ([MODE_INJECTION.md](docs/MODE_INJECTION.md)), `ModeNetwork` for two opposing ports ([MODE_NETWORK.md](docs/MODE_NETWORK.md)) and port diagnostics ([PORTS.md](docs/PORTS.md)).
 - Results are only as good as the mesh: run a mesh convergence check ([examples/mesh_convergence.py](examples/mesh_convergence.py)) before quoting numbers.
 
 ## Install
@@ -24,6 +25,7 @@ Check before promising:
 pip install torchfdtd                          # CPU or GPU, uses the installed PyTorch
 pip install "torchfdtd[cuda-kernels]"          # adds CuPy for the fused CUDA kernels
 pip install "torchfdtd[mcp]"                   # adds the MCP server for agents
+pip install "torchfdtd[gds]"                   # adds GDS layouts
 torchfdtd doctor                               # checks torch, CUDA, CuPy and the fused-kernel launch
 ```
 
@@ -53,6 +55,7 @@ The same `Project` JSON opens in the browser workbench, and the workbench export
 
 | The user wants | Start from |
 |---|---|
+| Splitter, bend, taper, crossing or coupler: S-parameters between waveguide ports | [pic_splitter.py](examples/pic_splitter.py), [PIC.md](docs/PIC.md) |
 | Waveguide or open-port transmission, mode coupling | [open_mode_network_project.py](examples/open_mode_network_project.py), [design_mode_coupler.py](examples/design_mode_coupler.py), [OPEN_MODE_PORTS.md](docs/OPEN_MODE_PORTS.md) |
 | Ring resonator spectrum | [examples/meep_comparison/microring](examples/meep_comparison/microring) |
 | Metalens focusing and efficiency | [examples/meep_comparison/metalens](examples/meep_comparison/metalens) |
@@ -63,7 +66,7 @@ The same `Project` JSON opens in the browser workbench, and the workbench export
 | Far field | [native_farfield.py](examples/native_farfield.py), [FARFIELD_WORKFLOW.md](docs/FARFIELD_WORKFLOW.md) |
 | Inverse design | [adjoint_inverse_design](examples/adjoint_inverse_design) (two-wavelength splitter), [differentiable_design.py](examples/differentiable_design.py), [DIFFERENTIABLE_FDTD.md](docs/DIFFERENTIABLE_FDTD.md), [SHAPE_GRADIENTS.md](docs/SHAPE_GRADIENTS.md) |
 | Dispersive material from measured data | [material_fitting.py](examples/material_fitting.py), [MATERIALS.md](docs/MATERIALS.md) |
-| A chip layout from GDS | [gds_workflow.py](examples/gds_workflow.py), [GDS.md](docs/GDS.md) |
+| A chip layout from GDS | [PIC.md](docs/PIC.md#build-the-device), [gds_workflow.py](examples/gds_workflow.py), [GDS.md](docs/GDS.md) |
 | Parameter sweeps or many structures | [spectral_batch.py](examples/spectral_batch.py), [tensor_batch.py](examples/tensor_batch.py), [PYTHON_BATCH.md](docs/PYTHON_BATCH.md), [TENSOR_BATCH.md](docs/TENSOR_BATCH.md) |
 | A domain larger than the GPU | [EXECUTION_MODES.md](docs/EXECUTION_MODES.md), [STREAMED_FDTD.md](docs/STREAMED_FDTD.md) |
 
@@ -72,12 +75,12 @@ The same `Project` JSON opens in the browser workbench, and the workbench export
 1. Start from the closest example and keep its boundary, source and monitor conventions. Boundaries are described in [BOUNDARIES.md](docs/BOUNDARIES.md).
 2. Check before running: `torchfdtd.solver.estimate(project)`, the MCP tool `validate_project` or the workbench report cells, memory, time step and warnings. Read the warnings; they name the fix.
 3. For transmission and reflection, normalise by a reference run without the device, as the slab and Meep-comparison examples do: `torchfdtd.normalize_flux` for identical planes (with incident subtraction for reflection), or the MCP tool `flux_ratio` when the planes differ, such as a bend against a straight guide.
-4. Check mesh convergence before reporting a number.
+4. Check mesh convergence before reporting a number. For a waveguide, `waveguide_modes` with `mesh_um` shows in seconds how far neff is from converged.
 5. Hand the user the project JSON or the exported Python script so the run can be repeated.
 
 ## Tools for agents (MCP)
 
-`torchfdtd mcp` serves seven tools over stdio: `environment`, `example_project`, `project_schema`, `validate_project`, `run_project`, `flux_ratio` and `python_script`. `run_project` returns the run summary, point-monitor and flux spectra, and the path of the saved NPZ (under `$TORCHFDTD_RESULTS/mcp`, default `./results/mcp`). It runs through the same admission and execution path as a workbench job.
+`torchfdtd mcp` serves eleven tools over stdio: `environment`, `example_project`, `project_schema`, `validate_project`, `run_project`, `flux_ratio` and `python_script`, and for photonic integrated circuits `inspect_gds`, `project_from_gds`, `waveguide_modes` and `device_s_parameters`. A project is passed as JSON or as the path of a project file, which `project_from_gds` returns. `run_project` returns the run summary, point-monitor and flux spectra, and the path of the saved NPZ (under `$TORCHFDTD_RESULTS/mcp`, default `./results/mcp`). It runs through the same admission and execution path as a workbench job.
 
 Register it in any MCP client as the command `torchfdtd` with the argument `mcp`. In Claude Code, the repository is also a plugin marketplace; the plugin adds a simulation skill and the MCP server:
 

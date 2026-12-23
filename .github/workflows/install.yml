@@ -1,6 +1,7 @@
 # Builds the wheel, installs it with the PyPI build of torch into a fresh environment on each system and
 # runs the solver, the workbench server, `torchfdtd doctor` and the README
-# examples there. Hosted runners have no GPU; CUDA installs are checked by hand.
+# examples there. Hosted runners have no GPU; CUDA installs are checked by hand. A manual run adds macOS,
+# whose hosted arm64 runners often never start a queued job.
 name: Install
 on:
   push:
@@ -14,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: ${{ github.event_name == 'workflow_dispatch' && fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') || fromJSON('["ubuntu-latest", "windows-latest"]') }}
         python: ['3.10', '3.12']
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40

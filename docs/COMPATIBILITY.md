@@ -10,7 +10,7 @@ against gate task G9-04. User-visible changes are listed in [CHANGELOG.md](CHANG
 ## Public API surface
 
 The public API is exactly the set of names exported by `torchfdtd/__init__.py` through
-`__all__`: 249 names at this version, listed below by area and defining module.
+`__all__`: 251 names at this version, listed below by area and defining module.
 Anything else, including every `torchfdtd.<module>` not named here, the `torchfdtd.server`
 routes, the CLI flags and the browser workbench, is an internal interface that may change
 without a deprecation period. The HTTP routes are stable only for the bundled workbench of
@@ -80,6 +80,7 @@ the same version; a client that targets `/api/...` pins the package version.
 | Mode ports | `torchfdtd.open_mode_injection` | `OpenPortOptions`, `OpenModalLaunch`, `prepare_open_modal_launch` |
 | Mode networks | `torchfdtd.mode_network_project` | `ModeNetworkConfig`, `mode_network_plan`, `run_mode_network` |
 | Mode networks | `torchfdtd.mode_branches` | `ModePort`, `ModeBranchNetwork`, `prepare_aperture_modal_launch`, `branch_network_from_ports` |
+| Photonic integrated circuits | `torchfdtd.pic` | `device_s_parameters`, `waveguide_modes` |
 | Radiation | `torchfdtd.radiation_box` | `StoredRadiationBox`, `native_radiation_box` |
 | Radiation | `torchfdtd.radiation_box_io` | `load_native_radiation_box` |
 | Differentiation | `torchfdtd.source_adjoint` | `SourceWaveformSimulation`, `SourceWaveformPlaneSimulation` |

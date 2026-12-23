@@ -35,8 +35,11 @@ print(power["frequency_hz"], power["flux"])
   default remains one. A larger graph can add setup time and consume more
   memory. Every physical source and monitor sample is retained.
 - Fixed-step solves with fused diagnostics can batch up to 256 checks in
-  6 KiB of device memory. The diagnostic steps and history are preserved.
-  A failure can be reported later, with its original step number. Decay
+  6 KiB of device memory. The diagnostic steps and history are preserved,
+  except that with `monitors_only=True` a run of several steps per launch
+  makes a check at the end of the launch that contains its step
+  ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md#supported-runs)).
+  A failure can be reported later, with the step of its check. Decay
   shutoff, a field limit, or a cancellation token keeps checks immediate.
   `summary["diagnostic_readbacks"]` counts batches copied to the host, not
   individual checks. The final field check still runs if diagnostics are off.

@@ -24,7 +24,8 @@ A resident run on the fused kernels can advance up to four time steps in one
 launch, in 2D up to eight, with the same result bit for bit. It does so on its own when the run is
 long enough to repay compiling the kernel
 ([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run takes 3D
-grids of up to 2^31 cells, and every other resident run a third of that.
+grids of fewer than 2^31 cells, and every other resident run a third of that, or a
+sixth with complex Bloch fields.
 
 The switch is disabled, with a tooltip, when `/api/health` reports no CUDA
 device. `/api/health` also reports `cupy`, the GPU name, `gpu_free_bytes`,
@@ -47,7 +48,7 @@ for `auto` on a CUDA host, and off for `cpu`.
 
 | Memory | Meaning |
 | --- | --- |
-| Auto (recommended) | The server picks resident, then streamed host, then streamed disk, from the live resources. |
+| Auto (recommended) | The server picks resident, then streamed host, then with consent the approximate tiles, from the live resources. |
 | Resident (GPU or CPU memory) | The whole grid lives in device memory (GPU) or RAM (CPU), admitted by the memory estimate. The workbench server limits it to 8,000,000 cells unless it runs with `--memory-admission`; the Python API has no cell cap ([size limits](#size-limits)). |
 | Streamed through host memory (DRAM) | Global E/H/CPML banks stay in RAM; extended x slabs move to the compute device one temporal block at a time. |
 | Streamed through disk (slow, opt-in) | Same slabs, but the global banks are scratch files. Needs a scratch disk. An explicit choice that Auto never makes. |
@@ -140,7 +141,7 @@ signed 32-bit integers; the rule applies to every resident path, including the
 Torch and NumPy updates that would not need it. The exception is a real 3D
 CUDA run of `Simulation` that advances several steps per launch
 ([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)), which takes grids below 2^31 cells,
-counted with z filled up to a multiple of four.
+counted with z filled up to a multiple of 16 and to at least 48.
 Auto keeps the lower bound, so such a grid needs Resident in the selector. Under the fixed limits of the
 workbench server a byte budget (`resident_budget_bytes` of the adjoint,
 mode-network and design paths) does not lift the 8,000,000-cell limit; under
@@ -503,7 +504,7 @@ of what was computed, hot spots included. The API is
 - **Forward only.** No gradients, no inverse design; the Python
   `StreamedSimulation` API remains the differentiable entry point.
 - **Scene contract** of the streamed API: staircase interfaces, nondispersive
-  materials, no TFSF boxes, no PMC/symmetric faces, no anisotropic tensor
+  materials, no TFSF boxes, no PMC/symmetric or absorber faces, no anisotropic tensor
   materials, a fixed number of steps (automatic decay shutoff off). Bloch
   boundaries, one-way sheet sources, graded meshes and both precisions work.
 - **Monitors.** Point time monitors record their full time history, so their

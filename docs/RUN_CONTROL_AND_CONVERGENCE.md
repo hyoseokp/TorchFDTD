@@ -55,13 +55,13 @@ if result.summary["termination_reason"] == "paused":
 
 | Argument | Meaning |
 | --- | --- |
-| `checkpoint` | A file, or a `RunState()` that keeps the state in host memory. If it holds a state, the run continues from there. |
+| `checkpoint` | A file, or a `RunState()` that keeps the state in host memory. If it holds a state, the run continues from there. The state stays when the run has finished, so another project needs another file or `RunState`. |
 | `stop_after` | Seconds after the call at which the run saves its state and returns with the reason `paused`. The time to write the state comes on top. |
 | `checkpoint_interval` | Also save every so many steps. |
 
-The state is also saved when a cancellation token stops the run. It is written beside the old file and then takes its place, so an interrupted write leaves the last complete state. `summary["resumed_from"]` is the step from which a run continued.
+The state is also saved when a cancellation token stops the run. It is written beside the old file and then takes its place, so an interrupted write leaves the last complete state. An interrupted copy into a `RunState` leaves it empty. `summary.get("resumed_from", 0)` is the step from which a run started.
 
-The fields, CPML memories, material states, accumulated spectra, traces, frames and checks are saved as they are, so a run in parts gives the result of an uninterrupted run bit for bit. A paused run returns the traces and spectra up to its last step. The state belongs to one project, one precision and device type, one choice of kernels, outputs, checks and steps per launch, and one version of TorchFDTD. A call that differs in any of them is refused. Nonlocal operators, tensor materials, endpoint storage (PMC), streamed and tiled runs, batches and adjoints have no saved state.
+The fields, CPML memories, material states, accumulated spectra, traces, frames and checks are saved as they are, so a run in parts gives the result of an uninterrupted run bit for bit. A paused run returns the traces and spectra up to its last step. The state belongs to one project with its number of steps (a larger `region.steps` does not extend a saved run), one precision and device type, one choice of kernels, outputs, checks and steps per launch, and one version of TorchFDTD. A call that differs in any of them is refused. Nonlocal operators, tensor materials, endpoint storage (PMC), streamed and tiled runs, batches and adjoints have no saved state.
 
 A state in host memory suits several runs that take turns on one GPU, because `RunState` keeps its memory from one save to the next:
 
@@ -74,6 +74,7 @@ while unfinished:
     for k in sorted(unfinished):
         result = Simulation(projects[k]).run(checkpoint=states[k], stop_after=240)
         if result.summary["termination_reason"] != "paused":
+            result.save(f"result_{k}.npz")
             unfinished.remove(k)
 ```
 

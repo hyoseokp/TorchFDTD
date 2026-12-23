@@ -49,7 +49,8 @@ The optional fused real-field CUDA implementation is selected with
 `torchfdtd[cuda-kernels]` with a compatible CUDA 12 / NVRTC runtime first.
 It supports CPML, periodic boundaries, uniform/graded meshes and existing ADE
 materials. Complex Bloch configurations require `cuda_kernel = 'torch'`.
-The default remains `torch`. `result.summary['cuda_kernel']` records the choice.
+The default is `auto`: the fused kernels for real fields where CuPy works, otherwise
+the Torch kernels. `result.summary['cuda_kernel']` records the choice.
 Every case in `BatchRunner` can select its own kernel through the same field.
 This is a forward-only accelerator. A separate [`run_tensor_batch`](TENSOR_BATCH.md)
 API shares E/H/source/point-trace launches across compatible real-field cases.

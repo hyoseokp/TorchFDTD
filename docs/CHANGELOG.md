@@ -7,6 +7,22 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- `BoundaryFace(absorber=True)` puts a graded, matched electric and magnetic loss in place of the CPML on a face, whatever the media ([BOUNDARIES.md](BOUNDARIES.md#absorber-faces-for-long-runs)). It never returns energy to fields that decay towards the layer, which a CPML can do, so lossless modes near a boundary do not grow in runs of very many steps. Runs with such faces along one axis advance several steps per CUDA launch. `benchmarks/absorber_layer.py` lists the reflection of both layers (a2a177a).
+- `Simulation.run(checkpoint=..., stop_after=..., checkpoint_interval=...)` saves the state of an unfinished resident run to a file or a `RunState` in host memory, and the same call continues from it ([RUN_CONTROL_AND_CONVERGENCE.md](RUN_CONTROL_AND_CONVERGENCE.md#stopping-and-continuing-a-run)). The result is that of an uninterrupted run bit for bit. A run that stops at its time limit has the termination reason `"paused"` (989015e).
+- 3D CUDA runs of several steps per launch take grids of up to 2^31 cells instead of a third of that. In FP32 grids of 2^25 cells and more the material codes take the place of the permittivity array during the run, which saves 12 bytes per cell (d037c7b).
+
+### Changed
+
+- The kernels of several steps per launch and their recording of frequency planes take less time. Results are unchanged (d67e9ab, 24a64ab).
+
+### Fixed
+
+- A run that follows larger runs in the same process is no longer refused for lack of GPU memory that only the cache of PyTorch holds (ed194e5).
+
 ## 1.9.0 (2026-12-23)
 
 ### Added

@@ -27,15 +27,15 @@ A run with `"auto"`, and every long run, starts with a few trial passes over emp
 - Real FP32 and FP64 fields with the fused kernels, in 2D and 3D, on uniform, graded and explicit meshes.
 - CPML, periodic, PEC and antisymmetric faces.
 - Soft and one-way point, sheet and plane sources, point monitors and frequency planes with the fused monitor kernel: at most 32 source terms (a one-way source has at least two) and 32 recorded points, and any number of planes.
-- Frames, progress callbacks, decay shutoff and field checks. They stop the kernel at the same steps as before, with a shorter launch where the number of steps is not a multiple. A cancellation token is read between groups of at most 64 steps.
+- Frames, progress callbacks, decay shutoff and field checks. They stop the kernel at the same steps as before, with a shorter launch where the number of steps is not a multiple. A cancellation token is read between groups of at most 64 steps. With `monitors_only=True` and without decay shutoff, a check waits for the end of the launch that contains its step, so its record can name a step up to three later.
 
 Bloch fields, dispersive materials, subpixel interfaces, TFSF sources, absorber, PMC and symmetric faces and the Torch kernels keep the per-step kernels, as do tensor batches, adjoints, streamed and tiled runs. With `"auto"` such a run needs no change.
 
-The kernel keeps the values of neighbouring threads and the table of materials in shared memory. In FP32 a 3D run needs 44 KiB per block with periodic x and 60, 76 or 92 KiB for two, three or four steps with CPML or walls on x, within the 99 KiB of GeForce RTX 30 and 40. FP64 needs about twice as much: 116 KiB for two steps with CPML on x, which data center GPUs from the A100 on have. FP64 gains only on GPUs with fast double precision.
+The kernel keeps the values of neighbouring threads and the table of materials in shared memory. In FP32 a 3D run needs at most 52 KiB per block with periodic x and 52, 76 or 100 KiB for two, three or four steps with CPML or walls on x. Where a GPU has less, such as the 99 KiB of GeForce RTX 30 and 40, a layout with 84 KiB takes four steps. FP64 needs about twice as much: 100 KiB for two steps with CPML on x, which data center GPUs from the A100 on have. FP64 gains only on GPUs with fast double precision.
 
 ## Large and long runs
 
-- Frequency planes that need every step cost more than thinned ones. `time_downsample` records every n-th step where the spectrum allows it.
+- Frequency planes that need every step cost more than thinned ones. `time_downsample` records every n-th step where the spectrum allows it. With `monitors_only=True`, a multiple of the steps per launch costs least: the kernel then records nothing, and the samples are copied from the fields after a launch.
 - Every check, frame and progress callback ends a launch. A `check_interval` that is a multiple of 48, such as 960, leaves no shorter launches with two, three or four steps. A long run whose interval is not a multiple compiles a second kernel for the shorter launches.
 - Large cross-sections run fastest with a multiple of 16 cells along the last axis.
 - Small cross-sections, and planes that record every step, can be faster with two or three steps than with four ([Speed](#speed)). Time them once before a long campaign.
@@ -48,7 +48,7 @@ The kernel reads one copy of E and H and writes a second one. `estimate()` does 
 - 6 reals per cell for the second copy, or 12 when the last axis is not periodic and its length is not a multiple of four,
 - one byte per cell for the material codes, or 3 reals per cell with more than 191 different permittivities in FP32 and 95 in FP64,
 - 8 reals per CPML cell of each axis,
-- up to 16 samples of every frequency plane, and an index and a weight for each of the 8 interpolation corners of a plane point and component (64 bytes in FP32, 96 in FP64).
+- up to 64 samples of every frequency plane, 32 for spectra in FP64 and fewer where the memory is short, and an index and a weight for each of the up to 8 interpolation corners of a plane point and component (64 bytes in FP32, 96 in FP64).
 
 `"auto"` takes the kernel only when 80% of the free GPU memory holds them.
 
@@ -72,7 +72,7 @@ The gain comes from the memory traffic. A per-step update reads and writes 84 by
 
 ## Method
 
-The cross-section is cut into overlapping tiles. A block of threads holds one tile and moves along x. At each position it computes the first step on the entering plane, the second step one plane behind it, and so on, with the planes in between in registers and the values for neighbouring threads in shared memory. The outer cells of a tile are computed from incomplete neighbours and dropped, and another tile stores them. Tiles at CPML and walls run their own code, and so do the positions along x with sources, recorded planes or points. Fields are loaded one or two planes ahead of their use, which hides the latency of the memory. During a run they lie in strips of about 16 cells along the last axis, each with all of its planes along x. A block then reads from the same few memory pages on its whole way along x, and 16 cells in FP32 are the 64 bytes that the memory delivers at once. The expressions and their order are those of the per-step kernels, so rounding does not change.
+The cross-section is cut into overlapping tiles. A block of threads holds one tile and moves along x. At each position it computes the first step on the entering plane, the second step one plane behind it, and so on, with the planes in between in registers and the values for neighbouring threads in shared memory or, along the last axis, passed on within a warp. The outer cells of a tile are computed from incomplete neighbours and dropped, and another tile stores them. Tiles at CPML and walls run their own code, and so do the positions along x with sources, recorded planes or points. Sources and planes that touch every position along x at every step have a loop of their own. Fields and material codes are loaded one or two planes ahead of their use, which hides the latency of the memory. In FP32 the values move from one step to the next in registers as x + (-0), which keeps every bit and runs at twice the rate of a move. During a run they lie in strips of about 16 cells along the last axis, each with all of its planes along x. A block then reads from the same few memory pages on its whole way along x, and 16 cells in FP32 are the 64 bytes that the memory delivers at once. The expressions and their order are those of the per-step kernels, so rounding does not change.
 
 ## Tests and reproduction
 

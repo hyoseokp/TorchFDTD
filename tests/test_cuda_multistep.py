@@ -118,8 +118,8 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((40, 48, 48), 'ppp', 'float32', 4, {'levels': 2}),      # a material bit per component
     ((40, 48, 48), 'oop', 'float32', 3, {'levels': 2, 'chunk': 13}),
     ((24, 48, 48), 'ppp', 'float64', 2, {'levels': 2}),
-    ((90, 72, 1), 'pp', 'float32', 4, {'levels': 2}),
-    ((37, 47, 53), 'ppo', 'float32', 4, {'levels': 2}),      # and a table where the fast axis is padded
+    ((90, 72, 1), 'pp', 'float32', 4, {'levels': 2}),        # and a table in 2D and where the fast axis is padded
+    ((37, 47, 53), 'ppo', 'float32', 4, {'levels': 2}),
     ((20, 24, 24), 'ooo', 'float32', 4, {}),                 # rows of six runs, which are not in one warp
     ((40, 48, 48), 'ppp', 'float32', 4, {'shared': 99*1024}),                    # the shared memory of a GeForce RTX 30 or 40
 ])
@@ -139,7 +139,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
     except Unsupported as exc:
         assert 'shared memory' in str(exc)
         pytest.skip(f'this GPU has too little shared memory: {exc}')
-    assert kernel.two == (levels == 2 and kernel.width == kernel.nf)
+    assert kernel.two == (levels == 2 and shape[2] > 1 and kernel.width == kernel.nf)
     order = (0, 3, 1, 2) if shape[2] > 1 else (0, 3, 2, 1)
     for name, field in (('E', grid.E), ('H', grid.H)):
         field.normal_(generator=random)

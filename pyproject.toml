@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE", "THIRD_PARTY_NOTICES.txt"]
 authors = [{ name = "Hyoseok Park" }]
 keywords = ["FDTD", "finite-difference time-domain", "electromagnetics", "Maxwell", "photonics", "nanophotonics", "optics",
-            "photonic integrated circuits", "GDSII", "metasurface", "metalens", "inverse design", "adjoint method", "topology optimization", "PyTorch", "CUDA", "GPU", "MCP"]
+            "metasurface", "metalens", "inverse design", "adjoint method", "topology optimization", "PyTorch", "CUDA", "GPU", "MCP"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",

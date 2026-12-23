@@ -13,20 +13,26 @@ PORTS = [dict(name='o1', center_um=(-.62, 0, 0), orientation=180), dict(name='o2
 def slab_guide(**region):
     """A 0.65 um guide, its edges off the grid lines, uniform in z, on a coarse mesh that a CPU solves in seconds."""
     return Project(region=Region(**{**dict(dimension='3d', size=(3.6, 3., .5), mesh=.1, pml_cells=5, steps=10, backend='cpu',
-                                           boundaries=FACES), **region}),
+                                           boundaries=FACES, material_sampling='yee'), **region}),
                    materials=[Material(name='core', index=2), Material(name='gold', model='drude')],
                    structures=[Structure(id='guide', material='core', size=(9, .65, 1))])
 
 
 def test_waveguide_modes_report_index_and_polarization():
     out = waveguide_modes(slab_guide(), wavelength_um=1.55, num_modes=2)
-    assert out['shape'] == [30, 5] and out['mesh_um'] == .1
+    assert out['shape'] == [30, 5] and out['mesh_um'] == [.1, .1]
     first, second = out['modes']
     assert 2 > first['neff'] > second['neff'] and first['guided']
     for mode in out['modes']:
         assert sum(mode['electric_fraction'].values()) == pytest.approx(1)
         assert max(mode['electric_fraction'].values()) > .99
-    assert waveguide_modes(slab_guide(), mesh_um=.05)['shape'] == [60, 10]
+    fine = waveguide_modes(slab_guide(), mesh_um=.05)
+    assert fine['shape'] == [60, 10]
+    # The project's own transverse steps are used, not its nominal mesh.
+    steps = waveguide_modes(slab_guide(mesh_steps=(.1, .05, .05)))
+    assert steps['mesh_um'] == [.05, .05] and steps['modes'] == fine['modes']
+    with pytest.raises(ValueError, match='pass mesh_um'):
+        waveguide_modes(slab_guide(mesh_type='graded'))
 
 
 def test_straight_guide_transmits_with_the_phase_of_its_mode():
@@ -88,6 +94,8 @@ def test_mcp_tools_take_a_layout_to_s_parameters(tmp_path, monkeypatch):
     assert out['power'][0][1][0] == pytest.approx(1, abs=2e-3)
     saved = np.load(out['output'])
     assert saved['s'].shape == (1, 2, 2) and list(saved['port']) == ['o1', 'o2']
+    tapered = {**arguments, 'layers': [{**arguments['layers'][0], 'z_min': -.2, 'z_max': .2, 'sidewall_angle_deg': 10}]}
+    assert tools.project_from_gds(str(layout), 'guide', unmapped='report', **tapered)['structures'] > 1
     with pytest.raises(ValueError, match='not a GDS file'):
         tools.inspect_gds(made['project'])
     with pytest.raises(ValueError, match='not a saved project'):

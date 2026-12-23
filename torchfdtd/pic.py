@@ -31,30 +31,33 @@ def _checked(project):
 def waveguide_modes(project, *, normal='x', coordinate_um=0., wavelength_um=1.55, num_modes=2, mesh_um=None):
     """Modes of the project's cross-section at one plane: effective index and polarization.
 
-    The section is sampled like the solver samples it, at the project mesh, or at
-    ``mesh_um`` to check convergence. ``electric_fraction`` is the share of the transverse
+    The section is sampled like the solver samples it, at the project's own steps, or at
+    ``mesh_um`` along both axes to check convergence. ``electric_fraction`` is the share of the transverse
     |E|^2 along each axis. ``guided`` means that neff is above the background index.
     """
     from .mode_network_project import _section
     from .mode_ports import solve_waveguide_modes
     project = _checked(project)
-    region, mesh = project.region, project.region.mesh if mesh_um is None else mesh_um
-    if not math.isfinite(mesh) or mesh <= 0:
+    region = project.region
+    if mesh_um is None and region.mesh_type != 'uniform':
+        raise ValueError('The mode solver needs a uniform section: pass mesh_um for a project with a nonuniform mesh.')
+    if mesh_um is not None and not (math.isfinite(mesh_um) and mesh_um > 0):
         raise ValueError('mesh_um must be positive.')
     w = 'xyz'.index(normal)
     axes = (w+1) % 3, (w+2) % 3
-    shape = tuple(round(region.actual_size[a]/mesh) for a in axes)
+    steps = tuple(region.axis_steps[a] if mesh_um is None else mesh_um for a in axes)
+    shape = tuple(round(region.actual_size[a]/step) for a, step in zip(axes, steps))
     if math.prod(shape) > MAX_SECTION_POINTS:
         raise ValueError(f'The {shape[0]} x {shape[1]} section exceeds {MAX_SECTION_POINTS} points; '
                          'use a smaller region or a coarser mesh.')
-    modes = solve_waveguide_modes(_section(project, normal, coordinate_um), shape=shape, spacing_um=(mesh, mesh),
+    modes = solve_waveguide_modes(_section(project, normal, coordinate_um), shape=shape, spacing_um=steps,
                                   wavelength_um=wavelength_um, normal=normal, num_modes=num_modes, precision='float64')
     rows = []
     for index, mode in enumerate(modes):
         energy = [float((abs(mode.fields[..., a])**2).sum()) for a in axes]
         rows.append(dict(index=index, neff=float(mode.neff), guided=float(mode.neff) > region.background_index,
                          electric_fraction={'xyz'[a]: e/sum(energy) for a, e in zip(axes, energy)}))
-    return dict(wavelength_um=wavelength_um, normal=normal, coordinate_um=coordinate_um, mesh_um=mesh,
+    return dict(wavelength_um=wavelength_um, normal=normal, coordinate_um=coordinate_um, mesh_um=list(steps),
                 shape=list(shape), modes=rows)
 
 

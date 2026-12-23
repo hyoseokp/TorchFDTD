@@ -16,7 +16,7 @@ from pathlib import Path
 from fastapi.encoders import jsonable_encoder
 
 from . import __version__
-from .models import Project, demo_project
+from .models import Project, Region, demo_project
 from .solver import hardware
 
 EXAMPLES = {'waveguide': '2D silicon nitride waveguide with a source and two point monitors',
@@ -156,18 +156,19 @@ def project_from_gds(path: str, cell: str, layers: list[dict], materials: list[d
                      center_um: tuple[float, float] = (0., 0.), unmapped: str = 'error', name: str = 'layout') -> dict:
     """Extrude the layers of a GDS cell into a 3D Project, save it and return its path for the other tools.
 
-    layers: [{layer, datatype, z_min, z_max, material}] in um, materials: [{name, index}] with the index at the
+    layers: [{layer, datatype, z_min, z_max, material}] in um, optionally with sidewall_angle_deg from vertical, materials: [{name, index}] with the index at the
     wavelength. region: Region fields, at least size (three lengths), mesh and background_index (the cladding).
     The region is centred on the origin, and center_um is the GDS point placed there; put the core around z = 0.
     Let every waveguide with a port run straight out of the region. unmapped='report' skips other layers.
     """
     from .gds import GDSLayer, import_gds
     from .gds_service import SERVER_GDS_LIMITS
+    region = Region.model_validate({**region, 'dimension': '3d'})
     layout = import_gds(path, cell=cell, layers=[GDSLayer(**row) for row in layers], unmapped=unmapped,
-                        limits=SERVER_GDS_LIMITS)
+                        limits=SERVER_GDS_LIMITS, sidewall_z_nodes_um=region.mesh_nodes[2])
     shift = lambda point: (point[0]-center_um[0], point[1]-center_um[1], point[2])
     structures = [s.model_copy(update=dict(center=shift(s.center))) for s in layout.structures]
-    project = Project.model_validate(dict(name=name[:100] or 'layout', region={**region, 'dimension': '3d'}, materials=materials,
+    project = Project.model_validate(dict(name=name[:100] or 'layout', region=region.model_dump(), materials=materials,
                                           structures=[s.model_dump() for s in structures], sources=[], monitors=[]))
     saved = results_root() / f"{_stem(name, 'layout')}.json"
     project.save(saved)

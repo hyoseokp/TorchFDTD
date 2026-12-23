@@ -353,7 +353,7 @@ class YeeGrid(fdtd.Grid):
     fused CUDA kernel updates them; the Torch/NumPy curl below rejects them.
     """
     def __init__(self, region, absorber_faces=()):
-        region.require_resident()
+        region.require_resident(several_steps=True)
         # The upstream constructor runs on the smallest grid of this dimension: it would allocate a full-size unit
         # permeability and one full-size temporary per material array. Every material here is non-magnetic.
         super().__init__(shape=(2, 2, 1 if region.dimension == '2d' else 2), grid_spacing=region.reference_step * 1e-6,

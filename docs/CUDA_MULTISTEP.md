@@ -20,7 +20,7 @@ result = Simulation(project).run(steps_per_launch=3)     # three steps per launc
 
 Compiling takes 0.3 to 2.5 s on a GH200. The kernel is compiled once per process for a grid shape, its boundaries, sources and monitors.
 
-A run with `"auto"`, and every long run, starts with a few trial passes over empty fields. They choose the length of the thread blocks along x, and with `"auto"` they are compared with the per-step kernels, which stay where they are faster. The choice is kept for later runs of the same grid.
+A run with `"auto"`, and every long run, starts with a few trial passes over empty fields. They choose the length of the thread blocks along x, and with `"auto"` they are compared with the per-step kernels, which stay where they are faster. The choice is kept for later runs of the same grid. FP32 grids of 2^25 cells (34 million) and more skip the comparison.
 
 ## Supported runs
 
@@ -40,13 +40,14 @@ The kernel keeps the values of neighbouring threads and the table of materials i
 - Large cross-sections run fastest with a multiple of 16 cells along the last axis.
 - Small cross-sections, and planes that record every step, can be faster with two or three steps than with four ([Speed](#speed)). Time them once before a long campaign.
 - `steps_per_launch=4` in place of `"auto"` raises an error instead of falling back when the second copy of the fields does not fit the GPU.
+- A 3D grid can have up to 2^31 cells (2.1 billion). The per-step kernels address each value of a field with 32 bits and end at a third of that, so larger grids need a run that several steps per launch support, with any setting but `1`. The memory is the limit in practice: 1040 × 1032 × 1032 cells (1.1 billion) took 57 GB on a GH200.
 
 ## Memory
 
 The kernel reads one copy of E and H and writes a second one. `estimate()` does not include what a run needs in addition:
 
 - 6 reals per cell for the second copy, or 12 when the last axis is not periodic and its length is not a multiple of four,
-- one byte per cell for the material codes, or 3 reals per cell with more than 191 different permittivities in FP32 and 95 in FP64,
+- one byte per cell for the material codes, or 3 reals per cell with more than 191 different permittivities in FP32 and 95 in FP64. In FP32 grids of 2^25 cells and more the codes take the place of the permittivity array, which `estimate()` counts with 3 reals per cell,
 - 8 reals per CPML cell of each axis, and none for absorber cells,
 - up to 64 samples of every frequency plane, 32 for spectra in FP64 and fewer where the memory is short, and an index and a weight for each of the up to 8 interpolation corners of a plane point and component (64 bytes in FP32, 96 in FP64).
 

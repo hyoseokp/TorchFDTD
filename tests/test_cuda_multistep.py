@@ -2,6 +2,7 @@
 import gc
 import math
 import threading
+from types import SimpleNamespace
 
 import fdtd
 import numpy as np
@@ -56,6 +57,12 @@ def test_argument_checks():
     with pytest.raises(ValueError, match='does not support CPU runs'):
         Simulation(small()).run(steps_per_launch=2)
     assert Simulation(small()).run().summary['steps_per_launch'] == 1
+
+
+def test_grids_beyond_the_index_of_the_per_step_kernels_name_what_is_missing():
+    grid = SimpleNamespace(region=None, is_torch=True, E=torch.empty((1000, 1000, 716, 3), device='meta'), inverse_permittivity=torch.empty(0))
+    with pytest.raises(ValueError, match='2\\^31/3 cells or more needs several time steps per launch, which does not support CPU runs'):
+        prepare_run(grid, 'auto', 10, {'E': [], 'H': []}, [], [], None, None)
 
 
 @pytest.mark.parametrize('dtype, most', [(torch.float32, 191), (torch.float64, 95)])
@@ -152,11 +159,16 @@ def region_of(shape, walls, precision='float32', pml=6, mesh=.1):
     ((90, 71, 1), 'ap', 'float32', 4, {}),
     ((90, 71, 1), 'pa', 'float32', 4, {}),
     ((64, 130, 1), 'oa', 'float64', 3, {'grey': True}),
+    ((40, 48, 48), 'ppp', 'float32', 4, {'wide': True}),     # the 64-bit index of grids of 2^31/3 cells and more
+    ((37, 47, 53), 'poa', 'float32', 3, {'wide': True, 'grey': True}),
+    ((24, 48, 48), 'oep', 'float64', 2, {'wide': True, 'levels': 2}),
 ])
-def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls, precision, steps, options):
+def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, shape, walls, precision, steps, options):
     cuda_backend(precision)
     from torchfdtd.cuda_kernels import FusedYeeCUDA
     options = dict(options)
+    if options.pop('wide', False):
+        monkeypatch.setattr(YeePass, 'wide', property(lambda kernel: True, lambda kernel, value: None), raising=False)
     grey, levels = options.pop('grey', False), options.pop('levels', 4)
     region = region_of(shape, walls, precision, options.pop('pml', 6), options.pop('mesh', .1))
     if options.pop('uneven', False):
@@ -462,16 +474,21 @@ def test_host_events_and_compact_results():
 
 
 @gpu
-@pytest.mark.parametrize('precision', ['float32', 'float64'])
-def test_state_checks_read_the_current_bank(cuda_backend, precision):
+@pytest.mark.parametrize('precision, levels, large', [('float32', 4, False), ('float64', 4, False), ('float32', 4, True), ('float32', 2, True)])
+def test_state_checks_read_the_current_bank(cuda_backend, monkeypatch, precision, levels, large):
     """The energy sum of the per-step layout, bit for bit, and every non-finite value of the bank in use."""
     cuda_backend(precision)
     from torchfdtd.run_control import StateDiagnostics
-    grid = YeeGrid(region_of((40, 47, 50), 'oop', precision))
+    if large:                                                 # the material codes take the place of the inverse permittivity
+        monkeypatch.setattr(cuda_multistep, 'LARGE', 0)
+    grid = YeeGrid(region_of((40, 47, 52 if levels == 2 else 50), 'oop', precision))
+    random = torch.Generator('cuda').manual_seed(5)
+    inverse = .2+.8*((levels-1)*torch.rand(grid.E.shape, device='cuda', dtype=grid.E.dtype, generator=random)).round()/(levels-1)
+    grid.inverse_permittivity.copy_(inverse)
     counter = torch.zeros(1, dtype=torch.long, device='cuda')
     run = prepare_run(grid, 2, 1, {'E': [], 'H': []}, [], [], counter, None)
+    assert run.kernel.two == (levels == 2) and (grid.inverse_permittivity is None) == large
     checks = StateDiagnostics(grid, stepper=run)
-    random = torch.Generator('cuda').manual_seed(5)
     fields = {name: torch.randn(grid.E.shape, device='cuda', dtype=grid.E.dtype, generator=random) for name in 'EH'}
     for bank in (0, 1):
         run.kernel.parity = bank
@@ -489,6 +506,7 @@ def test_state_checks_read_the_current_bank(cuda_backend, precision):
             memory[1-bank].zero_()
     grid.E.copy_(fields['E'])
     grid.H.copy_(fields['H'])
+    grid.inverse_permittivity = inverse
     reference = StateDiagnostics(grid).measure()
     assert (energy, peak) == reference
     assert energy == pytest.approx(StateDiagnostics(grid, fused=False).measure()[0], rel=1e-14)
@@ -666,3 +684,20 @@ def test_memory_admission_covers_the_allocations(cuda_backend, monkeypatch):
         with pytest.raises(ValueError, match='free GPU memory'):
             prepare_run(grid, 3, 1, {'E': [], 'H': []}, [], [], counter, None)
         assert prepare_run(grid, 'auto', 10**9, {'E': [], 'H': []}, [], [], counter, None) is None
+
+
+@gpu
+def test_large_grids_hold_their_material_in_codes(monkeypatch):
+    """No trial against the per-step kernels, which get the inverse permittivity back where they have to run."""
+    pytest.importorskip('cupy')
+    monkeypatch.setattr(cuda_multistep, 'LARGE', 0)
+    monkeypatch.setattr(cuda_multistep, 'COMPILE_SECONDS', 0)
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', None)
+    assert_same(planes(scene()), 'auto')
+    assert_same(scene(walls='ooa'), 'auto')
+
+    def full(run, palette):
+        assert palette and run.grid.inverse_permittivity is None
+        raise Unsupported('this grid within the free GPU memory')
+    monkeypatch.setattr(cuda_multistep.MultistepRun, '_admit', full)
+    assert_same(planes(scene()), 'auto', expected=1)

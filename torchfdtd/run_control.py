@@ -96,6 +96,9 @@ class StateDiagnostics:
         r = grid.region
         widths = [np.diff(nodes)/r.reference_step if n>1 else np.ones(1)
                   for nodes,n in zip(r.mesh_nodes,r.shape)]
+        extremes = grid._coefficient(np.array([math.prod(w.min() for w in widths), math.prod(w.max() for w in widths)]))
+        if bool((extremes == 1).all()):                       # cells of one size need no array
+            widths = [np.ones(1)]*3
         volume = widths[0][:,None,None]*widths[1][None,:,None]*widths[2][None,None,:]
         self.volume = grid._coefficient(volume)
         self.material_weights = [None if state.post_source else state.take(

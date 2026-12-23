@@ -129,13 +129,15 @@ extern "C" __global__ void diagnostic_partial(
 extern "C" __global__ void diagnostic_cells(const long long* desc, double* out) {
     const real *E=(const real*)desc[0], *H=(const real*)desc[5], *volume=(const real*)desc[3], *inverse=(const real*)desc[4];
     const long long cells=desc[1]/3, start=(long long)blockIdx.x*CELLS;
+    const unsigned char* codes=(const unsigned char*)desc[9]; // where set, `inverse` holds the values of each code
     double sum=0;
     float peak=0;
     bool bad=false;
     for (long long cell=start+threadIdx.x; cell<cells && cell<start+CELLS; cell+=256) {
         const long long at=place(3*cell), next=place(3*cell+1)-at;
         float x[6]={E[at], E[at+next], E[at+2*next], H[at], H[at+next], H[at+2*next]}, largest=0;
-        const float q[3]={inverse[3*cell], inverse[3*cell+1], inverse[3*cell+2]}, v=volume ? volume[cell] : 1.f;
+        const float* const e=inverse+3*(codes ? codes[coded(at)] : cell);
+        const float q[3]={e[0], e[1], e[2]}, v=volume ? volume[cell] : 1.f;
 #pragma unroll
         for (int j=0; j<6; ++j) {
             if (!(fabsf(x[j]) <= 3.40282347e38f)) { bad=true; x[j]=0; }
@@ -178,15 +180,16 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
 
     @staticmethod
     def _place(stepper):
-        """Position of field element i, counted in the grid order [x][y][z][component]."""
+        """Position of field element i, counted in the grid order [x][y][z][component], and of a cell in the material codes from that of its first element."""
         if stepper is None:
-            return '__device__ __forceinline__ long long place(long long i) { return i; }'
+            return '__device__ __forceinline__ long long place(long long i) { return i; }\n__device__ __forceinline__ long long coded(long long at) { return at; }'
         k = stepper.kernel
         kind = 'unsigned int' if 3*k.shape[0]*k.plane < 2**32 else 'long long'
         slow, fast = 'yz' if k.slow == 1 else 'zy'
         return (f'__device__ __forceinline__ long long place(long long element) {{ const {kind} i = ({kind})element, cell = i/3, '
                 f'column = cell/{k.shape[2]}, z = cell-column*{k.shape[2]}, x = column/{k.shape[1]}, y = column-x*{k.shape[1]}; '
-                f'return (({fast}/{k.strip}*{k.shape[0]}+x)*3+i-3*cell)*{k.step}+{slow}*{k.strip}+{fast}%{k.strip}; }}')
+                f'return (({fast}/{k.strip}*{k.shape[0]}+x)*3+i-3*cell)*{k.step}+{slow}*{k.strip}+{fast}%{k.strip}; }}\n'
+                f'__device__ __forceinline__ long long coded(long long at) {{ const {kind} i = ({kind})at; return i/{3*k.step}*{k.step}+i%{3*k.step}; }}')
 
     def _describe(self, diagnostics, e, h, memory):
         g = diagnostics.grid
@@ -206,8 +209,9 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
             factors.append(factor)
 
         volume = None if bool((diagnostics.volume == 1).all()) else diagnostics.volume
-        add(e, 0, volume, diagnostics.inverse, count=g.E.numel())
-        add(h, 1, volume, count=g.H.numel())
+        codes, inverse = self.stepper.kernel.medium if diagnostics.inverse is None else (None, diagnostics.inverse)
+        add(e, 0, volume, inverse, count=g.E.numel())
+        add(h, 1, volume, codes, count=g.H.numel())
         for state, weight in zip(g.material_states, diagnostics.material_weights):
             if state.post_source:
                 add(state.P, 4)

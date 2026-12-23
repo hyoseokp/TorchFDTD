@@ -81,8 +81,7 @@ def resolve_cuda_kernel(region, field='cuda_kernel'):
     choice = getattr(region, field)
     if choice != 'auto':
         return choice
-    supported = region.backend != 'cpu' and not region.complex_fields and 3*math.prod(region.shape) < 2**31
-    return 'fused' if supported and fused_kernels_available() else 'torch'
+    return 'fused' if region.backend != 'cpu' and not region.complex_fields and fused_kernels_available() else 'torch'
 
 
 def _face_slot(upper, shape, coords):

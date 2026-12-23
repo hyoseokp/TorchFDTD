@@ -24,7 +24,8 @@ that ran. `"auto"` is not written to project JSON.
 A resident run on the fused kernels can advance up to four time steps in one
 launch, with the same result bit for bit. It does so on its own when the run is
 long enough to repay compiling the kernel
-([Several time steps per CUDA launch](CUDA_MULTISTEP.md)).
+([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run is not
+bound to the index range above: a 3D grid may have up to 2^31 cells.
 
 The switch is disabled, with a tooltip, when `/api/health` reports no CUDA
 device. `/api/health` also reports `cupy`, the GPU name, `gpu_free_bytes`,
@@ -137,7 +138,10 @@ field index: resident execution refuses a grid whose 3 x cells (6 x cells for
 complex Bloch fields) reach 2^31, so at most 715,827,882 real cells, because
 the fused CUDA kernels and the subpixel operator address a field array with
 signed 32-bit integers; the rule applies to every resident path, including the
-Torch and NumPy updates that would not need it. Under the fixed limits of the
+Torch and NumPy updates that would not need it. The exception is a real 3D
+CUDA run of `Simulation` that advances several steps per launch
+([CUDA_MULTISTEP.md](CUDA_MULTISTEP.md)), which takes grids below 2^31 cells.
+Auto keeps the lower bound, so such a grid needs Resident in the selector. Under the fixed limits of the
 workbench server a byte budget (`resident_budget_bytes` of the adjoint,
 mode-network and design paths) does not lift the 8,000,000-cell limit; under
 `--memory-admission` the budget admits the grid, as on the Python API.

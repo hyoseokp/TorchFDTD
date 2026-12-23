@@ -39,6 +39,7 @@ EVENTS = 32                        # source terms, and separately recorded point
 SLOTS = 64                         # samples of a plane that wait for one launch of its DFT at most
 PLANES = 134, 100, 67, 50, 40, 32, 24, 17, 12, 8, 6, 4      # block lengths; the neighbouring blocks of a large grid share more of the L2 cache if they are short
 COMPILE_SECONDS = .2               # allowed per tile region and time step for compiling a kernel
+LARGE = 2**25                      # FP32 grids from here on need no trial against the per-step kernels, which are several times slower
 _elapsed = {}                      # estimated seconds of the runs so far under 'auto', by what their kernel text depends on
 _blocks = {}                       # planes per block chosen by trial passes and their seconds per step, by grid and steps per launch
 _slower = set()                    # grids whose per-step kernels were faster in the trial
@@ -154,8 +155,9 @@ class YeePass:
         self.points, self.boxes = list(points), list(boxes)
         if len(self.sources['E'])+len(self.sources['H']) > EVENTS or len(self.points) > EVENTS:
             raise Unsupported(f'more than {EVENTS} source terms or {EVENTS} recorded points')
-        if 3*nx*self.plane >= 2**31:
-            raise Unsupported('grids of more than 2^31/3 cells')
+        if nx*self.plane >= 2**31 or 3*nx*self.step >= 2**31:
+            raise Unsupported('grids of 2^31 cells, or in 2D a third of them')
+        self.wide = 3*nx*self.plane >= 2**31                  # the place of a value in the fields needs 64 bits
         if self.periodic[0] and nx <= steps:
             raise Unsupported(f'a periodic x axis of {nx} cells')
         self._layers()
@@ -352,6 +354,7 @@ class YeePass:
                     inverse = self._zeros(rows, 4)
                     inverse[:len(values), :3] = values
                     self._argument('inverse_rows', inverse, self.real+'4')
+            self.medium = packed, values                      # the inverse permittivity of a cell is the row of its code
             self._argument('codes', packed, 'unsigned char')
             self.parameters.append('const Table table')
             self.fixed['table'] = table
@@ -492,7 +495,7 @@ class YeePass:
 
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
-    NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
+    NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'wide', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
              'loss', 'palette', 'two', 'early', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'driven')
 
     def __hash__(self):
@@ -630,7 +633,8 @@ class _RegionSource:
             out.append(f'f0 = ((f0 % {width})+{width}) % {width};')
         nx = k.shape[0]
         out += [f'const int strip = f0/{k.strip}, within = s*{k.strip}+f0%{k.strip};',              # row: in the fields, cell: in the material codes
-                f'const int row = strip*{3*nx*k.step}+within, cell = strip*{nx*k.step}+within;']
+                f'const int row = strip*{3*nx*k.step}+within, cell = strip*{nx*k.step}+within;' if not k.wide else
+                f'const long long row = strip*{3*nx*k.step}LL+within; const int cell = strip*{nx*k.step}+within;']
         # A tile that holds a whole periodic axis closes on itself.
         self.next_s, self.last_s, self.next_f, self.last_f = f'+{self.runs}', f'-{self.runs}', '+1', '-1'
         if r.rows == ns and k.periodic[k.slow]:
@@ -1300,7 +1304,7 @@ def material_codes(inverse, limit=None):
     cells = inverse.reshape(-1, 3)
     words = cells.view(torch.int64 if inverse.dtype == torch.float64 else torch.int32)
     mix = torch.tensor([-7046029254386353131, 4354685564936845355, -8663945395140668459], device=inverse.device)
-    size = 2**18                                              # cells per batch: the keys take about 80 bytes per cell
+    size = max(2**18, len(cells)//256)                        # cells per batch: the keys take about 80 bytes per cell
 
     def keys(start):
         return (words[start:start+size].to(torch.int64)*mix).sum(dim=1)
@@ -1615,14 +1619,13 @@ class MultistepRun:
 
     The grid arrays E and H are valid after finish(); before that plane() gives the current fields on a plane.
     """
-    def __init__(self, kernel, spectra, counter, traces, *, graph=True, soft=False):
-        """soft: the host may stop the run at the end of a pass that contains a barrier."""
+    def __init__(self, kernel, spectra, counter, traces, codes, *, graph=True, soft=False):
+        """codes: of the inverse permittivity. soft: the host may stop the run at the end of a pass that contains a barrier."""
         self.kernel, self.spectra, self.counter, self.soft = kernel, spectra, counter, soft
         grid = self.grid = kernel.grid
         self.T = kernel.T
         # Without padding the grid arrays are one of the two banks. They are zero, which holds in either memory order.
         self.shared_bank = kernel.width == kernel.nf
-        codes = material_codes(grid.inverse_permittivity)
         self._admit(codes is not None)
         batch = self.T*(SLOTS//self.T)
         self.width = batch*(64//batch)                        # steps of one captured graph at most
@@ -1780,17 +1783,20 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
 
     sources: {'E': [...], 'H': [...]} of (values, field, location, Bloch profile), points: [(component name, cell)].
     barriers: the numbers of completed steps at which the host stops the run, or with `soft` up to T-1 steps later.
+    On a large grid the codes of its materials take the place of grid.inverse_permittivity, which is then None.
     """
     if request == 1:
         return None
+    region, shape, codes = grid.region, grid.E.shape, None
+    cells = math.prod(shape[:3])
+    wide, large = 3*cells >= 2**31, cells >= LARGE and grid.E.dtype == torch.float32         # wide: beyond the index of the per-step kernels
     try:
         _check_support(grid, monitors)
-        region, shape = grid.region, grid.E.shape
         terms = {family: [(loc[3], tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, shape[:3])), values)
                           for values, _, loc, _ in sources[family]] for family in 'EH'}
         places = [(name[0], 'xyz'.index(name[1].lower()), tuple(map(int, cell))) for name, cell in points]
         kind = repr((region.shape, region.boundaries, region.pml_cells, grid.E.dtype, grid.E.device))
-        if request == 'auto':
+        if request == 'auto' and not wide:
             driven = [term[:2] for family in 'EH' for term in terms[family]]
             contents = repr((kind, driven, steps if len(driven) > 1 else None, places, [m.monitor.model_dump(exclude={'id', 'name'}) for m in monitors],
                              grid.courant_number, [wall for _, wall in grid.metric.values()]))
@@ -1812,14 +1818,17 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
                 reason = str(exc)                             # not the exception, which would keep the grid alive
         else:
             raise Unsupported(reason)
-        run = MultistepRun(kernel, spectra, counter, traces, graph=graph, soft=soft)
+        codes = material_codes(grid.inverse_permittivity)
+        if large and codes is not None:
+            grid.inverse_permittivity = None
+        run = MultistepRun(kernel, spectra, counter, traces, codes, graph=graph, soft=soft)
         long = steps >= 250*count                             # a shorter run does not repay the search
         if (kind, count) in _blocks:
             planes, seconds = _blocks[kind, count]
             kernel.divide(planes)
         elif long or request == 'auto':
             seconds = kernel.tune(kernel.options() if long else [kernel.chunk])
-            if request == 'auto' and _step_seconds(grid, kernel) < seconds:
+            if request == 'auto' and not large and _step_seconds(grid, kernel) < seconds:
                 _slower.add(kind)
                 return None
             if long:
@@ -1828,13 +1837,18 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
             _shorten(kernel, steps, run.stops(steps, barriers), seconds)
         return run
     except Unsupported as reason:
+        if wide:
+            raise ValueError(f'A grid of 2^31/3 cells or more needs several time steps per launch, which does not support {reason}.') from None
         if request != 'auto':
             raise ValueError(f'steps_per_launch={request} does not support {reason}. Use steps_per_launch="auto" or 1.') from None
-        return None
     except RuntimeError:                                      # out of memory, or a kernel that does not compile
-        if request != 'auto':
+        if request != 'auto' or wide:
             raise
-        return None
+    if grid.inverse_permittivity is None:                     # the per-step kernels need it again
+        grid.inverse_permittivity = grid.E.new_empty(shape)
+        for target, part in zip(grid.inverse_permittivity.view(-1, 3).split(2**24), codes[0].split(2**24)):
+            target.copy_(codes[1][part.long()])
+    return None
 
 
 def _compile_seconds(grid, steps):

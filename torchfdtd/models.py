@@ -28,7 +28,8 @@ SERVER_LIMITS = dict(resident_cells=8_000_000, structures=1000, sources=512, mon
                      signal_samples=100_000, sheet_cells=8_000_000, plane_points=12_000_000)
 # The fused CUDA kernels and the subpixel operator address a field array with
 # signed 32-bit integers, so every resident grid keeps 3 x lanes x cells below
-# this bound, whatever its cell limit.
+# this bound, whatever its cell limit. The kernel of several steps per launch
+# (docs/CUDA_MULTISTEP.md) needs only the number of cells to stay below it.
 RESIDENT_INDEX_LIMIT = 2**31
 # Under memory admission the size limits give way to the memory estimate, but every list keeps a ceiling,
 # checked before its items are validated: a request of at most 32 MB (server.MAX_REQUEST_BYTES) then
@@ -342,26 +343,28 @@ class Region(Model):
             return f'Resident execution is limited to resident_cell_limit={limit:,} cells, and the grid has {cells:,}'
         return None
 
-    def resident_refusal(self):
+    def resident_refusal(self, several_steps=False):
         """Why the resident path refuses this grid's size, or None when the size is admitted.
 
-        Memory is admitted separately, by the estimate against the free memory."""
+        Memory is admitted separately, by the estimate against the free memory.
+        several_steps: for a run that can advance several steps per launch."""
         refusal = self.cell_cap_refusal()
         if refusal:
             return refusal
         cells = math.prod(self.shape)
-        if 3*(2 if self.complex_fields else 1)*cells >= RESIDENT_INDEX_LIMIT:
+        several_steps &= self.dimension == '3d' and self.backend != 'cpu' and self.interface_method == 'staircase' and not self.complex_fields
+        if (1 if several_steps else 6 if self.complex_fields else 3)*cells >= RESIDENT_INDEX_LIMIT:
             # Applied to every resident path, although only the fused CUDA kernels and the subpixel operator need it.
-            return (f'Resident execution is limited to 3 x cells below 2**31 (the signed 32-bit field index of the fused '
+            return (f'Resident execution is limited to {"" if several_steps else "3 x "}cells below 2**31 (the signed 32-bit field index of the fused '
                     f'CUDA kernels), which {cells:,} {"complex " if self.complex_fields else ""}cells reach')
         return None
 
-    def require_resident(self):
+    def require_resident(self, several_steps=False):
         if self.memory_mode == 'budgeted':
             raise ValueError('Budgeted scenes require the adjoint API and an explicit resident byte budget.')
         if self.memory_mode == 'streamed':
             raise ValueError('Streamed scenes require StreamedSimulation and explicit memory budgets.')
-        refusal = self.resident_refusal()
+        refusal = self.resident_refusal(several_steps)
         if refusal:
             raise ValueError(refusal+'. Use memory_mode="streamed" with StreamedSimulation.')
 
@@ -473,7 +476,7 @@ class Region(Model):
             raise ValueError('A grid axis may contain at most one million cells.')
         # The resident size checks apply to explicitly resident regions at
         # construction. Resident entry points still call require_resident().
-        if self.memory_mode == 'resident' and self.execution_mode == 'resident':self.require_resident()
+        if self.memory_mode == 'resident' and self.execution_mode == 'resident':self.require_resident(several_steps=True)
         if self.dimension == '2d' and self.slice_axis != 'z':
             raise ValueError('2D simulations use the XY (z-normal) field plane.')
         if abs(self.slice_position) > self.size['xyz'.index(self.slice_axis)] / 2:

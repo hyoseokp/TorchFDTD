@@ -175,10 +175,17 @@ def test_cpu_simulation_is_admitted_by_the_available_host_memory(monkeypatch):
 
 
 def test_the_32_bit_field_index_bound_holds_without_a_cell_limit():
-    # 1000 x 1000 x 716 real cells: 3 x cells reaches 2**31, which the fused kernels cannot address.
+    # 1000 x 1000 x 716 real cells: 3 x cells reaches 2**31, which the per-step fused kernels cannot address.
     settings = dict(dimension='3d', size=(100., 100., 71.6), mesh=.1, pml_cells=3)
-    with pytest.raises(ValueError, match='signed 32-bit field index of the fused CUDA kernels\\), which 716,000,000 cells reach'):
-        Region(**settings, execution_mode='resident')
+    for change in ({'backend': 'cpu'}, {'interface_method': 'subpixel', 'material_sampling': 'yee'}):
+        with pytest.raises(ValueError, match='signed 32-bit field index of the fused CUDA kernels\\), which 716,000,000 cells reach'):
+            Region(**settings, **change, execution_mode='resident')
+    # A CUDA run with several steps per launch reaches 2**31 cells.
+    region = Region(**settings, execution_mode='resident', backend='cuda')
+    with pytest.raises(ValueError, match='3 x cells below'):
+        region.require_resident()
+    with pytest.raises(ValueError, match='limited to cells below 2\\*\\*31 .* which 2,148,000,000 cells reach'):
+        Region(**{**settings, 'size': (100., 100., 214.8)}, execution_mode='resident', backend='cuda')
     region = Region(**settings)
     assert 3*math.prod(region.shape) >= 2**31 and 'signed 32-bit' in region.resident_refusal()
     project = Project(region=region, sources=[Source(center=(0, 0, 0))])

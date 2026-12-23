@@ -755,7 +755,7 @@ class Simulation:
         self.execution = execution
         region = self.project.region
         if execution == "resident" or region.memory_mode == "budgeted":
-            region.require_resident()
+            region.require_resident(several_steps=True)
         disk = execution == "streamed" and region.execution_mode == "streamed_disk"
         if disk:
             if not isinstance(scratch, (str, PathLike)) or not str(scratch).strip():
@@ -799,7 +799,7 @@ class Simulation:
             # material or geometry-dependent mesh. Bind both from that edit.
             project = Project.model_validate(project.model_dump())
             if self.execution == "resident" or project.region.memory_mode == "budgeted":
-                project.region.require_resident()
+                project.region.require_resident(several_steps=True)
         coefficients = id(self.metric), id(self.poles)
         if project is not self.project or self._coefficients != coefficients:
             self._material = _project_material(project, self.operator, self.fit, self.metric, self.poles,
@@ -921,8 +921,8 @@ class Simulation:
             return run_endpoint(self.project,progress,cancel)
         from .cuda_graph import CudaStepGraphs, observation_schedule, validate_graph_steps
         p, r = self.project, self.project.region
-        r.require_resident()
         use_cuda = r.backend == 'cuda' or (r.backend == 'auto' and torch.cuda.is_available())
+        r.require_resident(several_steps=use_cuda and steps_per_launch != 1)
         validate_graph_steps(cuda_graph_steps, use_cuda and cuda_graph)
         if use_cuda and not torch.cuda.is_available():
             raise RuntimeError('CUDA requested but unavailable. Install a CUDA-enabled PyTorch build or choose CPU.')
@@ -994,7 +994,9 @@ class Simulation:
                 dst[:] = g._coefficient(1 / eps[loc + (comp,)])
             eps = eps[tuple(slice(n) for n in r.shape)]
         if use_cuda:
-            g.inverse_permittivity[:] = torch.tensor(eps if eps.ndim == 4 else eps[..., None], device='cuda').reciprocal_()
+            for start in range(0, len(eps), 64):              # in parts: their double precision takes twice the memory of the array
+                part = eps[start:start+64]
+                g.inverse_permittivity[start:start+64] = torch.tensor(part if eps.ndim == 4 else part[..., None], device='cuda').reciprocal_()
         else:
             g.inverse_permittivity[:] = 1/(eps if eps.ndim == 4 else eps[..., None])
         configure_materials(g, p, ownership)
@@ -1011,7 +1013,8 @@ class Simulation:
                 # The fused tile selects its CPML bank from the same counter
                 # used by the sources and monitors, even inside CUDA graphs.
                 g.step_counter = torch.zeros(1, device=g.E.device, dtype=torch.long)
-        configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
+        if r.resident_refusal() is None or fused_ade:         # else the grid is too large for them, see prepare_run
+            configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
         from .run_control import StateDiagnostics, DecayDecision, source_end_time

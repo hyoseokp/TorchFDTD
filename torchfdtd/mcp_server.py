@@ -41,6 +41,19 @@ def results_root():
     return root
 
 
+def _stem(name, default):
+    return re.sub(r'[^A-Za-z0-9_.-]', '_', name)[:64] or default
+
+
+def _project(value):
+    """A Project from its JSON object or from the path of a project file, such as project_from_gds saves."""
+    if not isinstance(value, str):
+        return Project.model_validate(value)
+    if Path(value).suffix.lower() != '.json' or not Path(value).is_file():
+        raise ValueError(f'{value} is not a saved project (.json).')
+    return Project.load(value)
+
+
 def environment() -> dict:
     """TorchFDTD version, the device a run would use, example names, documentation and how to cite."""
     return dict(version=__version__, hardware=hardware(), examples=EXAMPLES, documentation=DOCS,
@@ -59,25 +72,27 @@ def project_schema() -> dict:
     return Project.model_json_schema()
 
 
-def validate_project(project: dict) -> dict:
-    """Check a Project before running it: cells, memory estimate, time step, warnings and the execution mode."""
+def validate_project(project: dict | str) -> dict:
+    """Check a Project (JSON object or project file path) before running it: cells, memory estimate, time step,
+    warnings and the execution mode."""
     from .server import validation_report
-    report = validation_report(Project.model_validate(project), results_root())
+    report = validation_report(_project(project), results_root())
     report.pop('project', None)
     return _json(report)
 
 
-def run_project(project: dict, name: str = 'run') -> dict:
-    """Run a Project and return its summary, point-monitor spectra and flux spectra; the full result is saved as NPZ.
+def run_project(project: dict | str, name: str = 'run') -> dict:
+    """Run a Project (JSON object or project file path) and return its summary, point-monitor spectra and flux
+    spectra; the full result is saved as NPZ.
 
     Load the NPZ with torchfdtd.Result.load(path), which reads it without unpickling.
     """
     from .server import execute_project
     from .stability_checks import stability_warnings
-    parsed = Project.model_validate(project)
+    parsed = _project(project)
     root = results_root()
     result, execution = execute_project(parsed, root)
-    path = root / f"{re.sub(r'[^A-Za-z0-9_.-]', '_', name)[:64] or 'run'}.npz"
+    path = root / f"{_stem(name, 'run')}.npz"
     result.save(path)
     summary = dict(result.summary, warnings=list(result.summary['warnings']) + stability_warnings(parsed))
     monitors = result.monitor_data(max_values=MAX_TRACE_VALUES) if len(result.times) > 1 else []
@@ -121,12 +136,84 @@ def flux_ratio(sample_result: str, sample_monitor: str, reference_result: str, r
                       valid=valid.tolist(), sample_normal=a['normal_axis'], reference_normal=b['normal_axis']))
 
 
-def python_script(project: dict) -> str:
-    """The equivalent standalone Python script of a Project, using the torchfdtd API."""
-    return Project.model_validate(project).python_script()
+def python_script(project: dict | str) -> str:
+    """The equivalent standalone Python script of a Project (JSON object or project file path), using the torchfdtd API."""
+    return _project(project).python_script()
 
 
-TOOLS = (environment, example_project, project_schema, validate_project, run_project, flux_ratio, python_script)
+def inspect_gds(path: str) -> dict:
+    """Cells of a GDS layout with their (layer, datatype) pairs, to choose the cell and the layers of project_from_gds."""
+    from .gds_service import MAX_UPLOAD_BYTES, inspect_gds as inspect
+    path = Path(path)
+    if path.suffix.lower() not in ('.gds', '.gdsii', '.gds2') or not path.is_file():
+        raise ValueError(f'{path} is not a GDS file.')
+    if path.stat().st_size > MAX_UPLOAD_BYTES:
+        raise ValueError('The GDS file exceeds 32 MB.')
+    return _json(inspect(path.read_bytes()))
+
+
+def project_from_gds(path: str, cell: str, layers: list[dict], materials: list[dict], region: dict,
+                     center_um: tuple[float, float] = (0., 0.), unmapped: str = 'error', name: str = 'layout') -> dict:
+    """Extrude the layers of a GDS cell into a 3D Project, save it and return its path for the other tools.
+
+    layers: [{layer, datatype, z_min, z_max, material}] in um, materials: [{name, index}] with the index at the
+    wavelength. region: Region fields, at least size (three lengths), mesh and background_index (the cladding).
+    The region is centred on the origin, and center_um is the GDS point placed there; put the core around z = 0.
+    Let every waveguide with a port run straight out of the region. unmapped='report' skips other layers.
+    """
+    from .gds import GDSLayer, import_gds
+    from .gds_service import SERVER_GDS_LIMITS
+    layout = import_gds(path, cell=cell, layers=[GDSLayer(**row) for row in layers], unmapped=unmapped,
+                        limits=SERVER_GDS_LIMITS)
+    shift = lambda point: (point[0]-center_um[0], point[1]-center_um[1], point[2])
+    structures = [s.model_copy(update=dict(center=shift(s.center))) for s in layout.structures]
+    project = Project.model_validate(dict(name=name[:100] or 'layout', region={**region, 'dimension': '3d'}, materials=materials,
+                                          structures=[s.model_dump() for s in structures], sources=[], monitors=[]))
+    saved = results_root() / f"{_stem(name, 'layout')}.json"
+    project.save(saved)
+    return _json(dict(project=str(saved), structures=len(structures), shape=project.region.shape,
+                      bounds_um=[[float(v) for v in shift(point)] for point in layout.report['bounds_um']],
+                      ignored_geometry=layout.report['ignored_geometry']))
+
+
+def waveguide_modes(project: dict | str, normal: str = 'x', coordinate_um: float = 0., wavelength_um: float = 1.55,
+                    num_modes: int = 2, mesh_um: float | None = None) -> dict:
+    """Modes of a waveguide cross-section of a 3D Project at x, y or z = coordinate_um: neff and polarization.
+
+    electric_fraction tells TE-like modes (in-plane) from TM-like ones (z). mesh_um overrides the mesh of the project
+    to check the convergence of neff in seconds, before any field simulation.
+    """
+    from .pic import waveguide_modes as solve
+    return _json(solve(_project(project), normal=normal, coordinate_um=coordinate_um, wavelength_um=wavelength_um,
+                       num_modes=num_modes, mesh_um=mesh_um))
+
+
+def device_s_parameters(project: dict | str, ports: list[dict], wavelengths_um: list[float], num_modes: int = 1,
+                        aperture_um: tuple[float, float] = (2., 1.5), name: str = 'sparameters') -> dict:
+    """Complex S-parameters between the waveguide ports of a 3D photonic circuit element, saved as NPZ.
+
+    ports: [{name, center_um: [x, y, z], orientation}], where orientation is the angle in degrees at which the port
+    faces out of the device: 0, 90, 180 or 270. The guides must run straight from the ports out of the region.
+    aperture_um is the (in-plane, z) window of a port and must hold its mode. power[f][i][j] is |S|^2 from channel j to
+    channel i, and phase_rad the phase, exp(+i beta L) for a straight guide. The cost is two field simulations per
+    channel and wavelength. The sources and monitors of the project are not used. A resonator needs region.steps
+    long enough for its ring-down: repeat with twice the steps.
+    """
+    import numpy as np
+    from .pic import device_s_parameters as solve
+    result = solve(_project(project), ports, wavelengths_um=wavelengths_um, num_modes=num_modes, aperture_um=aperture_um)
+    path = results_root() / f"{_stem(name, 'sparameters')}.npz"
+    np.savez(path, wavelength_um=result.wavelength_um, s=result.s, port=[c[0] for c in result.channels],
+             mode=[c[1] for c in result.channels])
+    return _json(dict(output=str(path), channels=result.channels, wavelength_um=result.wavelength_um.tolist(),
+                      power=(abs(result.s)**2).tolist(), phase_rad=np.angle(result.s).tolist(),
+                      column_power=result.column_power.tolist(), neff=result.neff.tolist(), reciprocity_error=result.reciprocity_error,
+                      ports=[dict(name=p.name, center_um=p.center_um, size_um=p.size_um) for p in result.ports],
+                      shape=result.shape, steps=result.steps, device=result.device, citation=CITATION))
+
+
+TOOLS = (environment, example_project, project_schema, validate_project, run_project, flux_ratio, python_script,
+         inspect_gds, project_from_gds, waveguide_modes, device_s_parameters)
 
 
 def build_server():
@@ -138,8 +225,10 @@ def build_server():
         'TorchFDTD is a GPU FDTD electromagnetic simulator for photonics (lengths in micrometres). Start from '
         'example_project, edit the structures, sources and monitors, call validate_project, then run_project. '
         'For transmission, also run a reference without the device and call flux_ratio. Check the result on a finer '
-        'mesh before quoting numbers. Project sources are point, plane (sheet) and TFSF; there is no eigenmode '
-        'source in the project schema. Use python_script to hand the user a reproducible script. ' + CITATION))
+        'mesh before quoting numbers. For photonic integrated circuits, build a 3D project (project_from_gds reads a '
+        'layout), check the guide with waveguide_modes and get complex port S-parameters from device_s_parameters, '
+        'which launches the guided modes itself. The sources of run_project are point, plane (sheet) and TFSF. Use '
+        'python_script to hand the user a reproducible script. ' + CITATION))
     for tool in TOOLS:
         server.tool()(tool)
     return server

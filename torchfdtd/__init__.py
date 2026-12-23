@@ -224,3 +224,6 @@ from .cylindrical import CylindricalRegion, CylindricalSource, CylindricalResult
 __all__ += ["CylindricalRegion", "CylindricalSource", "CylindricalResult", "CylindricalSimulation"]
 from .cylindrical_band import BandRegion, BandResult, BandSimulation
 __all__ += ["BandRegion", "BandResult", "BandSimulation"]
+
+from .pic import device_s_parameters, waveguide_modes
+__all__ += ["device_s_parameters", "waveguide_modes"]

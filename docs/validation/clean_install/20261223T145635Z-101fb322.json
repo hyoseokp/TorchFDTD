@@ -1,0 +1,885 @@
+{
+  "kind": "clean_install_record",
+  "schema_version": 1,
+  "recorded_at": "2026-12-23T14:56:35+00:00",
+  "source_commit": "101fb3227e07874f3e164a40bfceb017214b1140",
+  "dirty_paths": [],
+  "packaging_inputs_sha256": "56e4c22232d0ca92d773d57272e1e3f4503670a50bc94d535ba3033d6d1da566",
+  "host": {
+    "os": "Windows-10-10.0.26100-SP0",
+    "machine": "AMD64",
+    "base_python": "3.10.2"
+  },
+  "checkout": "<workdir>\\repo1100",
+  "local_root": "<workdir>\\root",
+  "find_links": [
+    "<workdir>\\wheels"
+  ],
+  "cpu_torch": {
+    "spec": "torch",
+    "index_url": "https://download.pytorch.org/whl/cpu"
+  },
+  "cuda_torch": {
+    "spec": "torch==2.10.0+cu126",
+    "index_url": "https://download.pytorch.org/whl/cu126"
+  },
+  "readme": {
+    "sha256": "9f7037b668940f6432470f8b1aaa90ccea3a86dcae0ff2bc298b4f3e4b4b2178",
+    "runnable_blocks_sha256": "3035b65f555deadbcd8a1b20329fa049f48cfe176f63b699e96c0558349aeda1",
+    "blocks": [
+      {
+        "index": 1,
+        "line": 35,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "383fd89b860a39e6da607b5aab1df11bfb63ae32f2c6a62bce534db174c6e5e3"
+      },
+      {
+        "index": 2,
+        "line": 47,
+        "language": "",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "1e162ed78a3173cd34a84d9a2a161ede58a7dbd4eebda10103aa9f95ce7d8ef4"
+      },
+      {
+        "index": 3,
+        "line": 71,
+        "language": "python",
+        "mode": "cuda",
+        "reason": null,
+        "sha256": "a92e7e3144bc693ced45dcc0794f1711945f8f35e1c2e0d264b34d88570e5d28"
+      },
+      {
+        "index": 4,
+        "line": 94,
+        "language": "python",
+        "mode": "cpu",
+        "reason": null,
+        "sha256": "c23f3530a9466abd3c478038f36664b8322f9c3a4c1619912f0c90c162e39543"
+      },
+      {
+        "index": 5,
+        "line": 117,
+        "language": "powershell",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "1ae17fb51d1f0a1844238ff8857b2e0ad0dea907f1299726ad409eed8f5ea4a3"
+      },
+      {
+        "index": 6,
+        "line": 135,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "c8f139d3a25da306d025e137b62d817e1509b0c2f3fcfe013cb60f9fafe0108a"
+      },
+      {
+        "index": 7,
+        "line": 142,
+        "language": "text",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "71e40c033b13364c352bcc1b8864af0f056f4a838f40cdebf95ed7dff4bd088c"
+      },
+      {
+        "index": 8,
+        "line": 148,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "811fac7e1723850a8ed391d8fbc576eebf12fc77d06ec3e06978fd357768f721"
+      },
+      {
+        "index": 9,
+        "line": 167,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "bd1318d6ee5c2354dd2392f78e741073d877ba61fb75d6f19ed0443397437966"
+      },
+      {
+        "index": 10,
+        "line": 175,
+        "language": "python",
+        "mode": "skip",
+        "reason": "core update excerpt; the complete standalone script is linked above",
+        "sha256": "0f6898e9b338408e6a1c5c3d0ae0b874a011b25ce4178b678278ce966b70614b"
+      },
+      {
+        "index": 11,
+        "line": 335,
+        "language": "powershell",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "0890ae38f33c79232c501db6fa79564e2d51556953b16a0f76c84ab7149767bc"
+      },
+      {
+        "index": 12,
+        "line": 348,
+        "language": "bibtex",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "66a4decec9f38a61acfe2518e614489888dd5de5aaa32f4f178d1831631ee577"
+      }
+    ]
+  },
+  "wheel": {
+    "path": "<workdir>\\root\\dist\\101fb3227e07\\torchfdtd-1.10.0-py3-none-any.whl",
+    "name": "torchfdtd-1.10.0-py3-none-any.whl",
+    "sha256": "552ef8c09a7531fb504469c796332cad853127fe38db59b4b7abfc2063030175",
+    "bytes": 1179917,
+    "entries": 193,
+    "package_files": 186,
+    "requires_dist": [
+      "fdtd==0.2.2",
+      "numpy>=1.24",
+      "scipy>=1.10",
+      "torch>=2.4",
+      "fastapi>=0.115",
+      "uvicorn>=0.30",
+      "pydantic>=2.7",
+      "gdstk<1.1,>=0.9.62; extra == \"gds\"",
+      "h5py>=3.8; extra == \"hdf5\"",
+      "pytest>=8; extra == \"dev\"",
+      "httpx>=0.27; extra == \"dev\"",
+      "build>=1; extra == \"dev\"",
+      "psutil>=5.9; extra == \"dev\"",
+      "cupy-cuda12x<14,>=13.6; extra == \"cuda-kernels\"",
+      "psutil>=5.9; extra == \"benchmark\"",
+      "mcp>=1.2; extra == \"mcp\""
+    ],
+    "web_assets": {
+      "torchfdtd/web/assets/index-BaJSkf1a.js": {
+        "sha256": "e857673c7554813ba1466c8ee53184c0558ca65f358edcd340ca6263bab77bd3",
+        "bytes": 786656,
+        "committed_sha256": "e857673c7554813ba1466c8ee53184c0558ca65f358edcd340ca6263bab77bd3"
+      },
+      "torchfdtd/web/assets/index-DErGp_7h.css": {
+        "sha256": "aaefe25d640c4dc92a69ab20f49335885e1dc69c8325da46f6ed2c1507ac7ebc",
+        "bytes": 32307,
+        "committed_sha256": "aaefe25d640c4dc92a69ab20f49335885e1dc69c8325da46f6ed2c1507ac7ebc"
+      },
+      "torchfdtd/web/index.html": {
+        "sha256": "42662b48b19ede4fba92b2e62b377b0c61a416249ed417a39d96a6c2606e3aea",
+        "bytes": 371,
+        "committed_sha256": "42662b48b19ede4fba92b2e62b377b0c61a416249ed417a39d96a6c2606e3aea"
+      }
+    },
+    "web_assets_match_committed": true,
+    "web_assets_last_commit": "49e973a507ca7412bce95854eabb8b9931f7e0d3",
+    "frontend_commits_after_web_assets": [],
+    "frontend_assets_current": true
+  },
+  "environments": {
+    "g8-cpu": {
+      "path": "<workdir>\\root\\venvs\\g8-cpu",
+      "python": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe",
+      "base_python": "3.10.2",
+      "packages": [
+        "Jinja2==3.1.6",
+        "MarkupSafe==3.0.3",
+        "annotated-doc==0.0.6",
+        "annotated-types==0.8.0",
+        "anyio==4.16.0",
+        "click==8.5.1",
+        "colorama==0.4.6",
+        "contourpy==1.3.2",
+        "cycler==0.12.1",
+        "exceptiongroup==1.3.2",
+        "fastapi==0.162.5",
+        "fdtd==0.2.2",
+        "filelock==4.1.0",
+        "fonttools==4.65.0",
+        "fsspec==2026.9.0",
+        "h11==0.16.0",
+        "idna==3.22",
+        "kiwisolver==1.5.1",
+        "matplotlib==3.10.9",
+        "mpmath==1.3.0",
+        "networkx==3.4.2",
+        "numpy==2.2.6",
+        "opentelemetry-api==1.46.2",
+        "packaging==26.4",
+        "pillow==12.3.0",
+        "pip==21.2.4",
+        "pydantic==2.14.4",
+        "pydantic_core==2.50.5",
+        "pyparsing==3.3.4",
+        "python-dateutil==3.0.0",
+        "scipy==1.15.3",
+        "setuptools==78.1.0",
+        "six==1.17.0",
+        "starlette==1.7.0",
+        "sympy==1.14.0",
+        "torch==2.14.1+cpu",
+        "torchfdtd==1.10.0",
+        "tqdm==4.70.2",
+        "typing-inspection==0.4.5",
+        "typing_extensions==4.16.0",
+        "tzdata==2026.6",
+        "uvicorn==0.54.0"
+      ]
+    },
+    "g8-cuda": {
+      "path": "<workdir>\\root\\venvs\\g8-cuda",
+      "python": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe",
+      "base_python": "3.10.2",
+      "packages": [
+        "Jinja2==3.1.6",
+        "MarkupSafe==3.0.3",
+        "annotated-doc==0.0.6",
+        "annotated-types==0.8.0",
+        "anyio==4.16.0",
+        "click==8.5.1",
+        "colorama==0.4.6",
+        "contourpy==1.3.2",
+        "cupy-cuda12x==13.6.0",
+        "cycler==0.12.1",
+        "exceptiongroup==1.3.2",
+        "fastapi==0.162.5",
+        "fastrlock==0.8.4",
+        "fdtd==0.2.2",
+        "filelock==4.1.0",
+        "fonttools==4.65.0",
+        "fsspec==2026.9.0",
+        "h11==0.16.0",
+        "idna==3.22",
+        "kiwisolver==1.5.1",
+        "matplotlib==3.10.9",
+        "mpmath==1.3.0",
+        "networkx==3.4.2",
+        "numpy==2.2.6",
+        "opentelemetry-api==1.46.2",
+        "packaging==26.4",
+        "pillow==12.3.0",
+        "pip==21.2.4",
+        "pydantic==2.14.4",
+        "pydantic_core==2.50.5",
+        "pyparsing==3.3.4",
+        "python-dateutil==3.0.0",
+        "scipy==1.15.3",
+        "setuptools==58.1.0",
+        "six==1.17.0",
+        "starlette==1.7.0",
+        "sympy==1.14.0",
+        "torch==2.10.0+cu126",
+        "torchfdtd==1.10.0",
+        "tqdm==4.70.2",
+        "typing-inspection==0.4.5",
+        "typing_extensions==4.16.0",
+        "tzdata==2026.6",
+        "uvicorn==0.54.0"
+      ]
+    }
+  },
+  "doctor": {
+    "cpu": {
+      "exit_code": 0,
+      "report": {
+        "torchfdtd": "1.10.0",
+        "python": "3.10.2",
+        "platform": "Windows-10-10.0.26100-SP0",
+        "machine": "AMD64",
+        "torch": {
+          "version": "2.14.1+cpu",
+          "cuda_runtime": null,
+          "cuda_available": false
+        },
+        "driver": {
+          "version": "581.80",
+          "cuda_version": "13.0"
+        },
+        "cupy": {
+          "version": null,
+          "distributions": {},
+          "importable": false,
+          "error": "CUDA kernel dependency initialization failed. Install torchfdtd[cuda-kernels] with a CuPy build compatible with your CUDA environment, then retry. Import reported ModuleNotFoundError: No module named 'cupy'"
+        },
+        "device": null,
+        "fused_kernels": {
+          "status": "not_applicable",
+          "detail": "skipped: no CUDA device",
+          "seconds": null
+        },
+        "backend": {
+          "backend": "cpu",
+          "cuda_kernel": "torch",
+          "reason": "no CUDA device"
+        },
+        "checks": [
+          {
+            "name": "cuda",
+            "status": "notice",
+            "message": "This torch build (2.14.1+cpu) has no CUDA support, so every simulation runs on the CPU. For GPU execution install a CUDA-enabled torch wheel from https://pytorch.org/get-started/locally/ and an NVIDIA driver for that CUDA version."
+          },
+          {
+            "name": "cupy",
+            "status": "notice",
+            "message": "CuPy is not installed, so the fused CUDA kernels and streamed GPU tiles are unavailable and CUDA projects run the torch kernels. Install the extra: pip install \"torchfdtd[cuda-kernels]\"."
+          },
+          {
+            "name": "backend",
+            "status": "ok",
+            "message": "A project with backend=\"auto\" runs on cpu with the torch kernels (no CUDA device)."
+          }
+        ],
+        "ok": true
+      }
+    },
+    "cuda": {
+      "exit_code": 0,
+      "report": {
+        "torchfdtd": "1.10.0",
+        "python": "3.10.2",
+        "platform": "Windows-10-10.0.26100-SP0",
+        "machine": "AMD64",
+        "torch": {
+          "version": "2.10.0+cu126",
+          "cuda_runtime": "12.6",
+          "cuda_available": true
+        },
+        "driver": {
+          "version": "581.80",
+          "cuda_version": "13.0"
+        },
+        "cupy": {
+          "version": "13.6.0",
+          "distributions": {
+            "cupy-cuda12x": "13.6.0"
+          },
+          "importable": true,
+          "error": null
+        },
+        "device": {
+          "name": "NVIDIA RTX 5880 Ada Generation",
+          "capability": "8.9",
+          "memory_total_bytes": 51526500352,
+          "memory_free_bytes": 49643782144,
+          "count": 1
+        },
+        "fused_kernels": {
+          "status": "ok",
+          "detail": {
+            "cells": 400,
+            "steps": 20
+          },
+          "seconds": 0.424
+        },
+        "backend": {
+          "backend": "cuda",
+          "cuda_kernel": "fused",
+          "reason": "CUDA device and CuPy available"
+        },
+        "checks": [
+          {
+            "name": "cuda",
+            "status": "ok",
+            "message": "CUDA device NVIDIA RTX 5880 Ada Generation (compute capability 8.9) with torch 2.10.0+cu126 on CUDA runtime 12.6."
+          },
+          {
+            "name": "driver",
+            "status": "ok",
+            "message": "NVIDIA driver 581.80 supports CUDA 13.0; torch needs CUDA 12.6."
+          },
+          {
+            "name": "cupy",
+            "status": "ok",
+            "message": "CuPy 13.6.0 imports; the fused CUDA kernels and streamed GPU tiles are available."
+          },
+          {
+            "name": "fused_kernels",
+            "status": "ok",
+            "message": "The fused Yee/CPML kernels compiled and ran 20 steps on 400 cells in 0.424 s."
+          },
+          {
+            "name": "backend",
+            "status": "ok",
+            "message": "A project with backend=\"auto\" runs on cuda with the fused kernels (CUDA device and CuPy available)."
+          }
+        ],
+        "ok": true
+      }
+    }
+  },
+  "readme_examples": {
+    "interpreters": {
+      "cpu": {
+        "prefix": "<workdir>\\root\\venvs\\g8-cpu",
+        "file": "<workdir>\\root\\venvs\\g8-cpu\\lib\\site-packages\\torchfdtd\\__init__.py",
+        "python": "3.10.2",
+        "executable": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe"
+      },
+      "cuda": {
+        "prefix": "<workdir>\\root\\venvs\\g8-cuda",
+        "file": "<workdir>\\root\\venvs\\g8-cuda\\lib\\site-packages\\torchfdtd\\__init__.py",
+        "python": "3.10.2",
+        "executable": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe"
+      }
+    },
+    "blocks": [
+      {
+        "index": 1,
+        "line": 35,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "383fd89b860a39e6da607b5aab1df11bfb63ae32f2c6a62bce534db174c6e5e3",
+        "status": "not_executed",
+        "detail": "sh block; only python blocks run"
+      },
+      {
+        "index": 2,
+        "line": 47,
+        "language": "",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "1e162ed78a3173cd34a84d9a2a161ede58a7dbd4eebda10103aa9f95ce7d8ef4",
+        "status": "not_executed",
+        "detail": "untagged block; only python blocks run"
+      },
+      {
+        "index": 3,
+        "line": 71,
+        "language": "python",
+        "mode": "cuda",
+        "reason": null,
+        "sha256": "a92e7e3144bc693ced45dcc0794f1711945f8f35e1c2e0d264b34d88570e5d28",
+        "status": "passed",
+        "interpreter": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe",
+        "exit_code": 0,
+        "seconds": 4.85,
+        "stdout_tail": "",
+        "stderr_tail": ""
+      },
+      {
+        "index": 4,
+        "line": 94,
+        "language": "python",
+        "mode": "cpu",
+        "reason": null,
+        "sha256": "c23f3530a9466abd3c478038f36664b8322f9c3a4c1619912f0c90c162e39543",
+        "status": "passed",
+        "interpreter": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe",
+        "exit_code": 0,
+        "seconds": 3.75,
+        "stdout_tail": "cpu\n",
+        "stderr_tail": ""
+      },
+      {
+        "index": 5,
+        "line": 117,
+        "language": "powershell",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "1ae17fb51d1f0a1844238ff8857b2e0ad0dea907f1299726ad409eed8f5ea4a3",
+        "status": "not_executed",
+        "detail": "powershell block; only python blocks run"
+      },
+      {
+        "index": 6,
+        "line": 135,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "c8f139d3a25da306d025e137b62d817e1509b0c2f3fcfe013cb60f9fafe0108a",
+        "status": "not_executed",
+        "detail": "sh block; only python blocks run"
+      },
+      {
+        "index": 7,
+        "line": 142,
+        "language": "text",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "71e40c033b13364c352bcc1b8864af0f056f4a838f40cdebf95ed7dff4bd088c",
+        "status": "not_executed",
+        "detail": "text block; only python blocks run"
+      },
+      {
+        "index": 8,
+        "line": 148,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "811fac7e1723850a8ed391d8fbc576eebf12fc77d06ec3e06978fd357768f721",
+        "status": "not_executed",
+        "detail": "sh block; only python blocks run"
+      },
+      {
+        "index": 9,
+        "line": 167,
+        "language": "sh",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "bd1318d6ee5c2354dd2392f78e741073d877ba61fb75d6f19ed0443397437966",
+        "status": "not_executed",
+        "detail": "sh block; only python blocks run"
+      },
+      {
+        "index": 10,
+        "line": 175,
+        "language": "python",
+        "mode": "skip",
+        "reason": "core update excerpt; the complete standalone script is linked above",
+        "sha256": "0f6898e9b338408e6a1c5c3d0ae0b874a011b25ce4178b678278ce966b70614b",
+        "status": "skipped",
+        "detail": "core update excerpt; the complete standalone script is linked above"
+      },
+      {
+        "index": 11,
+        "line": 335,
+        "language": "powershell",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "0890ae38f33c79232c501db6fa79564e2d51556953b16a0f76c84ab7149767bc",
+        "status": "not_executed",
+        "detail": "powershell block; only python blocks run"
+      },
+      {
+        "index": 12,
+        "line": 348,
+        "language": "bibtex",
+        "mode": "not_python",
+        "reason": null,
+        "sha256": "66a4decec9f38a61acfe2518e614489888dd5de5aaa32f4f178d1831631ee577",
+        "status": "not_executed",
+        "detail": "bibtex block; only python blocks run"
+      }
+    ],
+    "runnable_blocks": 2,
+    "all_runnable_passed": true
+  },
+  "steps": [
+    {
+      "name": "build_wheel",
+      "status": "passed",
+      "seconds": 14.17,
+      "detail": {
+        "name": "torchfdtd-1.10.0-py3-none-any.whl",
+        "sha256": "552ef8c09a7531fb504469c796332cad853127fe38db59b4b7abfc2063030175",
+        "bytes": 1179917,
+        "entries": 193,
+        "web_assets": [
+          "torchfdtd/web/assets/index-BaJSkf1a.js",
+          "torchfdtd/web/assets/index-DErGp_7h.css",
+          "torchfdtd/web/index.html"
+        ],
+        "web_assets_match_committed": true,
+        "frontend_assets_current": true
+      }
+    },
+    {
+      "name": "cpu_venv_create",
+      "status": "passed",
+      "seconds": 7.75,
+      "detail": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe"
+    },
+    {
+      "name": "cpu_pip_install_torch",
+      "status": "passed",
+      "seconds": 53.0,
+      "detail": "<workdir>\\wheels\nCollecting torch\n  Using cached https://download-r2.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp310-cp310-win_amd64.whl (124.0 MB)\nCollecting filelock\n  Using cached filelock-4.1.0-py3-none-any.whl (133 kB)\nCollecting sympy>=1.13.3\n  Using cached sympy-1.14.0-py3-none-any.whl (6.3 MB)\nCollecting setuptools>=77.0.3\n  Using cached https://download.pytorch.org/whl/setuptools-78.1.0-py3-none-any.whl (1.3 MB)\nCollecting typing-extensions>=4.10.0\n  Using cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)\nCollecting fsspec>=0.8.5\n  Using cached fsspec-2026.9.0-py3-none-any.whl (221 kB)\nCollecting networkx>=2.5.1\n  Using cached networkx-3.4.2-py3-none-any.whl (1.7 MB)\nCollecting jinja2\n  Using cached https://download.pytorch.org/whl/jinja2-3.1.6-py3-none-any.whl (134 kB)\nCollecting mpmath<1.4,>=1.1.0\n  Using cached mpmath-1.3.0-py3-none-any.whl (536 kB)\nCollecting MarkupSafe>=2.0\n  Using cached https://download.pytorch.org/whl/markupsafe-3.0.3-cp310-cp310-win_amd64.whl (15 kB)\nInstalling collected packages: mpmath, MarkupSafe, typing-extensions, sympy, setuptools, networkx, jinja2, fsspec, filelock, torch\n  Attempting uninstall: setuptools\n    Found existing installation: setuptools 58.1.0\n    Uninstalling setuptools-58.1.0:\n      Successfully uninstalled setuptools-58.1.0\nSuccessfully installed MarkupSafe-3.0.3 filelock-4.1.0 fsspec-2026.9.0 jinja2-3.1.6 mpmath-1.3.0 networkx-3.4.2 setuptools-78.1.0 sympy-1.14.0 torch-2.14.1+cpu typing-extensions-4.16.0\n"
+    },
+    {
+      "name": "cpu_pip_install_wheel",
+      "status": "passed",
+      "seconds": 36.76,
+      "detail": "sing cached packaging-26.4-py3-none-any.whl (140 kB)\nCollecting cycler>=0.10\n  Using cached cycler-0.12.1-py3-none-any.whl (8.3 kB)\nCollecting pyparsing>=3\n  Using cached pyparsing-3.3.4-py3-none-any.whl (124 kB)\nCollecting fonttools>=4.22.0\n  Using cached fonttools-4.65.0-cp310-cp310-win_amd64.whl (1.6 MB)\nCollecting pillow>=8\n  Using cached pillow-12.3.0-cp310-cp310-win_amd64.whl (7.2 MB)\nCollecting six>=1.6\n  Using cached six-1.17.0-py2.py3-none-any.whl (11 kB)\nCollecting tzdata\n  Using cached tzdata-2026.6-py2.py3-none-any.whl (348 kB)\nCollecting colorama\n  Using cached colorama-0.4.6-py2.py3-none-any.whl (25 kB)\nInstalling collected packages: tzdata, six, numpy, idna, exceptiongroup, typing-inspection, python-dateutil, pyparsing, pydantic-core, pillow, packaging, kiwisolver, fonttools, cycler, contourpy, colorama, anyio, annotated-types, tqdm, starlette, scipy, pydantic, opentelemetry-api, matplotlib, h11, click, annotated-doc, uvicorn, fdtd, fastapi, torchfdtd\nSuccessfully installed annotated-doc-0.0.6 annotated-types-0.8.0 anyio-4.16.0 click-8.5.1 colorama-0.4.6 contourpy-1.3.2 cycler-0.12.1 exceptiongroup-1.3.2 fastapi-0.162.5 fdtd-0.2.2 fonttools-4.65.0 h11-0.16.0 idna-3.22 kiwisolver-1.5.1 matplotlib-3.10.9 numpy-2.2.6 opentelemetry-api-1.46.2 packaging-26.4 pillow-12.3.0 pydantic-2.14.4 pydantic-core-2.50.5 pyparsing-3.3.4 python-dateutil-3.0.0 scipy-1.15.3 six-1.17.0 starlette-1.7.0 torchfdtd-1.10.0 tqdm-4.70.2 typing-inspection-0.4.5 tzdata-2026.6 uvicorn-0.54.0\n"
+    },
+    {
+      "name": "cpu_package_list",
+      "status": "passed",
+      "seconds": 0.81,
+      "detail": {
+        "torch": "2.14.1+cpu",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3",
+        "fastapi": "0.162.5",
+        "uvicorn": "0.54.0",
+        "pydantic": "2.14.4",
+        "fdtd": "0.2.2",
+        "cupy-cuda12x": null,
+        "torchfdtd": "1.10.0",
+        "pip": "21.2.4"
+      }
+    },
+    {
+      "name": "cpu_import_run_save_load",
+      "status": "passed",
+      "seconds": 7.15,
+      "detail": {
+        "package": "<workdir>\\root\\venvs\\g8-cpu\\Lib\\site-packages\\torchfdtd\\__init__.py",
+        "backend": "cpu",
+        "steps": 80,
+        "field_peak": 0.11100377142429352,
+        "seconds": 6.21
+      }
+    },
+    {
+      "name": "cpu_server_index_assets_api",
+      "status": "passed",
+      "seconds": 3.81,
+      "detail": {
+        "port": 54637,
+        "routes": {
+          "/": 200,
+          "/assets/index-BaJSkf1a.js": 200,
+          "/assets/index-DErGp_7h.css": 200,
+          "/api/capabilities": 200,
+          "/api/health": 200
+        },
+        "health": {
+          "version": "1.10.0",
+          "cuda": false,
+          "torch": "2.14.1+cpu",
+          "cupy": false
+        },
+        "capabilities_keys": 1
+      }
+    },
+    {
+      "name": "cpu_doctor",
+      "status": "passed",
+      "seconds": 3.17,
+      "detail": {
+        "exit_code": 0,
+        "backend": {
+          "backend": "cpu",
+          "cuda_kernel": "torch",
+          "reason": "no CUDA device"
+        },
+        "checks": {
+          "cuda": "notice",
+          "cupy": "notice",
+          "backend": "ok"
+        }
+      }
+    },
+    {
+      "name": "cuda_venv_create",
+      "status": "passed",
+      "seconds": 9.23,
+      "detail": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe"
+    },
+    {
+      "name": "cuda_pip_install_torch",
+      "status": "passed",
+      "seconds": 77.68,
+      "detail": "Looking in indexes: https://download.pytorch.org/whl/cu126\nLooking in links: <workdir>\\wheels\nCollecting torch==2.10.0+cu126\n  Using cached https://download-r2.pytorch.org/whl/cu126/torch-2.10.0%2Bcu126-cp310-cp310-win_amd64.whl (2589.8 MB)\nCollecting filelock\n  Using cached filelock-4.1.0-py3-none-any.whl (133 kB)\nCollecting sympy>=1.13.3\n  Using cached sympy-1.14.0-py3-none-any.whl (6.3 MB)\nCollecting networkx>=2.5.1\n  Using cached networkx-3.4.2-py3-none-any.whl (1.7 MB)\nCollecting fsspec>=0.8.5\n  Using cached fsspec-2026.9.0-py3-none-any.whl (221 kB)\nCollecting jinja2\n  Using cached https://download.pytorch.org/whl/jinja2-3.1.6-py3-none-any.whl (134 kB)\nCollecting typing-extensions>=4.10.0\n  Using cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)\nCollecting mpmath<1.4,>=1.1.0\n  Using cached mpmath-1.3.0-py3-none-any.whl (536 kB)\nCollecting MarkupSafe>=2.0\n  Using cached https://download.pytorch.org/whl/markupsafe-3.0.3-cp310-cp310-win_amd64.whl (15 kB)\nInstalling collected packages: mpmath, MarkupSafe, typing-extensions, sympy, networkx, jinja2, fsspec, filelock, torch\nSuccessfully installed MarkupSafe-3.0.3 filelock-4.1.0 fsspec-2026.9.0 jinja2-3.1.6 mpmath-1.3.0 networkx-3.4.2 sympy-1.14.0 torch-2.10.0+cu126 typing-extensions-4.16.0\n"
+    },
+    {
+      "name": "cuda_pip_install_wheel_extras",
+      "status": "passed",
+      "seconds": 42.08,
+      "detail": "g cached pillow-12.3.0-cp310-cp310-win_amd64.whl (7.2 MB)\nCollecting python-dateutil>=2.7\n  Using cached python_dateutil-3.0.0-py2.py3-none-any.whl (94 kB)\nCollecting pyparsing>=3\n  Using cached pyparsing-3.3.4-py3-none-any.whl (124 kB)\nCollecting fonttools>=4.22.0\n  Using cached fonttools-4.65.0-cp310-cp310-win_amd64.whl (1.6 MB)\nCollecting six>=1.6\n  Using cached six-1.17.0-py2.py3-none-any.whl (11 kB)\nCollecting tzdata\n  Using cached tzdata-2026.6-py2.py3-none-any.whl (348 kB)\nCollecting colorama\n  Using cached colorama-0.4.6-py2.py3-none-any.whl (25 kB)\nInstalling collected packages: tzdata, six, numpy, idna, exceptiongroup, typing-inspection, python-dateutil, pyparsing, pydantic-core, pillow, packaging, kiwisolver, fonttools, cycler, contourpy, colorama, anyio, annotated-types, tqdm, starlette, scipy, pydantic, opentelemetry-api, matplotlib, h11, click, annotated-doc, uvicorn, fdtd, fastrlock, fastapi, torchfdtd, cupy-cuda12x\nSuccessfully installed annotated-doc-0.0.6 annotated-types-0.8.0 anyio-4.16.0 click-8.5.1 colorama-0.4.6 contourpy-1.3.2 cupy-cuda12x-13.6.0 cycler-0.12.1 exceptiongroup-1.3.2 fastapi-0.162.5 fastrlock-0.8.4 fdtd-0.2.2 fonttools-4.65.0 h11-0.16.0 idna-3.22 kiwisolver-1.5.1 matplotlib-3.10.9 numpy-2.2.6 opentelemetry-api-1.46.2 packaging-26.4 pillow-12.3.0 pydantic-2.14.4 pydantic-core-2.50.5 pyparsing-3.3.4 python-dateutil-3.0.0 scipy-1.15.3 six-1.17.0 starlette-1.7.0 torchfdtd-1.10.0 tqdm-4.70.2 typing-inspection-0.4.5 tzdata-2026.6 uvicorn-0.54.0\n"
+    },
+    {
+      "name": "cuda_package_list",
+      "status": "passed",
+      "seconds": 0.82,
+      "detail": {
+        "torch": "2.10.0+cu126",
+        "numpy": "2.2.6",
+        "scipy": "1.15.3",
+        "fastapi": "0.162.5",
+        "uvicorn": "0.54.0",
+        "pydantic": "2.14.4",
+        "fdtd": "0.2.2",
+        "cupy-cuda12x": "13.6.0",
+        "torchfdtd": "1.10.0",
+        "pip": "21.2.4"
+      }
+    },
+    {
+      "name": "cuda_fused_forward_run",
+      "status": "passed",
+      "seconds": 11.57,
+      "detail": {
+        "package": "<workdir>\\root\\venvs\\g8-cuda\\Lib\\site-packages\\torchfdtd\\__init__.py",
+        "backend": "cuda",
+        "cuda_kernel": "fused",
+        "gpu": "NVIDIA RTX 5880 Ada Generation",
+        "steps": 20,
+        "cupy": "13.6.0",
+        "torch": "2.10.0+cu126",
+        "seconds": 5.69
+      }
+    },
+    {
+      "name": "cuda_doctor",
+      "status": "passed",
+      "seconds": 4.31,
+      "detail": {
+        "exit_code": 0,
+        "backend": {
+          "backend": "cuda",
+          "cuda_kernel": "fused",
+          "reason": "CUDA device and CuPy available"
+        },
+        "checks": {
+          "cuda": "ok",
+          "driver": "ok",
+          "cupy": "ok",
+          "fused_kernels": "ok",
+          "backend": "ok"
+        }
+      }
+    },
+    {
+      "name": "readme_examples",
+      "status": "passed",
+      "seconds": 15.09,
+      "detail": {
+        "interpreters": {
+          "cpu": {
+            "prefix": "<workdir>\\root\\venvs\\g8-cpu",
+            "file": "<workdir>\\root\\venvs\\g8-cpu\\lib\\site-packages\\torchfdtd\\__init__.py",
+            "python": "3.10.2",
+            "executable": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe"
+          },
+          "cuda": {
+            "prefix": "<workdir>\\root\\venvs\\g8-cuda",
+            "file": "<workdir>\\root\\venvs\\g8-cuda\\lib\\site-packages\\torchfdtd\\__init__.py",
+            "python": "3.10.2",
+            "executable": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe"
+          }
+        },
+        "blocks": [
+          {
+            "index": 1,
+            "line": 35,
+            "language": "sh",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "383fd89b860a39e6da607b5aab1df11bfb63ae32f2c6a62bce534db174c6e5e3",
+            "status": "not_executed",
+            "detail": "sh block; only python blocks run"
+          },
+          {
+            "index": 2,
+            "line": 47,
+            "language": "",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "1e162ed78a3173cd34a84d9a2a161ede58a7dbd4eebda10103aa9f95ce7d8ef4",
+            "status": "not_executed",
+            "detail": "untagged block; only python blocks run"
+          },
+          {
+            "index": 3,
+            "line": 71,
+            "language": "python",
+            "mode": "cuda",
+            "reason": null,
+            "sha256": "a92e7e3144bc693ced45dcc0794f1711945f8f35e1c2e0d264b34d88570e5d28",
+            "status": "passed",
+            "interpreter": "<workdir>\\root\\venvs\\g8-cuda\\Scripts\\python.exe",
+            "exit_code": 0,
+            "seconds": 4.85,
+            "stdout_tail": "",
+            "stderr_tail": ""
+          },
+          {
+            "index": 4,
+            "line": 94,
+            "language": "python",
+            "mode": "cpu",
+            "reason": null,
+            "sha256": "c23f3530a9466abd3c478038f36664b8322f9c3a4c1619912f0c90c162e39543",
+            "status": "passed",
+            "interpreter": "<workdir>\\root\\venvs\\g8-cpu\\Scripts\\python.exe",
+            "exit_code": 0,
+            "seconds": 3.75,
+            "stdout_tail": "cpu\n",
+            "stderr_tail": ""
+          },
+          {
+            "index": 5,
+            "line": 117,
+            "language": "powershell",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "1ae17fb51d1f0a1844238ff8857b2e0ad0dea907f1299726ad409eed8f5ea4a3",
+            "status": "not_executed",
+            "detail": "powershell block; only python blocks run"
+          },
+          {
+            "index": 6,
+            "line": 135,
+            "language": "sh",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "c8f139d3a25da306d025e137b62d817e1509b0c2f3fcfe013cb60f9fafe0108a",
+            "status": "not_executed",
+            "detail": "sh block; only python blocks run"
+          },
+          {
+            "index": 7,
+            "line": 142,
+            "language": "text",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "71e40c033b13364c352bcc1b8864af0f056f4a838f40cdebf95ed7dff4bd088c",
+            "status": "not_executed",
+            "detail": "text block; only python blocks run"
+          },
+          {
+            "index": 8,
+            "line": 148,
+            "language": "sh",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "811fac7e1723850a8ed391d8fbc576eebf12fc77d06ec3e06978fd357768f721",
+            "status": "not_executed",
+            "detail": "sh block; only python blocks run"
+          },
+          {
+            "index": 9,
+            "line": 167,
+            "language": "sh",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "bd1318d6ee5c2354dd2392f78e741073d877ba61fb75d6f19ed0443397437966",
+            "status": "not_executed",
+            "detail": "sh block; only python blocks run"
+          },
+          {
+            "index": 10,
+            "line": 175,
+            "language": "python",
+            "mode": "skip",
+            "reason": "core update excerpt; the complete standalone script is linked above",
+            "sha256": "0f6898e9b338408e6a1c5c3d0ae0b874a011b25ce4178b678278ce966b70614b",
+            "status": "skipped",
+            "detail": "core update excerpt; the complete standalone script is linked above"
+          },
+          {
+            "index": 11,
+            "line": 335,
+            "language": "powershell",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "0890ae38f33c79232c501db6fa79564e2d51556953b16a0f76c84ab7149767bc",
+            "status": "not_executed",
+            "detail": "powershell block; only python blocks run"
+          },
+          {
+            "index": 12,
+            "line": 348,
+            "language": "bibtex",
+            "mode": "not_python",
+            "reason": null,
+            "sha256": "66a4decec9f38a61acfe2518e614489888dd5de5aaa32f4f178d1831631ee577",
+            "status": "not_executed",
+            "detail": "bibtex block; only python blocks run"
+          }
+        ],
+        "runnable_blocks": 2,
+        "all_runnable_passed": true
+      }
+    }
+  ],
+  "all_passed": true
+}

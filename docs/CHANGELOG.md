@@ -7,30 +7,38 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
-## Unreleased
+## 1.10.0 (2026-12-24)
 
 ### Added
 
-- `BoundaryFace(absorber=True)` puts a graded, matched electric and magnetic loss in place of the CPML on a face, whatever the media ([BOUNDARIES.md](BOUNDARIES.md#absorber-faces-for-long-runs)). It never returns energy to fields that decay towards the layer, which a CPML can do, so lossless modes near a boundary do not grow in runs of very many steps. Runs with such faces along one axis advance several steps per CUDA launch. `benchmarks/absorber_layer.py` lists the reflection of both layers. Earlier versions refuse project files with such a face (a2a177a).
+- `BoundaryFace(absorber=True)` puts a graded, matched electric and magnetic loss in place of the CPML on a face, whatever the media ([BOUNDARIES.md](BOUNDARIES.md#absorber-faces-for-long-runs)). It never returns energy to fields that decay towards the layer, which a CPML can do, so lossless modes near a boundary do not grow in runs of very many steps. Runs with such faces along one axis advance several steps per CUDA launch. `benchmarks/absorber_layer.py` lists the reflection of both layers. Earlier versions refuse project and result files with such a face (a2a177a).
 - `Simulation.run(checkpoint=..., stop_after=..., checkpoint_interval=...)` saves the state of an unfinished resident run to a file or a `RunState` in host memory, and the same call continues from it ([RUN_CONTROL_AND_CONVERGENCE.md](RUN_CONTROL_AND_CONVERGENCE.md#stopping-and-continuing-a-run)). The result is that of an uninterrupted run bit for bit. A run that stops at its time limit has the termination reason `"paused"` (989015e).
-- 3D CUDA runs of several steps per launch take grids of up to 2^31 cells instead of a third of that. In FP32 grids of 2^25 cells and more the material codes take the place of the permittivity array during the run, which saves 12 bytes per cell (d037c7b).
+- 3D CUDA runs of several steps per launch take grids of fewer than 2^31 cells instead of a third of that. In FP32 grids of 2^25 cells and more the material codes take the place of the permittivity array during the run, which saves 12 bytes per cell (d037c7b).
 - `device_s_parameters` returns the complex S matrix between the waveguide ports of a 3D Project at one or more wavelengths, for bends, splitters, crossings, couplers and rings, and `waveguide_modes` returns neff and the polarization of a cross-section ([PIC.md](PIC.md)). `examples/pic_splitter.py` computes a 1x2 silicon splitter (b54f38f).
 - The MCP server has four more tools for photonic integrated circuits: `inspect_gds`, `project_from_gds`, `waveguide_modes` and `device_s_parameters`. `validate_project`, `run_project` and `python_script` also take the path of a project file (b54f38f).
 
 ### Changed
 
-- 2D CUDA runs advance up to eight steps per launch instead of four: with `"auto"` six in FP32, eight on FP32 grids of 2^22 cells and more, and four in FP64. The components Ez, Hx, Hy and Hz, Ex, Ey, which do not act on each other in 2D, are computed apart, and three of them without a source take no time. Results are unchanged (02ac15e).
-- The kernels of several steps per launch and their recording of frequency planes take less time. Results are unchanged (d67e9ab, 24a64ab).
-- With `monitors_only=True` and without decay shutoff, a field check of a run with several steps per launch waits for the end of the launch that contains its step, and its record in `summary["diagnostics"]` names that step, for example 52 in place of 50 (24a64ab).
+- 2D CUDA runs advance up to eight steps per launch instead of four. With `"auto"` they take four steps in FP32, six from 2^20 cells and eight from 2^22 cells on, and in FP64 three, four from 2^20 cells on. The components Ez, Hx, Hy and Hz, Ex, Ey, which do not act on each other in 2D, are computed apart, and three of them without a source take no time. Results are unchanged (02ac15e, 81205e6).
+- On 3D FP32 grids below 2^24 cells `"auto"` takes two or three steps per launch where the blocks of a launch of four compute too many cells twice, and below 2^19 cells also smaller tiles. Results are unchanged (81205e6).
+- During runs of several steps per launch the fields lie in strips of 16 cells along z for every length of z, and a periodic z axis of any length runs on the same tiles. On a GH200 the time stepping of a film of 800 × 800 cells across is 1.2 times as fast as with 1.9.0 with 1000 cells along z, and 2.5 times with 1001. Lengths that are not a multiple of four need 24 bytes per cell less in FP32 and 48 less in FP64 where z is not periodic. Results are unchanged (81205e6).
+- The kernels of several steps per launch and their recording of frequency planes take less time. On a GH200 the time stepping of a unit cell of 512 × 192 × 192 cells with two planes is twice as fast as with 1.9.0, and that of the 3D lens of the [Meep comparison](validation/meep_comparison/) 2.9 times. Results are unchanged (d67e9ab, 24a64ab, 81205e6).
+- With `monitors_only=True` and without decay shutoff, a field check of a run with several steps per launch waits for the end of the launch that contains its step, and its record in `summary["diagnostics"]` names that step, for example 52 in place of 50 (d67e9ab).
 
 ### Results change
 
-- Frequency planes of 1.9.0 could miss samples on grids that are narrow across x and thousands of cells long, such as 2D runs with at most 16 cells along y. This happened with two to four steps per launch, also when `"auto"` chose them, to planes that cover more than four and at most half of the positions along x. With 8 cells along y it starts at about 7,000 cells along x on a GPU with 28 multiprocessors (GeForce RTX 3060) and at about 31,000 on a GH200. In a test of 8000 × 8 cells, 599 of 3000 points were wrong, by up to 28% of the largest value. Fields, frames and point traces were right. Earlier result files stay readable. Run such cases again, with 1.9.0 under `steps_per_launch=1` (dee7c9c).
+- Frequency planes of 1.9.0 could miss samples on grids that are narrow across x and thousands of cells long, such as 2D runs with fewer than 128 cells along y and more than about 650 times as many along x on a GPU with 28 multiprocessors (GeForce RTX 3060), or 3,000 times on a GH200. This happened with two to four steps per launch, also when `"auto"` chose them, to planes that cover more than four and at most half of the positions along x. In a test of 8000 × 8 cells, 599 of 3000 points were wrong, by up to 28% of the largest value. Fields, frames and point traces were right. Earlier result files stay readable. Run such cases again, with 1.9.0 under `steps_per_launch=1` (dee7c9c).
 
 ### Fixed
 
 - A run that follows larger runs in the same process is no longer refused for lack of GPU memory that only the cache of PyTorch holds (ed194e5).
 - A finished run releases its fields at once where a second kernel took its shorter launches. They stayed on the GPU until the next garbage collection (dee7c9c).
+
+### Validation scope
+
+- On a GH200 (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container, CuPy 13.3), with the final code of the solver, 1,530 of the 1,539 CUDA tests passed, one was skipped and eight failed. Seven of these fail there with 1.8.2 as well: two on the fused material correction, two on the tuning of adjoint execution and three on the streamed policy benchmark. One asks for a platform record of this GPU.
+- On the same GPU, passes from random fields on 429 grids, most of them with a periodic z axis whose length is not a multiple of four, and 360 runs of random scenes with sources, monitors, frames and checks, were bit for bit those of the per-step kernels.
+- The speeds were measured on the GH200. The Verify CI and the Install workflow (Ubuntu, Windows and macOS, CPU only) passed on the release commit, and a clean CPU and CUDA install of the 1.10.0 wheel on the RTX 5880 (torch 2.10, CuPy 13.6) passed every step, including a fused CUDA forward run and the README examples. The full suite on other GPUs and CUDA on x86-64 Linux remain outside this release's validation.
 
 ## 1.9.0 (2026-12-23)
 

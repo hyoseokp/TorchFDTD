@@ -25,6 +25,7 @@ del _NotFound, _version
 
 from .models import Project, Region, MeshRefinement, Structure, Source, SourceTimeSettings, TimeSignal, Monitor, Material, BoundaryFace, Boundaries, SpectrumSettings
 from .solver import Simulation, Result, MonitorResult
+from .run_state import RunState
 from .session import FDTD
 from .mesh import freeze_refinements
 from .models import FieldMonitor
@@ -34,7 +35,7 @@ from .design import DesignResult, optimize
 from .models import LorentzPole, RunControl
 from .convergence import ConvergenceReport, mesh_refinement_projects, mesh_convergence
 
-__all__ = ['Project', 'Region', 'MeshRefinement', 'freeze_refinements', 'Structure', 'Source', 'SourceTimeSettings', 'TimeSignal', 'Monitor', 'FieldMonitor', 'normalize_flux', 'Material', 'BoundaryFace', 'Boundaries', 'SpectrumSettings', 'Simulation', 'Result', 'MonitorResult', 'FDTD']
+__all__ = ['Project', 'Region', 'MeshRefinement', 'freeze_refinements', 'Structure', 'Source', 'SourceTimeSettings', 'TimeSignal', 'Monitor', 'FieldMonitor', 'normalize_flux', 'Material', 'BoundaryFace', 'Boundaries', 'SpectrumSettings', 'Simulation', 'Result', 'MonitorResult', 'RunState', 'FDTD']
 __all__ += ['BatchCase','BatchItem','BatchReport','BatchRunner','run_batch','parameter_case','parameter_sweep','DesignResult','optimize']
 __all__ += ['LorentzPole', 'RunControl']
 __all__ += ['ConvergenceReport', 'mesh_refinement_projects', 'mesh_convergence']

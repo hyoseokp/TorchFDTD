@@ -857,7 +857,7 @@ class Simulation:
         return self.plan.plan_hash
 
     def run(self, progress=None, cancel=None, cuda_graph=True, cuda_graph_steps=1, *, monitors_only=False, fused_ade=False,
-            steps_per_launch='auto'):
+            steps_per_launch='auto', checkpoint=None, checkpoint_interval=None, stop_after=None):
         """Return a Result, or a compact MonitorResult with monitors_only=True.
 
         The compact path skips display frames and final E/H copies. It supports
@@ -868,9 +868,18 @@ class Simulation:
         steps_per_launch is the number of time steps one CUDA kernel launch advances: 'auto', or 1 to 4.
         The result is the same bit for bit. 'auto' takes several steps where the scene supports it and the
         run is long enough to repay compiling the kernel.
+        checkpoint: a file, or a RunState in host memory, for the state of an unfinished resident run. It is written
+        when the run is cancelled, every checkpoint_interval steps, and once stop_after seconds have passed since the
+        call. The run then returns what it has recorded, with the termination reason 'paused'. The same call continues
+        from the state, and the result is that of an uninterrupted run bit for bit.
         """
         from .cuda_multistep import validate_steps
         validate_steps(steps_per_launch)
+        deadline = None if stop_after is None else time.perf_counter()+stop_after
+        if checkpoint is None and (checkpoint_interval is not None or stop_after is not None):
+            raise ValueError('checkpoint_interval and stop_after require a checkpoint.')
+        if checkpoint_interval is not None and (type(checkpoint_interval) is not int or checkpoint_interval < 1):
+            raise ValueError('checkpoint_interval must be a positive number of steps.')
         if not isinstance(fused_ade, bool):
             raise TypeError('fused_ade must be a boolean.')
         if not isinstance(monitors_only, bool):
@@ -878,8 +887,8 @@ class Simulation:
         self._check_project()
         if self.execution != "resident":
             if (monitors_only or fused_ade or cuda_graph is not True
-                    or type(cuda_graph_steps) is not int or cuda_graph_steps != 1 or steps_per_launch not in ('auto', 1)):
-                raise ValueError("monitors_only, fused_ade, cuda_graph, cuda_graph_steps and steps_per_launch overrides require resident execution.")
+                    or type(cuda_graph_steps) is not int or cuda_graph_steps != 1 or steps_per_launch not in ('auto', 1) or checkpoint is not None):
+                raise ValueError("monitors_only, fused_ade, cuda_graph, cuda_graph_steps, steps_per_launch and checkpoint overrides require resident execution.")
             # Each tiled subproblem acquires ENGINE_LOCK for its own resident
             # solve. The composite job must never hold that lock.
             from .execution_modes import _forward_resources, _run_forward_job
@@ -899,7 +908,8 @@ class Simulation:
             self._bind_project()
             old_dtype = torch.get_default_dtype()
             try:
-                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch)
+                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch,
+                                   checkpoint, checkpoint_interval, deadline)
                 if progress is not None:
                     self._check_project()
                 return result
@@ -908,17 +918,20 @@ class Simulation:
                 fdtd.backend.float = np.float64
                 torch.set_default_dtype(old_dtype)
 
-    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch):
+    def _run(self, progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch,
+             checkpoint=None, checkpoint_interval=None, deadline=None):
         if self._material == "tensor":
-            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1):
-                raise ValueError('monitors_only, fused_ade and steps_per_launch do not support tensor materials.')
+            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1) or checkpoint is not None:
+                raise ValueError('monitors_only, fused_ade, steps_per_launch and checkpoint do not support tensor materials.')
             from .tensor_native import run_tensor
             return run_tensor(self.project, progress, cancel)
         from .endpoint_native import uses_endpoint, run_endpoint
         if uses_endpoint(self.project.region) and not self._filtered:
-            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1):
-                raise ValueError('monitors_only, fused_ade and steps_per_launch do not support endpoint storage.')
+            if monitors_only or fused_ade or steps_per_launch not in ('auto', 1) or checkpoint is not None:
+                raise ValueError('monitors_only, fused_ade, steps_per_launch and checkpoint do not support endpoint storage.')
             return run_endpoint(self.project,progress,cancel)
+        if self._filtered and checkpoint is not None:         # the plan hash does not cover its fit, metric and poles
+            raise ValueError('checkpoint does not support nonlocal operators.')
         from .cuda_graph import CudaStepGraphs, observation_schedule, validate_graph_steps
         p, r = self.project, self.project.region
         use_cuda = r.backend == 'cuda' or (r.backend == 'auto' and torch.cuda.is_available())
@@ -934,6 +947,15 @@ class Simulation:
         from .plan import resources_copy
         plan = self._resolved_plan()
         stats = resources_copy(plan)
+        saved = None
+        if checkpoint is not None:
+            from .run_state import RunState
+            held = isinstance(checkpoint, RunState)
+            saved = checkpoint if held else RunState.load(checkpoint) if Path(checkpoint).exists() else RunState()
+            settings = dict(plan_hash=plan.plan_hash, monitors_only=monitors_only, fused_ade=fused_ade, steps_per_launch=steps_per_launch)
+            if saved.data:
+                saved.check(settings)
+                steps_per_launch = saved.data['settings']['steps_per_launch']
         # Admission by the resident estimate: 75% of the free device memory and 80% of the
         # available host memory for the run's host arrays, or 80% of the available host memory
         # on the CPU, the margins of the Auto policy.
@@ -1077,6 +1099,8 @@ class Simulation:
         barriers = set() if monitors_only else set(range(interval, r.steps+1, interval))
         if control.auto_shutoff or control.divergence_check:
             barriers.update(range(control.check_interval, r.steps+1, control.check_interval))
+        if checkpoint_interval:
+            barriers.update(range(checkpoint_interval, r.steps, checkpoint_interval))
         multistep = None
         if use_cuda or steps_per_launch not in ('auto', 1):
             from .cuda_multistep import prepare_run
@@ -1132,12 +1156,39 @@ class Simulation:
                     raise FloatingPointError('Fields diverged. Check mesh, sources and precision.')
                 frames.append({'real': np.real, 'imag': np.imag, 'magnitude': np.abs, 'phase': np.angle}[r.complex_display](field))
                 frame_steps.append(step)
+        completed, earlier_seconds = 0, 0.
+        def arrays():
+            return multistep.arrays() if multistep is not None else [g.E, g.H, *g.memory_states]
+        if saved is not None and saved.data:
+            data = saved.data
+            saved.restore(arrays())
+            completed, earlier_seconds = data['steps'], data['seconds']
+            counter[...] = completed
+            traces[:completed] = data['traces'] if use_cuda else data['traces'].numpy()
+            decision.__dict__.update(data['decision'], history=list(data['decision']['history']))
+            frames, frame_steps = [frame.numpy() for frame in data['frames']], list(data['frame_steps'])
+            if multistep is not None:
+                multistep.resume(completed)
+            if not held:
+                saved.data = None
+        resumed = completed
+        def save():
+            if deferred is not None:
+                deferred.flush()
+            keep_frames()
+            saved.capture(arrays(), dict(settings, steps_per_launch=multistep.T if multistep is not None else 1), steps=completed,
+                          seconds=time.perf_counter()-compute_start, traces=torch.as_tensor(host(traces[:completed])),
+                          decision={name: getattr(decision, name) for name in ('peak', 'frozen_peak', 'below', 'history')},
+                          frames=[torch.as_tensor(frame) for frame in frames], frame_steps=list(frame_steps))
+            if not held:
+                saved.save(checkpoint)
+                saved.data = None
         if use_cuda:
             torch.cuda.synchronize()
         setup_seconds = time.perf_counter()-started
-        compute_start = time.perf_counter()
-        completed = checks = 0
-        frames_read = compute_start
+        frames_read = time.perf_counter()
+        compute_start = frames_read-earlier_seconds
+        checks, saves = completed//control.check_interval, completed//(checkpoint_interval or 1)
         queued = []
         termination_reason = 'max_steps'
         diagnostic_seconds = 0.
@@ -1151,7 +1202,7 @@ class Simulation:
                                       math.inf if monitors_only else 1.)
         width = graph.width if graph is not None else 1
         graph_replays = 0
-        schedule = observation_schedule(r.steps, width, barriers) if multistep is None else multistep.schedule(r.steps, barriers)
+        schedule = observation_schedule(r.steps, width, barriers, completed) if multistep is None else multistep.schedule(r.steps, barriers, completed)
         with torch.no_grad():
             for target, advance in schedule:
                 if cancel is not None and cancel.is_set():
@@ -1203,11 +1254,20 @@ class Simulation:
                                   'diagnostics': decision.history[-1] if decision.history else None})
                 if stop:
                     break
-                if use_cuda and completed in barriers:
+                if completed < r.steps:
+                    if deadline is not None and time.perf_counter() >= deadline:
+                        termination_reason = 'paused'
+                        break
+                    if checkpoint_interval and completed//checkpoint_interval > saves:
+                        saves = completed//checkpoint_interval
+                        save()
+                if use_cuda and (completed in barriers or deadline is not None):
                     # The device is at most two observations behind the host, whose clock decides when to read them.
                     queued.append(torch.cuda.current_stream().record_event())
                     if len(queued) > 2:
                         queued.pop(0).synchronize()
+            if saved is not None and termination_reason in ('cancelled', 'paused') and completed > resumed:
+                save()
             keep_frames()
             if multistep is not None:
                 multistep.finish()
@@ -1215,6 +1275,8 @@ class Simulation:
         if use_cuda:
             torch.cuda.synchronize()
         seconds = time.perf_counter()-compute_start
+        if resumed:
+            stats['resumed_from'] = resumed
         if monitors_only:
             stats['monitors_only'] = True
             stats['warnings'] = [w for w in stats['warnings'] if not w.startswith('Stored frames alias')]

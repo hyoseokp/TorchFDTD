@@ -29,7 +29,7 @@ result.save("result.npz")
 
 Automatic shutoff is off by default. The divergence check runs every 50 steps by default. The same settings are edited in the workbench under Simulation → **Termination and diagnostics**.
 
-The termination reason is `max_steps`, `decayed` or `cancelled`. `decayed` is a normal completion, and batch objectives are evaluated for it. Traces and time arrays are returned up to the last completed step, and the snapshot just before an automatic shutoff is saved. Divergence raises an exception and is reported as failed in a batch.
+The termination reason is `max_steps`, `decayed`, `cancelled` or, with a checkpoint, `paused` ([below](#stopping-and-continuing-a-run)). `decayed` is a normal completion, and batch objectives are evaluated for it. Traces and time arrays are returned up to the last completed step, and the snapshot just before an automatic shutoff is saved. Divergence raises an exception and is reported as failed in a batch.
 
 The diagnostic is a positive norm of the cell-volume-weighted E/H fields and the stored passive-oscillator states. It does not test a zero of a single E component or one displayed slice. The material term includes `(|Q/dt|² + omega_0² |P|²) / A`. Non-finite CPML states are checked as well. The value is neither an SI energy nor a strict discrete conserved quantity, and it is not an upper bound on the DFT error.
 
@@ -42,6 +42,42 @@ In a CUDA environment with CuPy, read-only reduction kernels are used. They hand
 A current-type soft dipole whose time integral is not zero can leave a static residual field. A run with a strict threshold then correctly does not shut off and ends at the maximum step. The [Meep source description](https://meep.readthedocs.io/en/master/Python_User_Interface/) also distinguishes the dipole moment from the integral of the current. The native validation records both the residual case of the original Gaussian and a zero-integral sampled current built from the discrete difference of a finite dipole pulse. Existing source definitions and shutoff thresholds are never changed silently. [Measurements](validation/RUN_CONTROL_REPORT.md).
 
 High-Q resonances and weak signals need a stricter threshold and a longer time. A sample and a reference that shut off at different step counts do not have matching normalization signatures. For R/T comparisons use the same fixed time, or rerun both calculations to the actual shutoff step. Automatic shutoff alone does not prove spectral convergence. The [Meep FAQ](https://meep.readthedocs.io/en/latest/FAQ/) also explains how the time length affects Fourier convergence.
+
+## Stopping and continuing a run
+
+A resident run can save its state and continue in a later call, for example when the time on a shared GPU or in a batch queue is limited:
+
+```python
+result = Simulation(project).run(checkpoint="run.pt", stop_after=3300, checkpoint_interval=200_000)
+if result.summary["termination_reason"] == "paused":
+    ...                                                  # the same call continues from run.pt
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `checkpoint` | A file, or a `RunState()` that keeps the state in host memory. If it holds a state, the run continues from there. |
+| `stop_after` | Seconds after the call at which the run saves its state and returns with the reason `paused`. The time to write the state comes on top. |
+| `checkpoint_interval` | Also save every so many steps. |
+
+The state is also saved when a cancellation token stops the run. It is written beside the old file and then takes its place, so an interrupted write leaves the last complete state. `summary["resumed_from"]` is the step from which a run continued.
+
+The fields, CPML memories, material states, accumulated spectra, traces, frames and checks are saved as they are, so a run in parts gives the result of an uninterrupted run bit for bit. A paused run returns the traces and spectra up to its last step. The state belongs to one project, one precision and device type, one number of steps per launch and one version of TorchFDTD, and anything else is refused. Nonlocal operators, tensor materials, endpoint storage (PMC), streamed and tiled runs, batches and adjoints have no saved state.
+
+A state in host memory suits several runs that take turns on one GPU, because `RunState` keeps its memory from one save to the next:
+
+```python
+from torchfdtd import RunState
+
+states = [RunState() for _ in projects]
+unfinished = set(range(len(projects)))
+while unfinished:
+    for k in sorted(unfinished):
+        result = Simulation(projects[k]).run(checkpoint=states[k], stop_after=240)
+        if result.summary["termination_reason"] != "paused":
+            unfinished.remove(k)
+```
+
+`state.save(path)` and `RunState.load(path)` move such a state to a file and back.
 
 ## Manual multi-pole materials
 

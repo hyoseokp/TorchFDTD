@@ -17,9 +17,8 @@ def validate_graph_steps(value, enabled=True):
     return value
 
 
-def observation_schedule(steps, width, barriers=()):
-    """Yield (completed steps, replay width), stopping at every host barrier."""
-    completed = 0
+def observation_schedule(steps, width, barriers=(), completed=0):
+    """Yield (completed steps, replay width), stopping at every host barrier, from `completed` steps on."""
     for end in sorted(set(barriers) | {steps}):
         if not 0 < end <= steps:
             raise ValueError('Observation barriers must lie within the run.')

@@ -41,6 +41,7 @@ The kernel keeps the values of neighbouring threads and the table of materials i
 - Small cross-sections, and planes that record every step, can be faster with two or three steps than with four ([Speed](#speed)). Time them once before a long campaign.
 - `steps_per_launch=4` in place of `"auto"` raises an error instead of falling back when the second copy of the fields does not fit the GPU.
 - A 3D grid can have up to 2^31 cells (2.1 billion). The per-step kernels address each value of a field with 32 bits and end at a third of that, so larger grids need a run that several steps per launch support, with any setting but `1`. The memory is the limit in practice: 1040 × 1032 × 1032 cells (1.1 billion) took 57 GB on a GH200.
+- A run can save its state at intervals or at a time limit and continue later ([Stopping and continuing a run](RUN_CONTROL_AND_CONVERGENCE.md#stopping-and-continuing-a-run)).
 
 ## Memory
 

@@ -1675,9 +1675,8 @@ class MultistepRun:
             ends = {min(end+(single-end) % self.T, steps) for end in ends} | ({1} if single else set())
         return sorted(ends)
 
-    def schedule(self, steps, barriers=()):
-        """(completed steps, steps to advance), stopping at every host barrier."""
-        completed = 0
+    def schedule(self, steps, barriers=(), completed=0):
+        """(completed steps, steps to advance), stopping at every host barrier, from `completed` steps on."""
         for end in self.stops(steps, barriers):
             while completed < end:
                 advance = min(self.width, end-completed)
@@ -1730,6 +1729,18 @@ class MultistepRun:
         """(E, H, CPML memory) of both banks, for the state diagnostics."""
         k = self.kernel
         return [(k.fields['E'][bank], k.fields['H'][bank], [memory[bank] for memory in k.memory.values()]) for bank in (0, 1)]
+
+    def arrays(self):
+        """The state after the completed steps: E, H, the CPML memory and the spectra."""
+        self._add()
+        k = self.kernel
+        return [*(pair[k.parity] for pair in (*k.fields.values(), *k.memory.values())), *(m.value for spectra in self.spectra for m in spectra.monitors)]
+
+    def resume(self, completed):
+        """Continue from arrays() after `completed` steps."""
+        self.completed = completed
+        for spectra in self.spectra:
+            spectra.since = completed
 
     def plane(self, family, component, axis, index):
         """One component of the current fields on a plane, along the other two axes."""

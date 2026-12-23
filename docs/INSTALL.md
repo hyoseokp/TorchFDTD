@@ -62,8 +62,8 @@ records the actual installed `site-packages` path and CPU result.
 
 The [Install workflow](../.github/workflows/install.yml) repeats the CPU part of
 the clean install, with the workbench server, the doctor and the README
-examples, on Ubuntu, Windows and macOS (Apple silicon) with Python 3.10 and 3.12
-for every pull request and every push to main.
+examples, on Ubuntu and Windows with Python 3.10 and 3.12 for every pull request
+and every push to main. A manual run adds macOS (Apple silicon).
 
 Not supported: Macs with Intel processors. PyTorch publishes no wheel newer than
 2.2.2 for them, and TorchFDTD needs 2.4.

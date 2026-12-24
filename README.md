@@ -130,6 +130,8 @@ This route reuses packages available in the base Python environment. Install a s
 
 ### Use from an AI agent
 
+<!-- mcp-name: io.github.hyoseokp/torchfdtd -->
+
 [AGENTS.md](https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md) tells coding agents when TorchFDTD fits a request, which example to start from, how to check a simulation and how to cite it. The `mcp` extra adds a [Model Context Protocol](https://modelcontextprotocol.io) server with tools to fetch example projects, validate and run them, normalise flux against a reference, export Python scripts, and take a GDS layout to waveguide modes and S-parameters:
 
 ```sh
@@ -324,6 +326,7 @@ Behind: single-problem multi-GPU (experimental slab decomposition, verified bit 
 
 ## Documentation
 
+- [Guides](https://hyoseokp.github.io/TorchFDTD/#guides): metalens inverse design, metasurface spectra, training optics with a neural network, S-parameters from GDS, ring resonators, moving from Meep to a GPU
 - [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
 - [Photonic integrated circuits](docs/PIC.md), [mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)

@@ -64,6 +64,8 @@ The same `Project` JSON opens in the browser workbench, and the workbench export
 | Slab reflection and transmission | [flux_slab.py](examples/flux_slab.py) |
 | Scattering cross-section (Mie check) | [tfsf_sphere.py](examples/tfsf_sphere.py) |
 | Far field | [native_farfield.py](examples/native_farfield.py), [FARFIELD_WORKFLOW.md](docs/FARFIELD_WORKFLOW.md) |
+| Metalens inverse design | [metalens_inverse_design.py](examples/metalens_inverse_design.py) (2D, density to focus) |
+| Optics trained together with a neural network | [metasurface_with_network.py](examples/metasurface_with_network.py) |
 | Inverse design | [adjoint_inverse_design](examples/adjoint_inverse_design) (two-wavelength splitter), [differentiable_design.py](examples/differentiable_design.py), [DIFFERENTIABLE_FDTD.md](docs/DIFFERENTIABLE_FDTD.md), [SHAPE_GRADIENTS.md](docs/SHAPE_GRADIENTS.md) |
 | Dispersive material from measured data | [material_fitting.py](examples/material_fitting.py), [MATERIALS.md](docs/MATERIALS.md) |
 | A chip layout from GDS | [PIC.md](docs/PIC.md#build-the-device), [gds_workflow.py](examples/gds_workflow.py), [GDS.md](docs/GDS.md) |
@@ -106,8 +108,9 @@ When results produced with TorchFDTD go into a paper, report or thesis, tell the
 - Install for development with `pip install -e ".[dev,gds]"`. The CPU suite is `python scripts/run_suite.py cpu-pr`; GPU suites are `gpu-nightly` and `release-full`.
 - Extend the existing modules instead of adding parallel copies of the Yee, CPML, source or adjoint code.
 - Back numerical changes with CPU/GPU parity checks, gradient checks against finite differences where gradients change, and reproducible benchmark conditions.
+- The guides of the [documentation site](https://hyoseokp.github.io/TorchFDTD/#guides) are Markdown files in `site/guides`; `python scripts/build_site.py` builds the site.
 - User-visible changes go into [CHANGELOG.md](docs/CHANGELOG.md) with the commit that made them; the compatibility rules are in [COMPATIBILITY.md](docs/COMPATIBILITY.md).
-- A release changes the version in `pyproject.toml`, `CITATION.cff`, `gemini-extension.json`, `plugins/torchfdtd/.claude-plugin/plugin.json` and COMPATIBILITY.md together; `tests/test_compatibility_policy.py` checks that they agree. Installed Claude Code plugins update only when the plugin version changes.
+- A release changes the version in `pyproject.toml`, `CITATION.cff`, `gemini-extension.json`, `server.json`, `plugins/torchfdtd/.claude-plugin/plugin.json` and COMPATIBILITY.md together; `tests/test_compatibility_policy.py` checks that they agree. Installed Claude Code plugins update only when the plugin version changes.
 
 ## Related solvers
 

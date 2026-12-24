@@ -88,6 +88,11 @@ def test_version_strings_agree_across_pyproject_server_and_document():
     assert f'\nversion: {version}\n' in (ROOT / 'CITATION.cff').read_text(encoding='utf-8')
     for manifest in ('gemini-extension.json', 'plugins/torchfdtd/.claude-plugin/plugin.json'):
         assert json.loads((ROOT / manifest).read_text(encoding='utf-8'))['version'] == version, manifest
+    registry = json.loads((ROOT / 'server.json').read_text(encoding='utf-8'))
+    assert [registry['version'], registry['packages'][0]['version']] == [version, version]
+    # The MCP registry looks for this line in the README on PyPI, and caps the description.
+    assert f"<!-- mcp-name: {registry['name']} -->" in (ROOT / 'README.md').read_text(encoding='utf-8')
+    assert len(registry['description']) <= 100
 
 
 def test_changelog_cites_real_commits_and_carries_the_result_impact_section():

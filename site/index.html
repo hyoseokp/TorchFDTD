@@ -5,6 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TorchFDTD: Open-Source GPU FDTD Simulator for Windows &amp; Linux</title>
 <meta name="description" content="Open-source GPU FDTD for photonics with fused CUDA kernels, PyTorch adjoint gradients and a browser CAD workbench.">
+<link rel="canonical" href="https://hyoseokp.github.io/TorchFDTD/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TorchFDTD: open-source GPU FDTD for photonics">
+<meta property="og:description" content="Open-source GPU FDTD for photonics with fused CUDA kernels, PyTorch adjoint gradients and a browser CAD workbench.">
+<meta property="og:url" content="https://hyoseokp.github.io/TorchFDTD/">
+<meta property="og:image" content="https://hyoseokp.github.io/TorchFDTD/assets/metalens-3d-poster.png">
+<meta name="twitter:card" content="summary_large_image">
+<script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "TorchFDTD", "applicationCategory": "Finite-difference time-domain (FDTD) solver for photonics", "operatingSystem": "Windows, Linux", "description": "Open-source GPU FDTD for photonics with fused CUDA kernels, PyTorch adjoint gradients and a browser CAD workbench.", "url": "https://hyoseokp.github.io/TorchFDTD/", "license": "https://opensource.org/license/mit", "isAccessibleForFree": true, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}, "author": {"@type": "Person", "name": "Hyoseok Park"}, "sameAs": ["https://github.com/hyoseokp/TorchFDTD", "https://pypi.org/project/torchfdtd/", "https://doi.org/10.5281/zenodo.22928834"], "citation": "https://arxiv.org/abs/2609.30039"}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
@@ -116,6 +124,7 @@ footer{padding-block:28px 40px; border-top:1px solid var(--rule); color:var(--mu
   <nav>
     <a href="#speed">Speed</a>
     <a href="#inverse">Inverse design</a>
+    <a href="#guides">Guides</a>
     <a href="#paper">Paper</a>
     <a href="#cite">Cite</a>
     <a href="https://github.com/hyoseokp/TorchFDTD">GitHub</a>
@@ -179,6 +188,14 @@ optimizer.step()</code></pre>
   </div>
 </section>
 
+<section id="guides">
+  <span class="label">Guides</span>
+  <h2>Start from the question you have.</h2>
+  <ul class="feat">
+<!-- guides -->
+  </ul>
+</section>
+
 <section id="paper">
   <span class="label">Paper designs</span>
   <h2>Freeform metasurfaces at full aperture.</h2>
@@ -232,12 +249,14 @@ optimizer.step()</code></pre>
   <h2>Using TorchFDTD in published work</h2>
   <div class="cite">
 <pre id="bib"><code>@misc{park2026torchfdtd,
-  author        = {Park, Hyoseok},
-  title         = {{TorchFDTD}: {GPU}-accelerated finite-difference time-domain simulation with discrete adjoints and host-streamed execution for photonic inverse design},
+  author        = {Park, Hyoseok and Park, Yeonsang},
+  title         = {Inverse design of large-scale freeform meta-optics by breaking the memory wall of full-wave simulation},
   year          = {2026},
   eprint        = {2609.30039},
   archivePrefix = {arXiv},
-  primaryClass  = {physics.optics}
+  primaryClass  = {physics.optics},
+  doi           = {10.48550/arXiv.2609.30039},
+  url           = {https://arxiv.org/abs/2609.30039}
 }</code></pre>
     <button type="button" id="copy-bib">Copy</button>
   </div>

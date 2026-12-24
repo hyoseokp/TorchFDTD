@@ -7,6 +7,12 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- `DifferentiableSimulation(..., gradient="spectral")` with `SpectralAdjointOptions` computes permittivity gradients of 3D frequency planes from two CUDA runs of up to four steps per launch ([SPECTRAL_ADJOINT.md](SPECTRAL_ADJOINT.md)). On a GH200 one gradient of a metalens tile of 730 × 730 × 125 cells with nine wavelengths takes 2.9 s instead of 9.9 s with the recorded adjoint. The gradient assumes that the fields decay within the run and is zero outside `design_cells`. The feature is experimental, and the default gradient is unchanged (7ea8283).
+
 ## 1.10.0 (2026-12-24)
 
 ### Added

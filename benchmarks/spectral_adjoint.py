@@ -73,9 +73,9 @@ def main():
         if mode == 'spectral':
             row.update(forward_residual=report['forward_residual'], sample_every=report['sample_every'], steps_per_launch=report['steps_per_launch'])
         if reference is None:
-            reference = gradient.cpu()
+            reference = gradient.cpu().double()
         else:
-            g = gradient.cpu()
+            g = gradient.cpu().double()                       # sums of 10^7 products lose digits in FP32
             row.update(cosine=float((g*reference).sum()/(g.norm()*reference.norm())), relative_l2=float((g-reference).norm()/reference.norm()))
         record['modes'][mode] = row
         print(mode, {k: round(v, 5) if isinstance(v, float) else v for k, v in row.items() if k != 'samples'}, flush=True)

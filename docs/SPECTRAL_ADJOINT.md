@@ -39,8 +39,8 @@ runs have decayed.
 
 In the tests with decayed fields the gradient agrees with the checkpointed adjoint to better than 0.2%, and in FP64 with finite
 differences to 0.2%. Runs that end earlier have a larger error. On a periodic metalens tile of 20 nm cells with nine wavelengths from 420
-to 670 nm and 1200 steps, at whose end 11 to 16% of the peak field is left, the gradient differs by 3 to 6% (L2 norm) from that of the
-truncated sums, with a cosine of 0.9998 or more.
+to 670 nm the gradient differs by 3 to 6% (L2 norm) from that of the truncated sums after 1200 steps, at whose end 11 to 16% of the peak
+field is left, and by 0.5 to 1% after 9600 steps.
 
 `report["forward_residual"]` and `report["last_backward"]["residual"]` give the largest field in the design cells in the last
 samples over its peak. Above 20% a warning is issued. More steps reduce the error, `adjoint_steps` sets those of the backward run.
@@ -68,22 +68,29 @@ not apply: pass the whole permittivity and choose the design box.
 
 ## Speed
 
-One gradient of a periodic metalens tile on a GH200, FP32, 1200 steps, nine wavelengths, forward and backward together:
+One gradient of a periodic metalens tile on a GH200, FP32, nine wavelengths, forward and backward together. Both take a time
+proportional to the steps, and the memory of the spectral adjoint does not depend on them.
 
-| Cells | Recorded adjoint | Spectral adjoint | Ratio | Cosine | L2 difference |
-|---|---:|---:|---:|---:|---:|
-| 730 × 730 × 125 | 9.9 s, 16.9 GiB | 2.9 s, 12.3 GiB | 3.4 | 0.9999 | 3.6% |
-| 1130 × 1130 × 125 | 40.3 s, 18.4 GiB (trace in host memory) | 6.2 s, 29.4 GiB | 6.5 | 0.9998 | 5.7% |
+| Cells | Steps | Reference | Spectral adjoint | Field left | Cosine | L2 difference |
+|---|---:|---:|---:|---:|---:|---:|
+| 730 × 730 × 125 | 1200 | 7.8 s, 16.9 GiB | 2.2 s, 12.3 GiB | 11% | 0.9994 | 3.6% |
+| 730 × 730 × 125 | 2400 | 15.5 s, 26.4 GiB | 3.9 s, 12.3 GiB | 3.8% | 0.9997 | 2.6% |
+| 730 × 730 × 125 | 4800 | 54 s, 7.9 GiB, host trace | 7.4 s, 12.3 GiB | 1.8% | 0.9999 | 1.7% |
+| 580 × 580 × 125 | 9600 | 61 s, 5.1 GiB, host trace | 9.2 s, 7.7 GiB | 0.4% | 0.99999 | 0.5% |
+| 1130 × 1130 × 125 | 1200 | 33 s, 18.4 GiB, host trace | 6.4 s, 29.4 GiB | 13% | 0.9984 | 5.7% |
+| 1130 × 1130 × 125 | 4800 | 346 s, 40.2 GiB, checkpointed | 17.8 s, 29.4 GiB | 1.9% | 0.9996 | 2.8% |
+| 1130 × 1130 × 125 | 9600 | 752 s, 40.2 GiB, checkpointed | 37.6 s, 29.4 GiB | 0.4% | 0.99995 | 1.0% |
 
-The two ratios are not comparable: the second recorded run kept its trace in host memory, because its trace did not fit the
-memory limit of the shared GPU. With the trace in host memory the recorded adjoint of the smaller tile took 14.4 s and 7.9 GiB.
+The reference is the recorded adjoint. Its trace grows with the steps: rows with "host trace" kept it in host memory, which is
+slower. For the longest runs of the large tile the trace fitted neither, and the reference is the adjoint with six checkpoints.
+Only the first two rows compare with the recorded adjoint at its full speed. The field left is that of the forward run.
 
 The loss is that of a lens. The recorded adjoint is `ReversibleCPMLOptions` with split updates, the faster of its settings here.
-Times are medians of two or three gradients after a first one, which compiles the kernels. Memory is the peak of the PyTorch allocator with
+Times are of one gradient or medians of two, after a first one that compiles the kernels, except for the checkpointed ones. Memory is the peak of the PyTorch allocator with
 the tensors of the caller. The GPU ran jobs of other users at the same time, so the times scatter.
 
 ```sh
 python -m benchmarks.spectral_adjoint --core 11 --modes split all spectral --output spectral.json
 ```
 
-`--core 19 --trace cpu` gives the second row. The tests are in `tests/test_spectral_adjoint.py`.
+`--core 8` and `--core 19` give the other tiles, `--steps` the length and `--trace cpu` the trace in host memory. The tests are in `tests/test_spectral_adjoint.py`.

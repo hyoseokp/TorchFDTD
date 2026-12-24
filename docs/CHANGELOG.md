@@ -7,6 +7,14 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- The documentation site has [guides](https://hyoseokp.github.io/TorchFDTD/#guides) that start from a question, such as metalens inverse design on a GPU, the spectrum of a periodic metasurface or a slow Meep run, each also as Markdown for agents (fc735ed).
+- `examples/metalens_inverse_design.py` optimizes a 2D silicon metalens and checks the binary lens on half the mesh. `examples/metasurface_with_network.py` trains a metasurface and a neural network with one loss (fc735ed).
+- `server.json` describes the MCP server for the MCP registry, where releases list it from the next one on (fc735ed).
+
 ## 1.10.0 (2026-12-24)
 
 ### Added

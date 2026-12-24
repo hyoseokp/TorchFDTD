@@ -885,12 +885,14 @@ def _check_adjoint_axes(operator, dispersion, execution, gradient):
         ("operator", operator, ("yee", "corrected", "hodge")),
         ("dispersion", dispersion, ("none", "ade", "lorentz")),
         ("execution", execution, ("resident", "streamed", "tiled")),
-        ("gradient", gradient, ("checkpoint", "reverse", "graph")),
+        ("gradient", gradient, ("checkpoint", "reverse", "graph", "spectral")),
     ):
         if value not in choices:
             raise ValueError(f"Unknown {name} {value!r}. Choose from {choices}.")
     if dispersion == "lorentz" and operator != "hodge":
         raise ValueError("Spatial Lorentz weights require the hodge operator.")
+    if operator != "yee" and gradient == "spectral":
+        raise ValueError("Spectral gradients require the Yee operator.")
     if operator != "yee" and execution != "resident":
         raise ValueError("Nonlocal derivatives require resident execution.")
     if execution == "tiled" and dispersion != "none":

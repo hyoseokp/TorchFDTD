@@ -147,9 +147,11 @@ class YeePass:
     sources: {'E': [...], 'H': [...]} of (component, box, values per step)
     points:  [(family, component, cell)], recorded into traces[step, point]
     boxes:   [PlaneSpectra], whose cells are recorded on the steps that they sample, each into its own ring
+    feeds:   [(family, component, box)], boxes of cells that each take a value of their own per step, added like a source.
+             launch(shift=n) reads rows n .. n+T-1 of `feed`, which has `feed_steps` rows; with shift < 0 nothing is added.
     polarizations: the places in POLARIZATIONS of those that a 2D grid advances, None for both. The others have to be zero.
     """
-    def __init__(self, grid, steps, *, sources=None, points=(), boxes=(), chunk=None, threads=None, interior=None,
+    def __init__(self, grid, steps, *, sources=None, points=(), boxes=(), feeds=(), feed_steps=0, chunk=None, threads=None, interior=None,
                  frame=None, narrow=None, pace=None, shared=None, polarizations=None):
         import cupy
         flat = grid.E.shape[2] == 1
@@ -172,7 +174,7 @@ class YeePass:
         self.cells = nx*self.strips*self.step                 # of a component, with the padding cells
         self.wide = 3*self.cells >= 2**31                     # the place of a value in the fields needs 64 bits, that in a strip 32
         self.sources = sources or {'E': [], 'H': []}
-        self.points, self.boxes = list(points), list(boxes)
+        self.points, self.boxes, self.feeds, self.feed_steps = list(points), list(boxes), list(feeds), feed_steps
         self.asked = bool(self.points), sum(len(spectra.stacks) for spectra in self.boxes), len(self.boxes)
         if len(self.sources['E'])+len(self.sources['H']) > EVENTS or len(self.points) > EVENTS:
             raise Unsupported(f'more than {EVENTS} source terms or {EVENTS} recorded points')
@@ -467,6 +469,12 @@ class YeePass:
         for family in 'EH':
             self.tables[f'point{family}'] = [[*(cell[axis] for axis in order), component, k]
                                             for k, (fam, component, cell) in enumerate(self.points) if fam == family]
+        self.feed_stride = 0                                  # a row of `feed` holds box after box as [x][slow][fast]
+        for family in 'EH':
+            self.tables[f'feed{family}'] = []
+        for family, component, box in self.feeds:
+            self.tables[f'feed{family}'].append([*(edge for axis in order for edge in box[axis]), component, self.feed_stride])
+            self.feed_stride += math.prod(end-first for first, end in box)
 
     def _events(self, counter, traces):
         """What the sources drive and what is recorded for the points and planes."""
@@ -484,6 +492,9 @@ class YeePass:
         for j, spectra in enumerate(self.boxes):
             spectra.ring = self._zeros(spectra.slots, spectra.stride)
             self._argument(f'ring{j}', spectra.ring, write=True)
+        if self.feeds:
+            self.feed = self._zeros(self.feed_steps, self.feed_stride)
+            self._argument('feed', self.feed)
 
     def _source(self):
         g = self.grid
@@ -529,7 +540,7 @@ class YeePass:
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
     NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'wide', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
-             'loss', 'palette', 'two', 'early', 'sets', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'asked')
+             'loss', 'palette', 'two', 'early', 'sets', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'asked', 'feed_stride')
 
     def __hash__(self):
         return hash(repr(self))
@@ -843,6 +854,10 @@ class _RegionSource:
             group = k.groups[j]
             sampled = 'n < steps'+(f' && (step0+n) % {group.every} == 0')*(group.every > 1)
             common.append(f'{self.slot(j, "n")} = {sampled} ? ring{j}+(long long)((unsigned int)(step0+n)/{group.every}u & {group.slots-1}u)*{group.stride} : 0;')
+        for family in 'EH':
+            for row in self.fed(family):
+                x, slow, fast = row[:2], row[2:4], row[4:6]
+                tests.setdefault((*x, False), []).append(f'(shift >= 0 && s >= {slow[0]} && s < {slow[1]} && f0+{W} > {fast[0]} && f0 < {fast[1]})')
         if len(tests) > 32:
             tests = {(0, k.shape[0], False): sum(tests.values(), [])}
         self.ranges = list(tests)
@@ -871,8 +886,14 @@ class _RegionSource:
         first, end, table = held
         return f'((unsigned int)({at}-{first}) < {end-first}u ? {at}-{first} : -1)' if table is None else f'places[{table}+{at}]'
 
-    def inject(self, family, name, level, x, edge):
-        """(values, additions) of the sources at a level on plane x. x + (-0) is x bit for bit."""
+    def fed(self, family):
+        """The rows of the table of feeds that these tiles hold cells of."""
+        k = self.k
+        return [row for row in k.tables[f'feed{family}'] if row[6] in getattr(self.fields, family)
+                and self.near(k.slow, *row[2:4]) and self.near(k.fast, *row[4:6])]
+
+    def inject(self, family, name, level, x, edge, partial):
+        """(values, additions) of the sources and feeds at a level on plane x. x + (-0) is x bit for bit."""
         values, out, value = [], [], 0
         for n, channel in enumerate(self.channels):
             if channel.family == family:
@@ -885,6 +906,10 @@ class _RegionSource:
                 values.append(f'const {self.real} w{n} = {self.value(f"{value}+(int)(drive{n} >> {shift} & {2**bits-1}u)", level-1)};')
                 out += [f'{name}{lane}_{channel.component} += w{n};' for lane in channel.lanes]
             value += 1+len(channel.drives)
+        for x0, x1, s0, s1, f0, f1, component, start in self.fed(family):
+            out += [f'if ({"on && "*partial}shift >= 0 && {x} >= {x0} && {x} < {x1} && s >= {s0} && s < {s1}) {{',
+                    f'const {self.real}* const from = feed+(long long)(shift+{level-1})*{self.k.feed_stride}+{start}+(({x}-{x0})*{s1-s0}+s-{s0})*{f1-f0};',
+                    *(f'if (f0+{lane} >= {f0} && f0+{lane} < {f1}) {name}{lane}_{component} += from[f0+{lane-f0}];' for lane in self.lanes), '}']
         return values, out
 
     def record(self, partial):
@@ -1129,7 +1154,7 @@ class _RegionSource:
             out.append(f'{{ const int p = p{t}, q = p-1, xp = {wrap("p")}, xq = {wrap("q")};')
             if partial:
                 out.append(f'const bool on = {t} <= steps;')
-            drives, driven = zip(*(self.inject(family, f'{name}n{t}', t, x, edge) for family, name, x in (('E', 'e', 'xp'), ('H', 'h', 'xq')))) if events else ((), ([], []))
+            drives, driven = zip(*(self.inject(family, f'{name}n{t}', t, x, edge, partial) for family, name, x in (('E', 'e', 'xp'), ('H', 'h', 'xq')))) if events else ((), ([], []))
             out += sum(drives, [])
             if 0 in axes:
                 out += [f'const {real} cx{t}{j} = coefficient0[6*rx{t}+{j}];' for j in self.coefficient_set(0)]

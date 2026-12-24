@@ -5,6 +5,8 @@ collocated E/H spectra, signed Poynting quadrature and matched-reference power
 ratios. It uses the bounded online spectral adjoint and supports resident,
 streamed DRAM and streamed file-backed execution. It is a Python API. UI
 inverse-design integration and the CR reconstruction objective remain pending.
+[SPECTRAL_ADJOINT.md](SPECTRAL_ADJOINT.md) describes a faster gradient for fields that
+decay within the run.
 
 ```python
 import torch

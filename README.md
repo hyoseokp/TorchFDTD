@@ -4,9 +4,9 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22928834.svg)](https://doi.org/10.5281/zenodo.22928834)
 [![PyPI](https://img.shields.io/pypi/v/torchfdtd.svg)](https://pypi.org/project/torchfdtd/)
 
-https://github.com/user-attachments/assets/021d317c-bd63-4019-8391-9211d9be4166
+[![A silicon wavelength splitter takes shape during inverse design, routes two pulses, and a metalens focuses a third, all computed with 3D TorchFDTD](docs/assets/torchfdtd-film.webp)](docs/assets/torchfdtd-film.mp4)
 
-*Also on YouTube: [TorchFDTD Explained: GPU-Accelerated FDTD for Inverse Design](https://www.youtube.com/watch?v=l9mPIDTsBns).*
+*Inverse design of a silicon wavelength splitter, pulses at 1.31 and 1.55 µm through it, and a pulse through a 448-pillar metalens. Every light field is a full 3D TorchFDTD solution. [Full-resolution video](docs/assets/torchfdtd-film.mp4) · [Model and reproduction](docs/assets/torchfdtd-film.md) · [How TorchFDTD works, on YouTube](https://www.youtube.com/watch?v=l9mPIDTsBns).*
 
 Open-source GPU FDTD for photonics, with PyTorch gradients and a browser workbench. MIT licensed.
 

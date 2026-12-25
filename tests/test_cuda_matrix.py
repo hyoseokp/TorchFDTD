@@ -90,12 +90,11 @@ def compare_forward(got, ref, precision):
 def test_forward_cell(kernel, graph, monitor, precision, fields, stream, references):
     gpu()
     p = tiny(precision, 'cuda', fields, kernel, monitor)
-    unsupported = fields == 'complex' and (kernel == 'fused' or monitor == 'fused')
+    unsupported = fields == 'complex' and monitor == 'fused'
     with stream_context(stream):
         if unsupported:
-            # Fused kernels and fused plane DFT are real-field paths; Bloch fields must be refused by name.
-            expected = 'The fused CUDA kernel currently supports real fields' if kernel == 'fused' else 'Fused frequency monitors require real CUDA fields'
-            with pytest.raises(ValueError, match=expected):
+            # The fused plane DFT of the per-step kernels is a real-field path; Bloch fields must be refused by name.
+            with pytest.raises(ValueError, match='Fused frequency monitors require real CUDA fields'):
                 Simulation(p).run(cuda_graph=graph)
             return
         got = Simulation(p).run(cuda_graph=graph)

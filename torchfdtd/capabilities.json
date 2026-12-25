@@ -133,8 +133,8 @@
  "recipe": "* Region 2.4 x 2.4 um transverse and 2.4 um along the propagation axis d\n  (z in 3D, y in 2D), mesh 0.1 um, 3 PML cells, 12 steps, Yee material\n  sampling, staircase interfaces. ``graded`` refines the mesh around the\n  structure (mesh_max 0.2 um, 6 points per wavelength); ``explicit`` freezes\n  those graded nodes as fixed coordinates.\n* The material sits in one block of 0.45 x 0.45 x 0.45 um at the centre; mode\n  scenes (mode source or mode-port monitor) stretch it into a straight guide\n  along d instead.\n  ``dielectric`` is a constant index 2; ``dispersive_ade`` a two-pole\n  Drude/Lorentz multipole material; ``anisotropic_tensor`` a symmetric tensor\n  material; ``tensor_ade`` the same tensor material whose Lorentz pole is\n  passed to the tensor-ADE API as explicit pole tensors; ``pec`` an ideal\n  conductor material, which the schema does not offer.\n* The boundary kind applies to every active face. Directional scenes (sheet,\n  one-way, TFSF, mode and tiled-sheet sources, plane, mode-port and\n  radiation-box monitors, tiled execution) carry CPML on the two d faces and\n  the boundary kind on the transverse faces. CPML faces use alpha = 0 so that the PMC\n  endpoint profile contract can accept them. Bloch faces carry a phase of\n  0.3 rad on their axis.\n* Sources are Gaussian, 1 um carrier, two cycles. ``point`` is an Ez point\n  source; ``sheet`` a soft plane through the interior; ``plane_oneway`` a\n  one-way plane over the whole transverse cell; ``tfsf`` a 0.8 um box;\n  ``mode`` the soft plane template of a fixed-eigenmode launch;\n  ``tiled_sheet`` a soft plane extended through the lateral PML.\n* Monitors: ``point`` one Ez probe; ``plane_dft`` one d-normal frequency plane\n  over the transverse interior (one cell short of PEC/PMC walls);\n  ``mode_port`` two opposing fixed mode ports (no project monitors);\n  ``radiation_box`` six frequency planes on a closed 0.8 um box, projected\n  to the far field after the run.\n* ``precision`` is Region.precision; ``cpu`` is backend cpu, ``cuda_torch`` is\n  backend cuda with the Torch kernels, ``cuda_fused`` backend cuda with the\n  fused CuPy kernels.",
  "summary": {
   "total": 211680,
-  "admitted": 11906,
-  "rejected": 199774,
+  "admitted": 11978,
+  "rejected": 199702,
   "rules": 86,
   "lanes": 25,
   "unused": []
@@ -1239,7 +1239,7 @@
    "note": ""
   },
   {
-   "name": "forward_fused_complex",
+   "name": "forward_fused_bloch_ade",
    "when": {
     "backend": [
      "cuda_fused"
@@ -1248,20 +1248,20 @@
      "bloch"
     ],
     "material": [
-     "dielectric",
-     "dispersive_ade",
-     "pec"
+     "dispersive_ade"
     ]
    },
    "stage": "entry",
-   "code_path": "torchfdtd/solver.py::Simulation._run",
-   "message": "The fused CUDA kernel currently supports real fields. Select cuda_kernel=\"torch\" for Bloch fields.",
-   "format": {},
+   "code_path": "torchfdtd/cuda_kernels.py::resolve_bloch_kernel",
+   "message": "The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel=\"auto\" or \"torch\".",
+   "format": {
+    "reason": "dispersive materials"
+   },
    "exception": "ValueError",
    "executions": [
     "forward"
    ],
-   "note": "Refused before the grid is allocated; FusedYeeCUDA repeats the refusal. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice."
+   "note": "Refused before the grid is allocated, as are subpixel interfaces and absorber faces with Bloch fields. cuda_kernel=\"auto\" takes the Torch kernels for them. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice."
   },
   {
    "name": "differentiable_tfsf",
@@ -2553,11 +2553,11 @@
   "dimension|mesh": {
    "2d|uniform": {
     "status": "admitted",
-    "admitted": 1736,
+    "admitted": 1748,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 384,
+     "forward.grid": 396,
      "tensor_batch": 224,
      "streamed.point": 192,
      "streamed.planes": 192
@@ -2571,11 +2571,11 @@
    },
    "2d|graded": {
     "status": "admitted",
-    "admitted": 1724,
+    "admitted": 1736,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 384,
+     "forward.grid": 396,
      "tensor_batch": 224,
      "streamed.point": 192,
      "streamed.planes": 192
@@ -2589,11 +2589,11 @@
    },
    "2d|explicit": {
     "status": "admitted",
-    "admitted": 1724,
+    "admitted": 1736,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 384,
+     "forward.grid": 396,
      "tensor_batch": 224,
      "streamed.point": 192,
      "streamed.planes": 192
@@ -2607,11 +2607,11 @@
    },
    "3d|uniform": {
     "status": "admitted",
-    "admitted": 2424,
+    "admitted": 2436,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 348,
+     "forward.grid": 360,
      "streamed.planes": 336,
      "streamed.dispersive_planes": 312,
      "tensor_batch": 232
@@ -2625,11 +2625,11 @@
    },
    "3d|graded": {
     "status": "admitted",
-    "admitted": 2146,
+    "admitted": 2158,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "streamed.planes": 336,
      "streamed.dispersive_planes": 312,
      "tensor_batch": 224
@@ -2643,11 +2643,11 @@
    },
    "3d|explicit": {
     "status": "admitted",
-    "admitted": 2152,
+    "admitted": 2164,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "streamed.planes": 336,
      "streamed.dispersive_planes": 312,
      "tensor_batch": 224
@@ -2663,11 +2663,11 @@
   "dimension|material": {
    "2d|dielectric": {
     "status": "admitted",
-    "admitted": 2646,
+    "admitted": 2682,
     "total": 21168,
     "reason": null,
     "lanes": {
-     "forward.grid": 576,
+     "forward.grid": 612,
      "streamed.point": 576,
      "streamed.planes": 576,
      "tensor_batch": 336
@@ -2736,13 +2736,13 @@
    },
    "3d|dielectric": {
     "status": "admitted",
-    "admitted": 3493,
+    "admitted": 3529,
     "total": 21168,
     "reason": null,
     "lanes": {
      "streamed.planes": 1008,
      "streamed.point": 648,
-     "forward.grid": 510,
+     "forward.grid": 546,
      "checkpointed.planes": 504
     },
     "rules": {
@@ -2855,11 +2855,11 @@
    },
    "2d|bloch": {
     "status": "admitted",
-    "admitted": 792,
+    "admitted": 828,
     "total": 15120,
     "reason": null,
     "lanes": {
-     "forward.grid": 144,
+     "forward.grid": 180,
      "streamed.point": 108,
      "streamed.planes": 108,
      "streamed.dispersive": 108
@@ -2971,13 +2971,13 @@
    },
    "3d|bloch": {
     "status": "admitted",
-    "admitted": 1156,
+    "admitted": 1192,
     "total": 15120,
     "reason": null,
     "lanes": {
      "streamed.planes": 216,
      "streamed.dispersive_planes": 216,
-     "forward.grid": 144,
+     "forward.grid": 180,
      "streamed.point": 108
     },
     "rules": {
@@ -3063,11 +3063,11 @@
   "dimension|source": {
    "2d|point": {
     "status": "admitted",
-    "admitted": 1608,
+    "admitted": 1620,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 192,
      "streamed.point": 180,
      "streamed.planes": 180
@@ -3081,11 +3081,11 @@
    },
    "2d|sheet": {
     "status": "admitted",
-    "admitted": 1608,
+    "admitted": 1620,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 192,
      "streamed.point": 180,
      "streamed.planes": 180
@@ -3146,11 +3146,11 @@
    },
    "2d|tiled_sheet": {
     "status": "admitted",
-    "admitted": 1620,
+    "admitted": 1632,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 192,
      "streamed.point": 180,
      "streamed.planes": 180
@@ -3164,13 +3164,13 @@
    },
    "3d|point": {
     "status": "admitted",
-    "admitted": 2492,
+    "admitted": 2504,
     "total": 17640,
     "reason": null,
     "lanes": {
+     "forward.grid": 360,
      "streamed.planes": 360,
      "streamed.dispersive_planes": 360,
-     "forward.grid": 348,
      "streamed.point": 252
     },
     "rules": {
@@ -3182,13 +3182,13 @@
    },
    "3d|sheet": {
     "status": "admitted",
-    "admitted": 2433,
+    "admitted": 2445,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.planes": 360,
      "streamed.dispersive_planes": 360,
-     "forward.grid": 336,
+     "forward.grid": 348,
      "streamed.point": 252
     },
     "rules": {
@@ -3252,13 +3252,13 @@
    },
    "3d|tiled_sheet": {
     "status": "admitted",
-    "admitted": 1317,
+    "admitted": 1329,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.planes": 216,
      "streamed.dispersive_planes": 216,
-     "forward.grid": 192,
+     "forward.grid": 204,
      "streamed.point": 108
     },
     "rules": {
@@ -3272,11 +3272,11 @@
   "dimension|monitor": {
    "2d|point": {
     "status": "admitted",
-    "admitted": 2586,
+    "admitted": 2604,
     "total": 26460,
     "reason": null,
     "lanes": {
-     "forward.grid": 576,
+     "forward.grid": 594,
      "streamed.point": 576,
      "streamed.dispersive": 540,
      "tensor_batch": 336
@@ -3290,11 +3290,11 @@
    },
    "2d|plane_dft": {
     "status": "admitted",
-    "admitted": 2598,
+    "admitted": 2616,
     "total": 26460,
     "reason": null,
     "lanes": {
-     "forward.grid": 576,
+     "forward.grid": 594,
      "streamed.planes": 576,
      "streamed.dispersive_planes": 540,
      "tensor_batch": 336
@@ -3334,13 +3334,13 @@
    },
    "3d|point": {
     "status": "admitted",
-    "admitted": 2814,
+    "admitted": 2832,
     "total": 26460,
     "reason": null,
     "lanes": {
      "streamed.point": 648,
      "streamed.dispersive": 612,
-     "forward.grid": 504,
+     "forward.grid": 522,
      "tensor_batch": 384
     },
     "rules": {
@@ -3352,11 +3352,11 @@
    },
    "3d|plane_dft": {
     "status": "admitted",
-    "admitted": 2325,
+    "admitted": 2343,
     "total": 26460,
     "reason": null,
     "lanes": {
-     "forward.grid": 504,
+     "forward.grid": 522,
      "streamed.planes": 504,
      "streamed.dispersive_planes": 468,
      "tensor_batch": 288
@@ -3406,11 +3406,11 @@
   "dimension|execution": {
    "2d|forward": {
     "status": "admitted",
-    "admitted": 1152,
+    "admitted": 1188,
     "total": 15120,
     "reason": null,
     "lanes": {
-     "forward.grid": 1152
+     "forward.grid": 1188
     },
     "rules": {
      "tensor_project_2d": 6048,
@@ -3518,11 +3518,11 @@
    },
    "3d|forward": {
     "status": "admitted",
-    "admitted": 1089,
+    "admitted": 1125,
     "total": 15120,
     "reason": null,
     "lanes": {
-     "forward.grid": 1020,
+     "forward.grid": 1056,
      "forward.mode_network": 27,
      "forward.modal_planes": 15,
      "forward.endpoint": 12
@@ -3639,11 +3639,11 @@
   "dimension|precision": {
    "2d|float32": {
     "status": "admitted",
-    "admitted": 2592,
+    "admitted": 2610,
     "total": 52920,
     "reason": null,
     "lanes": {
-     "forward.grid": 576,
+     "forward.grid": 594,
      "tensor_batch": 336,
      "streamed.point": 288,
      "streamed.planes": 288
@@ -3657,11 +3657,11 @@
    },
    "2d|float64": {
     "status": "admitted",
-    "admitted": 2592,
+    "admitted": 2610,
     "total": 52920,
     "reason": null,
     "lanes": {
-     "forward.grid": 576,
+     "forward.grid": 594,
      "tensor_batch": 336,
      "streamed.point": 288,
      "streamed.planes": 288
@@ -3675,11 +3675,11 @@
    },
    "3d|float32": {
     "status": "admitted",
-    "admitted": 3445,
+    "admitted": 3463,
     "total": 52920,
     "reason": null,
     "lanes": {
-     "forward.grid": 510,
+     "forward.grid": 528,
      "streamed.planes": 504,
      "streamed.dispersive_planes": 468,
      "tensor_batch": 340
@@ -3693,11 +3693,11 @@
    },
    "3d|float64": {
     "status": "admitted",
-    "admitted": 3277,
+    "admitted": 3295,
     "total": 52920,
     "reason": null,
     "lanes": {
-     "forward.grid": 510,
+     "forward.grid": 528,
      "streamed.planes": 504,
      "streamed.dispersive_planes": 468,
      "tensor_batch": 340
@@ -3749,11 +3749,11 @@
    },
    "2d|cuda_fused": {
     "status": "admitted",
-    "admitted": 1792,
+    "admitted": 1828,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 372,
      "tensor_batch": 336,
      "streamed.point": 192,
      "streamed.planes": 192
@@ -3803,14 +3803,14 @@
    },
    "3d|cuda_fused": {
     "status": "admitted",
-    "admitted": 2270,
+    "admitted": 2306,
     "total": 35280,
     "reason": null,
     "lanes": {
      "tensor_batch": 340,
      "streamed.planes": 336,
-     "streamed.dispersive_planes": 312,
-     "forward.grid": 292
+     "forward.grid": 328,
+     "streamed.dispersive_planes": 312
     },
     "rules": {
      "material_pec_schema": 5922,
@@ -3823,13 +3823,13 @@
   "mesh|material": {
    "uniform|dielectric": {
     "status": "admitted",
-    "admitted": 2173,
+    "admitted": 2197,
     "total": 14112,
     "reason": null,
     "lanes": {
      "streamed.planes": 528,
      "streamed.point": 408,
-     "forward.grid": 366,
+     "forward.grid": 390,
      "checkpointed.planes": 264
     },
     "rules": {
@@ -3904,13 +3904,13 @@
    },
    "graded|dielectric": {
     "status": "admitted",
-    "admitted": 1980,
+    "admitted": 2004,
     "total": 14112,
     "reason": null,
     "lanes": {
      "streamed.planes": 528,
      "streamed.point": 408,
-     "forward.grid": 360,
+     "forward.grid": 384,
      "checkpointed.planes": 264
     },
     "rules": {
@@ -3978,13 +3978,13 @@
    },
    "explicit|dielectric": {
     "status": "admitted",
-    "admitted": 1986,
+    "admitted": 2010,
     "total": 14112,
     "reason": null,
     "lanes": {
      "streamed.planes": 528,
      "streamed.point": 408,
-     "forward.grid": 360,
+     "forward.grid": 384,
      "checkpointed.planes": 264
     },
     "rules": {
@@ -4090,13 +4090,13 @@
    },
    "uniform|bloch": {
     "status": "admitted",
-    "admitted": 676,
+    "admitted": 700,
     "total": 10080,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -4216,13 +4216,13 @@
    },
    "graded|bloch": {
     "status": "admitted",
-    "admitted": 636,
+    "admitted": 660,
     "total": 10080,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -4342,13 +4342,13 @@
    },
    "explicit|bloch": {
     "status": "admitted",
-    "admitted": 636,
+    "admitted": 660,
     "total": 10080,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -4434,11 +4434,11 @@
   "mesh|source": {
    "uniform|point": {
     "status": "admitted",
-    "admitted": 1430,
+    "admitted": 1438,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 236,
+     "forward.grid": 244,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "tensor_batch": 152
@@ -4452,11 +4452,11 @@
    },
    "uniform|sheet": {
     "status": "admitted",
-    "admitted": 1377,
+    "admitted": 1385,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 224,
+     "forward.grid": 232,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "streamed.point": 144
@@ -4522,11 +4522,11 @@
    },
    "uniform|tiled_sheet": {
     "status": "admitted",
-    "admitted": 1025,
+    "admitted": 1033,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 176,
+     "forward.grid": 184,
      "streamed.planes": 132,
      "streamed.dispersive_planes": 132,
      "streamed.point": 96
@@ -4540,11 +4540,11 @@
    },
    "graded|point": {
     "status": "admitted",
-    "admitted": 1332,
+    "admitted": 1340,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 224,
+     "forward.grid": 232,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "streamed.point": 144
@@ -4558,11 +4558,11 @@
    },
    "graded|sheet": {
     "status": "admitted",
-    "admitted": 1332,
+    "admitted": 1340,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 224,
+     "forward.grid": 232,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "streamed.point": 144
@@ -4623,11 +4623,11 @@
    },
    "graded|tiled_sheet": {
     "status": "admitted",
-    "admitted": 956,
+    "admitted": 964,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 176,
+     "forward.grid": 184,
      "streamed.planes": 132,
      "streamed.dispersive_planes": 132,
      "streamed.point": 96
@@ -4641,11 +4641,11 @@
    },
    "explicit|point": {
     "status": "admitted",
-    "admitted": 1338,
+    "admitted": 1346,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 224,
+     "forward.grid": 232,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "streamed.point": 144
@@ -4659,11 +4659,11 @@
    },
    "explicit|sheet": {
     "status": "admitted",
-    "admitted": 1332,
+    "admitted": 1340,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 224,
+     "forward.grid": 232,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180,
      "streamed.point": 144
@@ -4724,11 +4724,11 @@
    },
    "explicit|tiled_sheet": {
     "status": "admitted",
-    "admitted": 956,
+    "admitted": 964,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 176,
+     "forward.grid": 184,
      "streamed.planes": 132,
      "streamed.dispersive_planes": 132,
      "streamed.point": 96
@@ -4744,13 +4744,13 @@
   "mesh|monitor": {
    "uniform|point": {
     "status": "admitted",
-    "admitted": 1850,
+    "admitted": 1862,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.point": 408,
      "streamed.dispersive": 384,
-     "forward.grid": 360,
+     "forward.grid": 372,
      "tensor_batch": 240
     },
     "rules": {
@@ -4762,11 +4762,11 @@
    },
    "uniform|plane_dft": {
     "status": "admitted",
-    "admitted": 1699,
+    "admitted": 1711,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 360,
      "streamed.dispersive_planes": 336,
      "tensor_batch": 208
@@ -4814,13 +4814,13 @@
    },
    "graded|point": {
     "status": "admitted",
-    "admitted": 1772,
+    "admitted": 1784,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.point": 408,
      "streamed.dispersive": 384,
-     "forward.grid": 360,
+     "forward.grid": 372,
      "tensor_batch": 240
     },
     "rules": {
@@ -4832,11 +4832,11 @@
    },
    "graded|plane_dft": {
     "status": "admitted",
-    "admitted": 1612,
+    "admitted": 1624,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 360,
      "streamed.dispersive_planes": 336,
      "tensor_batch": 208
@@ -4881,13 +4881,13 @@
    },
    "explicit|point": {
     "status": "admitted",
-    "admitted": 1778,
+    "admitted": 1790,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.point": 408,
      "streamed.dispersive": 384,
-     "forward.grid": 360,
+     "forward.grid": 372,
      "tensor_batch": 240
     },
     "rules": {
@@ -4899,11 +4899,11 @@
    },
    "explicit|plane_dft": {
     "status": "admitted",
-    "admitted": 1612,
+    "admitted": 1624,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 360,
      "streamed.dispersive_planes": 336,
      "tensor_batch": 208
@@ -4950,11 +4950,11 @@
   "mesh|execution": {
    "uniform|forward": {
     "status": "admitted",
-    "admitted": 795,
+    "admitted": 819,
     "total": 10080,
     "reason": null,
     "lanes": {
-     "forward.grid": 732,
+     "forward.grid": 756,
      "forward.mode_network": 27,
      "forward.modal_planes": 15,
      "forward.tensor": 9
@@ -5069,11 +5069,11 @@
    },
    "graded|forward": {
     "status": "admitted",
-    "admitted": 720,
+    "admitted": 744,
     "total": 10080,
     "reason": null,
     "lanes": {
-     "forward.grid": 720
+     "forward.grid": 744
     },
     "rules": {
      "tensor_project_2d": 2016,
@@ -5179,11 +5179,11 @@
    },
    "explicit|forward": {
     "status": "admitted",
-    "admitted": 726,
+    "admitted": 750,
     "total": 10080,
     "reason": null,
     "lanes": {
-     "forward.grid": 720,
+     "forward.grid": 744,
      "forward.endpoint": 6
     },
     "rules": {
@@ -5292,11 +5292,11 @@
   "mesh|precision": {
    "uniform|float32": {
     "status": "admitted",
-    "admitted": 2161,
+    "admitted": 2173,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 366,
+     "forward.grid": 378,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 228
@@ -5310,11 +5310,11 @@
    },
    "uniform|float64": {
     "status": "admitted",
-    "admitted": 1999,
+    "admitted": 2011,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 366,
+     "forward.grid": 378,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 228
@@ -5328,11 +5328,11 @@
    },
    "graded|float32": {
     "status": "admitted",
-    "admitted": 1935,
+    "admitted": 1947,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 224
@@ -5346,11 +5346,11 @@
    },
    "graded|float64": {
     "status": "admitted",
-    "admitted": 1935,
+    "admitted": 1947,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 224
@@ -5364,11 +5364,11 @@
    },
    "explicit|float32": {
     "status": "admitted",
-    "admitted": 1941,
+    "admitted": 1953,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 224
@@ -5382,11 +5382,11 @@
    },
    "explicit|float64": {
     "status": "admitted",
-    "admitted": 1935,
+    "admitted": 1947,
     "total": 35280,
     "reason": null,
     "lanes": {
-     "forward.grid": 360,
+     "forward.grid": 372,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246,
      "tensor_batch": 224
@@ -5438,12 +5438,12 @@
    },
    "uniform|cuda_fused": {
     "status": "admitted",
-    "admitted": 1416,
+    "admitted": 1440,
     "total": 23520,
     "reason": null,
     "lanes": {
+     "forward.grid": 236,
      "tensor_batch": 228,
-     "forward.grid": 212,
      "streamed.planes": 176,
      "streamed.dispersive_planes": 164
     },
@@ -5492,12 +5492,12 @@
    },
    "graded|cuda_fused": {
     "status": "admitted",
-    "admitted": 1322,
+    "admitted": 1346,
     "total": 23520,
     "reason": null,
     "lanes": {
+     "forward.grid": 232,
      "tensor_batch": 224,
-     "forward.grid": 208,
      "streamed.planes": 176,
      "streamed.dispersive_planes": 164
     },
@@ -5546,12 +5546,12 @@
    },
    "explicit|cuda_fused": {
     "status": "admitted",
-    "admitted": 1324,
+    "admitted": 1348,
     "total": 23520,
     "reason": null,
     "lanes": {
+     "forward.grid": 232,
      "tensor_batch": 224,
-     "forward.grid": 208,
      "streamed.planes": 176,
      "streamed.dispersive_planes": 164
     },
@@ -5602,14 +5602,14 @@
    },
    "dielectric|bloch": {
     "status": "admitted",
-    "admitted": 978,
+    "admitted": 1050,
     "total": 6048,
     "reason": null,
     "lanes": {
      "streamed.planes": 324,
+     "forward.grid": 216,
      "streamed.point": 216,
-     "checkpointed.planes": 162,
-     "forward.grid": 144
+     "checkpointed.planes": 162
     },
     "rules": {
      "oneway_needs_periodic_transverse": 900,
@@ -6105,13 +6105,13 @@
   "material|source": {
    "dielectric|point": {
     "status": "admitted",
-    "admitted": 2035,
+    "admitted": 2059,
     "total": 7056,
     "reason": null,
     "lanes": {
      "streamed.planes": 540,
      "streamed.point": 432,
-     "forward.grid": 342,
+     "forward.grid": 366,
      "checkpointed.planes": 270
     },
     "rules": {
@@ -6123,13 +6123,13 @@
    },
    "dielectric|sheet": {
     "status": "admitted",
-    "admitted": 2034,
+    "admitted": 2058,
     "total": 7056,
     "reason": null,
     "lanes": {
      "streamed.planes": 540,
      "streamed.point": 432,
-     "forward.grid": 336,
+     "forward.grid": 360,
      "checkpointed.planes": 270
     },
     "rules": {
@@ -6193,13 +6193,13 @@
    },
    "dielectric|tiled_sheet": {
     "status": "admitted",
-    "admitted": 1482,
+    "admitted": 1506,
     "total": 7056,
     "reason": null,
     "lanes": {
      "streamed.planes": 396,
+     "forward.grid": 288,
      "streamed.point": 288,
-     "forward.grid": 264,
      "checkpointed.planes": 198
     },
     "rules": {
@@ -6541,13 +6541,13 @@
   "material|monitor": {
    "dielectric|point": {
     "status": "admitted",
-    "admitted": 2739,
+    "admitted": 2775,
     "total": 10584,
     "reason": null,
     "lanes": {
      "streamed.point": 1224,
      "checkpointed.point": 588,
-     "forward.grid": 540,
+     "forward.grid": 576,
      "tensor_batch": 360
     },
     "rules": {
@@ -6559,12 +6559,12 @@
    },
    "dielectric|plane_dft": {
     "status": "admitted",
-    "admitted": 2538,
+    "admitted": 2574,
     "total": 10584,
     "reason": null,
     "lanes": {
      "streamed.planes": 1080,
-     "forward.grid": 540,
+     "forward.grid": 576,
      "checkpointed.planes": 540,
      "tensor_batch": 312
     },
@@ -6836,11 +6836,11 @@
   "material|execution": {
    "dielectric|forward": {
     "status": "admitted",
-    "admitted": 1140,
+    "admitted": 1212,
     "total": 6048,
     "reason": null,
     "lanes": {
-     "forward.grid": 1086,
+     "forward.grid": 1158,
      "forward.mode_network": 27,
      "forward.modal_planes": 15,
      "forward.endpoint": 12
@@ -7326,13 +7326,13 @@
   "material|precision": {
    "dielectric|float32": {
     "status": "admitted",
-    "admitted": 3116,
+    "admitted": 3152,
     "total": 21168,
     "reason": null,
     "lanes": {
      "streamed.planes": 792,
      "streamed.point": 612,
-     "forward.grid": 543,
+     "forward.grid": 579,
      "checkpointed.planes": 396
     },
     "rules": {
@@ -7344,13 +7344,13 @@
    },
    "dielectric|float64": {
     "status": "admitted",
-    "admitted": 3023,
+    "admitted": 3059,
     "total": 21168,
     "reason": null,
     "lanes": {
      "streamed.planes": 792,
      "streamed.point": 612,
-     "forward.grid": 543,
+     "forward.grid": 579,
      "checkpointed.planes": 396
     },
     "rules": {
@@ -7519,14 +7519,14 @@
    },
    "dielectric|cuda_fused": {
     "status": "admitted",
-    "admitted": 2095,
+    "admitted": 2167,
     "total": 14112,
     "reason": null,
     "lanes": {
      "streamed.planes": 528,
      "streamed.point": 408,
-     "tensor_batch": 338,
-     "forward.grid": 314
+     "forward.grid": 386,
+     "tensor_batch": 338
     },
     "rules": {
      "pmc_2d_schema": 1692,
@@ -7929,13 +7929,13 @@
    },
    "bloch|point": {
     "status": "admitted",
-    "admitted": 658,
+    "admitted": 682,
     "total": 5040,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -7947,13 +7947,13 @@
    },
    "bloch|sheet": {
     "status": "admitted",
-    "admitted": 645,
+    "admitted": 669,
     "total": 5040,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -8004,13 +8004,13 @@
    },
    "bloch|tiled_sheet": {
     "status": "admitted",
-    "admitted": 645,
+    "admitted": 669,
     "total": 5040,
     "reason": null,
     "lanes": {
+     "forward.grid": 120,
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "forward.grid": 96,
      "streamed.point": 72
     },
     "rules": {
@@ -8526,13 +8526,13 @@
    },
    "bloch|point": {
     "status": "admitted",
-    "admitted": 814,
+    "admitted": 850,
     "total": 7560,
     "reason": null,
     "lanes": {
      "streamed.point": 216,
      "streamed.dispersive": 216,
-     "forward.grid": 144,
+     "forward.grid": 180,
      "checkpointed.point": 108
     },
     "rules": {
@@ -8544,13 +8544,13 @@
    },
    "bloch|plane_dft": {
     "status": "admitted",
-    "admitted": 801,
+    "admitted": 837,
     "total": 7560,
     "reason": null,
     "lanes": {
      "streamed.planes": 216,
      "streamed.dispersive_planes": 216,
-     "forward.grid": 144,
+     "forward.grid": 180,
      "checkpointed.planes": 108
     },
     "rules": {
@@ -9075,11 +9075,11 @@
    },
    "bloch|forward": {
     "status": "admitted",
-    "admitted": 293,
+    "admitted": 365,
     "total": 4320,
     "reason": null,
     "lanes": {
-     "forward.grid": 288,
+     "forward.grid": 360,
      "forward.tensor": 3,
      "forward.tensor_ade": 2
     },
@@ -9690,13 +9690,13 @@
    },
    "bloch|float32": {
     "status": "admitted",
-    "admitted": 994,
+    "admitted": 1030,
     "total": 15120,
     "reason": null,
     "lanes": {
+     "forward.grid": 180,
      "streamed.planes": 162,
      "streamed.dispersive_planes": 162,
-     "forward.grid": 144,
      "streamed.point": 108
     },
     "rules": {
@@ -9708,13 +9708,13 @@
    },
    "bloch|float64": {
     "status": "admitted",
-    "admitted": 954,
+    "admitted": 990,
     "total": 15120,
     "reason": null,
     "lanes": {
+     "forward.grid": 180,
      "streamed.planes": 162,
      "streamed.dispersive_planes": 162,
-     "forward.grid": 144,
      "streamed.point": 108
     },
     "rules": {
@@ -10016,14 +10016,14 @@
    },
    "bloch|cuda_fused": {
     "status": "admitted",
-    "admitted": 552,
+    "admitted": 624,
     "total": 10080,
     "reason": null,
     "lanes": {
      "streamed.planes": 108,
      "streamed.dispersive_planes": 108,
-     "streamed.point": 72,
-     "streamed.dispersive": 72
+     "forward.grid": 72,
+     "streamed.point": 72
     },
     "rules": {
      "material_pec_schema": 1692,
@@ -10252,13 +10252,13 @@
   "source|monitor": {
    "point|point": {
     "status": "admitted",
-    "admitted": 1914,
+    "admitted": 1926,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.point": 432,
      "streamed.dispersive": 432,
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 240
     },
     "rules": {
@@ -10270,13 +10270,13 @@
    },
    "point|plane_dft": {
     "status": "admitted",
-    "admitted": 1617,
+    "admitted": 1629,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.planes": 360,
      "streamed.dispersive_planes": 360,
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 192
     },
     "rules": {
@@ -10319,13 +10319,13 @@
    },
    "sheet|point": {
     "status": "admitted",
-    "admitted": 1857,
+    "admitted": 1869,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.point": 432,
      "streamed.dispersive": 432,
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 240
     },
     "rules": {
@@ -10337,13 +10337,13 @@
    },
    "sheet|plane_dft": {
     "status": "admitted",
-    "admitted": 1617,
+    "admitted": 1629,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.planes": 360,
      "streamed.dispersive_planes": 360,
-     "forward.grid": 336,
+     "forward.grid": 348,
      "tensor_batch": 192
     },
     "rules": {
@@ -10575,13 +10575,13 @@
    },
    "tiled_sheet|point": {
     "status": "admitted",
-    "admitted": 1281,
+    "admitted": 1293,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.point": 288,
      "streamed.dispersive": 288,
-     "forward.grid": 264,
+     "forward.grid": 276,
      "checkpointed.point": 144
     },
     "rules": {
@@ -10593,13 +10593,13 @@
    },
    "tiled_sheet|plane_dft": {
     "status": "admitted",
-    "admitted": 1305,
+    "admitted": 1317,
     "total": 8820,
     "reason": null,
     "lanes": {
      "streamed.planes": 288,
      "streamed.dispersive_planes": 288,
-     "forward.grid": 264,
+     "forward.grid": 276,
      "checkpointed.planes": 144
     },
     "rules": {
@@ -10647,11 +10647,11 @@
   "source|execution": {
    "point|forward": {
     "status": "admitted",
-    "admitted": 711,
+    "admitted": 735,
     "total": 5040,
     "reason": null,
     "lanes": {
-     "forward.grid": 684,
+     "forward.grid": 708,
      "forward.endpoint": 12,
      "forward.tensor": 9,
      "forward.tensor_ade": 6
@@ -10763,11 +10763,11 @@
    },
    "sheet|forward": {
     "status": "admitted",
-    "admitted": 681,
+    "admitted": 705,
     "total": 5040,
     "reason": null,
     "lanes": {
-     "forward.grid": 672,
+     "forward.grid": 696,
      "forward.mode_network": 9
     },
     "rules": {
@@ -11168,11 +11168,11 @@
    },
    "tiled_sheet|forward": {
     "status": "admitted",
-    "admitted": 537,
+    "admitted": 561,
     "total": 5040,
     "reason": null,
     "lanes": {
-     "forward.grid": 528,
+     "forward.grid": 552,
      "forward.mode_network": 9
     },
     "rules": {
@@ -11286,11 +11286,11 @@
   "source|precision": {
    "point|float32": {
     "status": "admitted",
-    "admitted": 2092,
+    "admitted": 2104,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 342,
+     "forward.grid": 354,
      "streamed.planes": 270,
      "streamed.dispersive_planes": 270,
      "tensor_batch": 220
@@ -11304,11 +11304,11 @@
    },
    "point|float64": {
     "status": "admitted",
-    "admitted": 2008,
+    "admitted": 2020,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 342,
+     "forward.grid": 354,
      "streamed.planes": 270,
      "streamed.dispersive_planes": 270,
      "tensor_batch": 220
@@ -11322,11 +11322,11 @@
    },
    "sheet|float32": {
     "status": "admitted",
-    "admitted": 2037,
+    "admitted": 2049,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "streamed.planes": 270,
      "streamed.dispersive_planes": 270,
      "streamed.point": 216
@@ -11340,11 +11340,11 @@
    },
    "sheet|float64": {
     "status": "admitted",
-    "admitted": 2004,
+    "admitted": 2016,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 336,
+     "forward.grid": 348,
      "streamed.planes": 270,
      "streamed.dispersive_planes": 270,
      "streamed.point": 216
@@ -11462,11 +11462,11 @@
    },
    "tiled_sheet|float32": {
     "status": "admitted",
-    "admitted": 1485,
+    "admitted": 1497,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 264,
+     "forward.grid": 276,
      "streamed.planes": 198,
      "streamed.dispersive_planes": 198,
      "streamed.point": 144
@@ -11480,11 +11480,11 @@
    },
    "tiled_sheet|float64": {
     "status": "admitted",
-    "admitted": 1452,
+    "admitted": 1464,
     "total": 17640,
     "reason": null,
     "lanes": {
-     "forward.grid": 264,
+     "forward.grid": 276,
      "streamed.planes": 198,
      "streamed.dispersive_planes": 198,
      "streamed.point": 144
@@ -11536,12 +11536,12 @@
    },
    "point|cuda_fused": {
     "status": "admitted",
-    "admitted": 1388,
+    "admitted": 1412,
     "total": 11760,
     "reason": null,
     "lanes": {
+     "forward.grid": 220,
      "tensor_batch": 220,
-     "forward.grid": 196,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180
     },
@@ -11590,12 +11590,12 @@
    },
    "sheet|cuda_fused": {
     "status": "admitted",
-    "admitted": 1371,
+    "admitted": 1395,
     "total": 11760,
     "reason": null,
     "lanes": {
+     "forward.grid": 216,
      "tensor_batch": 216,
-     "forward.grid": 192,
      "streamed.planes": 180,
      "streamed.dispersive_planes": 180
     },
@@ -11799,11 +11799,11 @@
    },
    "tiled_sheet|cuda_fused": {
     "status": "admitted",
-    "admitted": 995,
+    "admitted": 1019,
     "total": 11760,
     "reason": null,
     "lanes": {
-     "forward.grid": 144,
+     "forward.grid": 168,
      "tensor_batch": 144,
      "streamed.planes": 132,
      "streamed.dispersive_planes": 132
@@ -11819,11 +11819,11 @@
   "monitor|execution": {
    "point|forward": {
     "status": "admitted",
-    "admitted": 1107,
+    "admitted": 1143,
     "total": 7560,
     "reason": null,
     "lanes": {
-     "forward.grid": 1080,
+     "forward.grid": 1116,
      "forward.endpoint": 12,
      "forward.tensor": 9,
      "forward.tensor_ade": 6
@@ -11933,11 +11933,11 @@
    },
    "plane_dft|forward": {
     "status": "admitted",
-    "admitted": 1089,
+    "admitted": 1125,
     "total": 7560,
     "reason": null,
     "lanes": {
-     "forward.grid": 1080,
+     "forward.grid": 1116,
      "forward.modal_planes": 9
     },
     "rules": {
@@ -12246,13 +12246,13 @@
   "monitor|precision": {
    "point|float32": {
     "status": "admitted",
-    "admitted": 2742,
+    "admitted": 2760,
     "total": 26460,
     "reason": null,
     "lanes": {
      "streamed.point": 612,
      "streamed.dispersive": 576,
-     "forward.grid": 540,
+     "forward.grid": 558,
      "tensor_batch": 360
     },
     "rules": {
@@ -12264,13 +12264,13 @@
    },
    "point|float64": {
     "status": "admitted",
-    "admitted": 2658,
+    "admitted": 2676,
     "total": 26460,
     "reason": null,
     "lanes": {
      "streamed.point": 612,
      "streamed.dispersive": 576,
-     "forward.grid": 540,
+     "forward.grid": 558,
      "tensor_batch": 360
     },
     "rules": {
@@ -12282,11 +12282,11 @@
    },
    "plane_dft|float32": {
     "status": "admitted",
-    "admitted": 2481,
+    "admitted": 2499,
     "total": 26460,
     "reason": null,
     "lanes": {
-     "forward.grid": 540,
+     "forward.grid": 558,
      "streamed.planes": 540,
      "streamed.dispersive_planes": 504,
      "tensor_batch": 312
@@ -12300,11 +12300,11 @@
    },
    "plane_dft|float64": {
     "status": "admitted",
-    "admitted": 2442,
+    "admitted": 2460,
     "total": 26460,
     "reason": null,
     "lanes": {
-     "forward.grid": 540,
+     "forward.grid": 558,
      "streamed.planes": 540,
      "streamed.dispersive_planes": 504,
      "tensor_batch": 312
@@ -12424,14 +12424,14 @@
    },
    "point|cuda_fused": {
     "status": "admitted",
-    "admitted": 1836,
+    "admitted": 1872,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.point": 408,
      "streamed.dispersive": 384,
      "tensor_batch": 360,
-     "forward.grid": 312
+     "forward.grid": 348
     },
     "rules": {
      "material_pec_schema": 3276,
@@ -12478,13 +12478,13 @@
    },
    "plane_dft|cuda_fused": {
     "status": "admitted",
-    "admitted": 1697,
+    "admitted": 1733,
     "total": 17640,
     "reason": null,
     "lanes": {
      "streamed.planes": 360,
+     "forward.grid": 348,
      "streamed.dispersive_planes": 336,
-     "forward.grid": 312,
      "tensor_batch": 312
     },
     "rules": {
@@ -12600,11 +12600,11 @@
   "execution|precision": {
    "forward|float32": {
     "status": "admitted",
-    "admitted": 1140,
+    "admitted": 1176,
     "total": 15120,
     "reason": null,
     "lanes": {
-     "forward.grid": 1086,
+     "forward.grid": 1122,
      "forward.mode_network": 18,
      "forward.endpoint": 12,
      "forward.modal_planes": 9
@@ -12618,11 +12618,11 @@
    },
    "forward|float64": {
     "status": "admitted",
-    "admitted": 1101,
+    "admitted": 1137,
     "total": 15120,
     "reason": null,
     "lanes": {
-     "forward.grid": 1086,
+     "forward.grid": 1122,
      "forward.mode_network": 9,
      "forward.modal_planes": 6
     },
@@ -12871,11 +12871,11 @@
    },
    "forward|cuda_fused": {
     "status": "admitted",
-    "admitted": 649,
+    "admitted": 721,
     "total": 10080,
     "reason": null,
     "lanes": {
-     "forward.grid": 628,
+     "forward.grid": 700,
      "forward.mode_network": 9,
      "forward.modal_planes": 5,
      "forward.endpoint": 4
@@ -13228,12 +13228,12 @@
    },
    "float32|cuda_fused": {
     "status": "admitted",
-    "admitted": 2057,
+    "admitted": 2093,
     "total": 35280,
     "reason": null,
     "lanes": {
+     "forward.grid": 350,
      "tensor_batch": 338,
-     "forward.grid": 314,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246
     },
@@ -13282,12 +13282,12 @@
    },
    "float64|cuda_fused": {
     "status": "admitted",
-    "admitted": 2005,
+    "admitted": 2041,
     "total": 35280,
     "reason": null,
     "lanes": {
+     "forward.grid": 350,
      "tensor_batch": 338,
-     "forward.grid": 314,
      "streamed.planes": 264,
      "streamed.dispersive_planes": 246
     },

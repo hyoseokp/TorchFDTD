@@ -91,8 +91,7 @@ def resolve_bloch_kernel(project):
     reason = next((name for name, found in (
         ('dispersive materials', any(m.oscillators for m in project.materials if m.name in used)),
         ('subpixel interfaces', region.interface_method == 'subpixel'),
-        ('absorber faces', bool(absorber_faces(project))),
-        ('TFSF sources', any(s.enabled and s.kind == 'tfsf' for s in project.sources))) if found), None)
+        ('absorber faces', bool(absorber_faces(project)))) if found), None)
     if region.cuda_kernel == 'fused' and reason:
         raise ValueError(f'The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch".')
     if region.cuda_kernel != 'auto':
@@ -449,7 +448,7 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
     if getattr(grid, 'constitutive', None) is not None:
         from .hodge.resident_cuda import FilteredCUDA
         implementation = FilteredCUDA(grid)
-    elif grid.E.is_complex():
+    elif torch.is_tensor(grid.E) and grid.E.is_complex():
         from .cuda_complex import FusedComplexYeeCUDA
         implementation = FusedComplexYeeCUDA(grid)
     else:

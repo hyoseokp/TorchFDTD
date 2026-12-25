@@ -21,7 +21,7 @@ fields are real, and the PyTorch kernels otherwise. The result summary names the
 kernels that ran. `"auto"` is not written to project JSON.
 
 A resident run on the fused kernels can advance up to four time steps in one
-launch, in 2D up to eight, with the same result bit for bit. It does so on its own when the run is
+launch, in 2D up to eight, with the same result bit for bit (to rounding with Bloch fields). It does so on its own when the run is
 long enough to repay compiling the kernel
 ([Several time steps per CUDA launch](CUDA_MULTISTEP.md)). Such a run takes 3D
 grids of fewer than 2^31 cells, and every other resident run a third of that, or a

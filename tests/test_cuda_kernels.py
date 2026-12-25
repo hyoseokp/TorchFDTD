@@ -149,7 +149,7 @@ def test_complete_fused_graph_matches_reference_and_eager(material):
         np.testing.assert_allclose(result.signals, reference.signals, rtol=1e-11, atol=1e-12)
 
 
-def test_fused_rejects_cpu_and_complex_fields():
+def test_fused_rejects_cpu_and_bloch_fields_with_absorbers():
     p = Project(region=Region(backend='cpu', cuda_kernel='fused', size=(3, 3, 1), mesh=.1, pml_cells=4))
     with pytest.raises(ValueError, match='CUDA GPU'):
         Simulation(p).run()
@@ -157,8 +157,10 @@ def test_fused_rejects_cpu_and_complex_fields():
     p.region.backend = 'cuda'
     p.region.boundaries.y_min = BoundaryFace(kind='bloch')
     p.region.boundaries.y_max = BoundaryFace(kind='bloch')
+    p.region.boundaries.x_min = BoundaryFace(absorber=True)
+    p.region.boundaries.x_max = BoundaryFace(absorber=True)
     torch.cuda.synchronize();allocated = torch.cuda.memory_allocated()
-    with pytest.raises(ValueError, match='Bloch'):
+    with pytest.raises(ValueError, match='Bloch fields with absorber faces'):
         Simulation(p).run()
     assert torch.cuda.memory_allocated() == allocated   # refused before the grid is built
 

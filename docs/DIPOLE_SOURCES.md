@@ -31,7 +31,7 @@ At completed step `n=1,...`, E is updated and electric increments sampled at `n*
 
 Every nonzero vector component uses its own Yee sample coordinates for nearest-site point placement, sheet support and Bloch phase. A requested CAD position is represented with finite-grid staggering. Components are not spatially collocated. Source placement and near-field observables need mesh convergence. Legacy shared-cell sampling remains selectable.
 
-CPU/Torch, CUDA Graph, fused real-field CUDA and tensor cohorts support these sources. Bloch sources use the complex Torch path. Tensor batches require real compatible grids and non-overlapping supports within the same case, field family and component. E and H sources at the same position are allowed. Existing electric-only timing and ordering are preserved.
+CPU/Torch, CUDA Graph, fused CUDA and tensor cohorts support these sources, the first three also with Bloch fields. Tensor batches require real compatible grids and non-overlapping supports within the same case, field family and component. E and H sources at the same position are allowed. Existing electric-only timing and ordering are preserved.
 
 ## FSP scope
 

@@ -143,3 +143,29 @@ jobs:
         with:
           name: pypi-download-verification
           path: pypi-download-verification.json
+
+  # The MCP registry reads the server name from the README on PyPI, so this runs after the upload.
+  # A failure here leaves the PyPI release valid. It is reported as a warning.
+  mcp-registry:
+    needs: [prepare, verify-install]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - name: List the release in the MCP registry
+        run: |
+          publish() {
+            curl -fsSL -o publisher.tar.gz https://github.com/modelcontextprotocol/registry/releases/download/v1.8.42/mcp-publisher_linux_amd64.tar.gz &&
+            echo "f4d61a0bff64fb829bb9be5baaa09e9d1fa3f63ada3f25d2017ce3a4109ba694  publisher.tar.gz" | sha256sum --check &&
+            tar xzf publisher.tar.gz mcp-publisher &&
+            test "$(jq -r .version server.json)" = "$RELEASE_VERSION" &&
+            ./mcp-publisher login github-oidc && ./mcp-publisher publish
+          }
+          publish || echo "::warning::TorchFDTD $RELEASE_VERSION was not listed in the MCP registry."

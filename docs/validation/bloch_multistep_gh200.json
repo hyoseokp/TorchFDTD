@@ -1,0 +1,371 @@
+{
+ "schema": "torchfdtd-bloch-multistep-v1",
+ "date": "2026-12-26",
+ "revision": "ebb670e",
+ "gpu": "NVIDIA GH200 120GB",
+ "repeats": 7,
+ "scene": "benchmarks/throughput.py scene(): sphere, point source, one point monitor, 8 CPML cells on the other axes, planes of 20 frequencies; seam axes periodic (real) or Bloch (complex)",
+ "speed": "cells times steps over the seconds of the time loop, 1e9 per second; the first run of each setting is excluded",
+ "rows": [
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "real",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    184.499,
+    184.052,
+    184.742,
+    183.888,
+    185.622,
+    183.882,
+    184.451
+   ],
+   "median": 184.451
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    66.974,
+    67.218,
+    67.393,
+    67.278,
+    67.838,
+    67.299,
+    67.474
+   ],
+   "median": 67.299
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 250,
+   "kernel": "fused",
+   "steps_per_launch": 1,
+   "gcells_per_second": [
+    21.684,
+    21.701,
+    21.715,
+    21.703,
+    21.718,
+    21.717,
+    21.715
+   ],
+   "median": 21.715
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 250,
+   "kernel": "torch",
+   "steps_per_launch": 1,
+   "gcells_per_second": [
+    2.182,
+    2.179,
+    2.181,
+    2.181,
+    2.181,
+    2.182,
+    2.181
+   ],
+   "median": 2.181
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "real",
+   "frequency_planes": 0,
+   "precision": "float64",
+   "steps": 1000,
+   "kernel": "fused",
+   "steps_per_launch": 2,
+   "gcells_per_second": [
+    50.486,
+    50.585,
+    50.587,
+    50.608,
+    50.541,
+    50.598,
+    50.152
+   ],
+   "median": 50.585
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float64",
+   "steps": 1000,
+   "kernel": "fused",
+   "steps_per_launch": 2,
+   "gcells_per_second": [
+    18.521,
+    18.546,
+    18.549,
+    18.529,
+    18.531,
+    18.515,
+    18.542
+   ],
+   "median": 18.531
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float64",
+   "steps": 125,
+   "kernel": "fused",
+   "steps_per_launch": 1,
+   "gcells_per_second": [
+    11.15,
+    11.151,
+    11.152,
+    11.161,
+    11.135,
+    11.159,
+    11.149
+   ],
+   "median": 11.151
+  },
+  {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float64",
+   "steps": 125,
+   "kernel": "torch",
+   "steps_per_launch": 1,
+   "gcells_per_second": [
+    1.15,
+    1.15,
+    1.15,
+    1.15,
+    1.15,
+    1.15,
+    1.15
+   ],
+   "median": 1.15
+  },
+  {
+   "shape": [
+    192,
+    192,
+    512
+   ],
+   "seam_axes": "xy",
+   "fields": "real",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    156.24,
+    155.775,
+    155.725,
+    155.699,
+    155.868,
+    155.703,
+    149.905
+   ],
+   "median": 155.725
+  },
+  {
+   "shape": [
+    192,
+    192,
+    512
+   ],
+   "seam_axes": "xy",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    75.478,
+    75.523,
+    75.501,
+    75.461,
+    75.365,
+    75.494,
+    66.599
+   ],
+   "median": 75.478
+  },
+  {
+   "shape": [
+    192,
+    192,
+    512
+   ],
+   "seam_axes": "xy",
+   "fields": "real",
+   "frequency_planes": 2,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    128.498,
+    128.385,
+    128.367,
+    128.186,
+    128.21,
+    128.191,
+    128.115
+   ],
+   "median": 128.21
+  },
+  {
+   "shape": [
+    192,
+    192,
+    512
+   ],
+   "seam_axes": "xy",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 2,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    60.747,
+    60.602,
+    60.571,
+    60.558,
+    60.629,
+    60.591,
+    60.632
+   ],
+   "median": 60.602
+  },
+  {
+   "shape": [
+    256,
+    512,
+    512
+   ],
+   "seam_axes": "yz",
+   "fields": "real",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    158.248,
+    158.237,
+    158.14,
+    158.035,
+    158.218,
+    158.231,
+    158.197
+   ],
+   "median": 158.218
+  },
+  {
+   "shape": [
+    256,
+    512,
+    512
+   ],
+   "seam_axes": "yz",
+   "fields": "complex, Bloch phases 0.3, 0.2, 0.3 on x, y, z",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    68.959,
+    68.927,
+    68.894,
+    68.891,
+    68.925,
+    68.771,
+    68.95
+   ],
+   "median": 68.925
+  },
+  {
+   "shape": [
+    256,
+    256,
+    256
+   ],
+   "seam_axes": "",
+   "fields": "real",
+   "frequency_planes": 0,
+   "precision": "float32",
+   "steps": 2000,
+   "kernel": "fused",
+   "steps_per_launch": 4,
+   "gcells_per_second": [
+    116.928,
+    116.802,
+    117.078,
+    116.884,
+    116.897,
+    116.865,
+    116.651
+   ],
+   "median": 116.884
+  }
+ ]
+}

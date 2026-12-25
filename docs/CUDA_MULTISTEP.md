@@ -72,6 +72,16 @@ Billions of cell updates per second in FP32 on one NVIDIA GH200 with the per-ste
 | 256 × 50 × 50 | CPML in x, periodic in y and z, two frequency planes | 17.2 | 40.2 | 3 | 2.33× | 1.85× |
 | 1024 × 480 | 2D, CPML | 22.6 | 88.5 | 4 | 3.92× | 3.33× |
 
+Bloch fields, medians of seven runs in billions of cell updates per second on the same GPU type ([record](validation/bloch_multistep_gh200.json)). A cell of a Bloch run holds twice the values of a real one, so half the speed of real fields is about what this kernel can reach.
+
+| Grid | Bloch axes | Torch kernels | Per-step kernels | Four steps, in FP64 two | Real fields, periodic |
+|---|---|---:|---:|---:|---:|
+| 512 × 192 × 192 | y, z | 2.2 | 21.7 | 67.3 | 184.5 |
+| 512 × 192 × 192, FP64 | y, z | 1.15 | 11.2 | 18.5 | 50.6 |
+| 256 × 512 × 512 | y, z | | | 68.9 | 158.2 |
+| 192 × 192 × 512 | x, y | | | 75.5 | 155.7 |
+| 192 × 192 × 512, two frequency planes | x, y | | | 60.6 | 128.2 |
+
 The gain comes from the memory traffic. A per-step update reads and writes 84 bytes per cell in FP32, and the memory bandwidth of the GPU limits it. The fields of one launch take 49 bytes per cell for all of its steps.
 
 ## Method

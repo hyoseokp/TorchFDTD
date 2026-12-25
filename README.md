@@ -278,6 +278,21 @@ TorchFDTD 1.9.0 and later [advance several time steps per kernel launch](docs/CU
 
 [docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) compares TorchFDTD with Meep, FDTDX and BeamZ. [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) holds the measurements on other hardware, and [docs/BEYOND_VRAM_FP32.md](docs/BEYOND_VRAM_FP32.md) and [docs/BEYOND_VRAM_RESTART.md](docs/BEYOND_VRAM_RESTART.md) those of runs larger than the GPU memory.
 
+## Compared with Meep on the same GPU
+
+Meep's development version (1.37.0b0) can run on NVIDIA GPUs. The two solvers on one GH200 in single precision, in 10⁹ cell updates per second:
+
+| Scene | TorchFDTD 1.10.0 | Meep, CUDA backend | Faster |
+|---|---:|---:|---|
+| 3D box, 256 × 256 × 256 | 113.7 | 15.4 | TorchFDTD, 7.4× |
+| 3D box, 512 × 512 × 512 | 142.4 | 18.5 | TorchFDTD, 7.7× |
+| 2D, 4096 × 4096 | 619.9 | 42.7 | TorchFDTD, 14.5× |
+| Periodic unit cell, two planes of 20 frequencies | 149.2 | 17.5 | TorchFDTD, 8.5× |
+| Dispersive (Lorentz) medium, default settings | 7.2 | 8.0 | Meep, 1.1× |
+| Bloch boundaries with a phase | 2.1 | 9.4 | Meep, 4.4× |
+
+In double precision TorchFDTD is 3.5 to 7 times as fast in the scenes without dispersion and Bloch phase. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
+
 <!-- meep-comparison:start -->
 ## Compared with Meep
 

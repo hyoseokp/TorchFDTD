@@ -1,0 +1,737 @@
+{
+ "schema": "torchfdtd-meep-gpu-v1",
+ "date": "2026-12-25",
+ "gpu": "NVIDIA GH200 120GB",
+ "torchfdtd": "1.10.0",
+ "meep": "1.37.0b0, CUDA backend, aarch64 wheel built by the CI of NanoComp/meep pull request 3415 (cf999d4b)",
+ "note": "One GPU of a shared debug node, otherwise idle by nvidia-smi before and after each group of runs. Meep runs without the copy of the fields at the end of a run and without its NaN check. first_wall_seconds includes setup and, for TorchFDTD, compiling the kernels or loading them from the cache.",
+ "scenes": {
+  "cpml-64": {
+   "shape": [
+    64,
+    64,
+    64
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 8000,
+     "loop_seconds": [
+      0.06324093509465456,
+      0.06338410009630024,
+      0.06200234801508486
+     ],
+     "first_wall_seconds": 4.066984147997573,
+     "cell_steps_per_second": 33161305993.675312
+    },
+    "meep float32": {
+     "steps": 8000,
+     "loop_seconds": [
+      0.5098277900833637,
+      0.5090618920512497,
+      0.5093190369661897
+     ],
+     "first_wall_seconds": 1.7985258407425135,
+     "cell_steps_per_second": 4117560601.0957255
+    }
+   }
+  },
+  "cpml-128": {
+   "shape": [
+    128,
+    128,
+    128
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 8000,
+     "loop_seconds": [
+      0.2645803790073842,
+      0.2647708370350301,
+      0.2691314790863544
+     ],
+     "first_wall_seconds": 2.9992458850611,
+     "cell_steps_per_second": 63365044987.11206
+    },
+    "meep float32": {
+     "steps": 4000,
+     "loop_seconds": [
+      1.0237910100258887,
+      1.0108935660682619,
+      1.0137871450278908
+     ],
+     "first_wall_seconds": 2.997552006971091,
+     "cell_steps_per_second": 8274525911.224902
+    },
+    "torchfdtd float64": {
+     "steps": 4000,
+     "loop_seconds": [
+      0.3757586539722979,
+      0.37674281699582934,
+      0.4558675270527601
+     ],
+     "first_wall_seconds": 4.436975764809176,
+     "cell_steps_per_second": 22266139184.52721
+    },
+    "meep float64": {
+     "steps": 4000,
+     "loop_seconds": [
+      1.4069313751533628,
+      1.4189155360218138,
+      1.4175963588058949
+     ],
+     "first_wall_seconds": 4.499400667147711,
+     "cell_steps_per_second": 5917486982.7304735
+    }
+   }
+  },
+  "cpml-256": {
+   "shape": [
+    256,
+    256,
+    256
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 4000,
+     "loop_seconds": [
+      0.589126056060195,
+      0.5906855310313404,
+      0.5903613162226975
+     ],
+     "first_wall_seconds": 3.6330411641392857,
+     "cell_steps_per_second": 113674223150.97122
+    },
+    "meep float32": {
+     "steps": 1200,
+     "loop_seconds": [
+      1.3051600421313196,
+      1.3035406658891588,
+      1.3039863479789346
+     ],
+     "first_wall_seconds": 11.89945968403481,
+     "cell_steps_per_second": 15439317467.704988
+    },
+    "torchfdtd float64": {
+     "steps": 2000,
+     "loop_seconds": [
+      0.8700344099197537,
+      0.8712599740829319,
+      0.8713707230053842
+     ],
+     "first_wall_seconds": 2.7107188659720123,
+     "cell_steps_per_second": 38512537013.2131
+    },
+    "meep float64": {
+     "steps": 1200,
+     "loop_seconds": [
+      2.0541983181610703,
+      1.9866058339830488,
+      2.054980631917715
+     ],
+     "first_wall_seconds": 12.907353815855458,
+     "cell_steps_per_second": 9800737846.004503
+    }
+   }
+  },
+  "cpml-512": {
+   "shape": [
+    512,
+    512,
+    512
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 2000,
+     "loop_seconds": [
+      1.8849336979910731,
+      1.8850101768039167,
+      1.8862662359606475
+     ],
+     "first_wall_seconds": 6.405493979109451,
+     "cell_steps_per_second": 142405308630.8209
+    },
+    "meep float32": {
+     "steps": 200,
+     "loop_seconds": [
+      1.4482172620482743,
+      1.4478208890650421,
+      1.4499508750159293
+     ],
+     "first_wall_seconds": 64.68755777995102,
+     "cell_steps_per_second": 18535579089.86256
+    },
+    "torchfdtd float64": {
+     "steps": 1000,
+     "loop_seconds": [
+      2.9655912059824914,
+      2.9642706690356135,
+      2.9730416140519083
+     ],
+     "first_wall_seconds": 7.253608257975429,
+     "cell_steps_per_second": 45258337605.41318
+    },
+    "meep float64": {
+     "steps": 200,
+     "loop_seconds": [
+      2.0980067211203277,
+      2.1122553299646825,
+      2.128013174980879
+     ],
+     "first_wall_seconds": 65.93206184590235,
+     "cell_steps_per_second": 12708475731.695198
+    }
+   }
+  },
+  "flat-1024": {
+   "shape": [
+    1024,
+    1024,
+    1
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 9600,
+     "loop_seconds": [
+      0.05905286082997918,
+      0.05297399777919054,
+      0.05839851195923984
+     ],
+     "first_wall_seconds": 3.9185929498635232,
+     "cell_steps_per_second": 172373049625.40747
+    },
+    "meep float32": {
+     "steps": 16000,
+     "loop_seconds": [
+      0.8911678299773484,
+      0.8918061789590865,
+      0.8876582670491189
+     ],
+     "first_wall_seconds": 1.1544939409941435,
+     "cell_steps_per_second": 18826101476.785175
+    }
+   }
+  },
+  "flat-4096": {
+   "shape": [
+    4096,
+    4096,
+    1
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 6000,
+     "loop_seconds": [
+      0.15511241205967963,
+      0.1624573809094727,
+      0.16238624695688486
+     ],
+     "first_wall_seconds": 1.905963575001806,
+     "cell_steps_per_second": 619900378797.0239
+    },
+    "meep float32": {
+     "steps": 3000,
+     "loop_seconds": [
+      1.1795365558937192,
+      1.1795906671322882,
+      1.1798708820715547
+     ],
+     "first_wall_seconds": 5.330350433243439,
+     "cell_steps_per_second": 42668740438.88602
+    },
+    "torchfdtd float64": {
+     "steps": 3000,
+     "loop_seconds": [
+      0.23634996102191508,
+      0.23604142596013844,
+      0.2367106550373137
+     ],
+     "first_wall_seconds": 1.4697098510805517,
+     "cell_steps_per_second": 212953908612.37796
+    },
+    "meep float64": {
+     "steps": 3000,
+     "loop_seconds": [
+      1.750468143960461,
+      1.7252763379365206,
+      1.7588336910121143
+     ],
+     "first_wall_seconds": 6.351423984160647,
+     "cell_steps_per_second": 28753249908.406715
+    }
+   }
+  },
+  "unit-cell": {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "periodic": "yz",
+   "pml_cells": 8,
+   "frequency_planes": 2,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 6000,
+     "loop_seconds": [
+      0.7589744189754128,
+      0.7547417120076716,
+      0.7652413719333708
+     ],
+     "first_wall_seconds": 2.8563904599286616,
+     "cell_steps_per_second": 149209519014.98624
+    },
+    "meep float32": {
+     "steps": 1000,
+     "loop_seconds": [
+      1.0801193949300796,
+      1.0801415068563074,
+      1.079858411103487
+     ],
+     "first_wall_seconds": 8.563628908013925,
+     "cell_steps_per_second": 17474334863.89883
+    },
+    "torchfdtd float64": {
+     "steps": 2000,
+     "loop_seconds": [
+      0.910650233970955,
+      0.9038831989746541,
+      0.8579685089644045
+     ],
+     "first_wall_seconds": 2.6312540599610656,
+     "cell_steps_per_second": 41762847282.50438
+    },
+    "meep float64": {
+     "steps": 1000,
+     "loop_seconds": [
+      1.5504350438714027,
+      1.6557951350696385,
+      1.569983399938792
+     ],
+     "first_wall_seconds": 9.894498676992953,
+     "cell_steps_per_second": 12022017558.106565
+    }
+   }
+  },
+  "unit-cell-every8": {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "periodic": "yz",
+   "pml_cells": 8,
+   "frequency_planes": 2,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 6000,
+     "loop_seconds": [
+      0.7052240590564907,
+      0.7104918740224093,
+      0.7094529920723289
+     ],
+     "first_wall_seconds": 2.5183102930895984,
+     "cell_steps_per_second": 159624681642.6909
+    },
+    "meep float32": {
+     "steps": 1000,
+     "loop_seconds": [
+      1.0440434929914773,
+      1.033737522084266,
+      1.0339360118377954
+     ],
+     "first_wall_seconds": 8.769236715976149,
+     "cell_steps_per_second": 18254870498.66005
+    }
+   }
+  },
+  "lorentz-256": {
+   "shape": [
+    256,
+    256,
+    256
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 1500,
+     "loop_seconds": [
+      3.4723561769351363,
+      3.470216079847887,
+      3.491684796055779
+     ],
+     "first_wall_seconds": 3.998684993945062,
+     "cell_steps_per_second": 7247477711.866682
+    },
+    "meep float32": {
+     "steps": 1000,
+     "loop_seconds": [
+      2.101018470013514,
+      2.100565043045208,
+      2.085920642130077
+     ],
+     "first_wall_seconds": 20.631978976773098,
+     "cell_steps_per_second": 7987001428.757436
+    },
+    "torchfdtd float64": {
+     "steps": 1000,
+     "loop_seconds": [
+      3.702668622136116,
+      3.701249975943938,
+      3.708451909944415
+     ],
+     "first_wall_seconds": 4.199606460984796,
+     "cell_steps_per_second": 4531114639.7759495
+    },
+    "meep float64": {
+     "steps": 1000,
+     "loop_seconds": [
+      2.8676883841399103,
+      2.883338071173057,
+      2.886638486990705
+     ],
+     "first_wall_seconds": 23.344604806043208,
+     "cell_steps_per_second": 5818678068.914187
+    }
+   }
+  },
+  "lorentz-256-fused-ade": {
+   "shape": [
+    256,
+    256,
+    256
+   ],
+   "periodic": "",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 1500,
+     "loop_seconds": [
+      1.6596937840804458,
+      1.6435541277751327,
+      1.6278846990317106
+     ],
+     "first_wall_seconds": 2.055307481903583,
+     "cell_steps_per_second": 15311831581.760433
+    }
+   }
+  },
+  "bloch": {
+   "shape": [
+    512,
+    192,
+    192
+   ],
+   "periodic": "yz",
+   "pml_cells": 8,
+   "frequency_planes": 0,
+   "solvers": {
+    "torchfdtd float32": {
+     "steps": 1500,
+     "loop_seconds": [
+      13.563405355904251,
+      13.173158660065383,
+      13.184588060015813
+     ],
+     "first_wall_seconds": 13.93981516896747,
+     "cell_steps_per_second": 2147321696.4479089
+    },
+    "meep float32": {
+     "steps": 600,
+     "loop_seconds": [
+      1.2007857160642743,
+      1.200706679141149,
+      1.200857809977606
+     ],
+     "first_wall_seconds": 10.360497495159507,
+     "cell_steps_per_second": 9431008920.65727
+    },
+    "torchfdtd float64": {
+     "steps": 1000,
+     "loop_seconds": [
+      16.657174159074202,
+      16.640807013958693,
+      16.652372888987884
+     ],
+     "first_wall_seconds": 17.30000024707988,
+     "cell_steps_per_second": 1133434143.3395061
+    },
+    "meep float64": {
+     "steps": 600,
+     "loop_seconds": [
+      1.7762461020611227,
+      1.7778891890775412,
+      1.7779278438538313
+     ],
+     "first_wall_seconds": 11.363237593090162,
+     "cell_steps_per_second": 6369700018.186052
+    }
+   }
+  }
+ },
+ "devices": {
+  "microring": {
+   "torchfdtd float32": [
+    {
+     "setup_seconds": 0.031697845784947276,
+     "stepping_seconds": 0.7167372920084745,
+     "full_seconds": 0.7817773199640214
+    },
+    {
+     "setup_seconds": 0.030875565018504858,
+     "stepping_seconds": 0.8779228590428829,
+     "full_seconds": 1.006545803975314
+    },
+    {
+     "setup_seconds": 0.03074654401279986,
+     "stepping_seconds": 0.7380702188238502,
+     "full_seconds": 0.7961292299441993
+    }
+   ],
+   "meep float32": [
+    {
+     "setup_seconds": 0.1424528870265931,
+     "stepping_seconds": 7.007068382110447,
+     "full_seconds": 7.150785488076508
+    },
+    {
+     "setup_seconds": 0.14224685193039477,
+     "stepping_seconds": 6.836246081162244,
+     "full_seconds": 6.97960413293913
+    },
+    {
+     "setup_seconds": 0.13944456493481994,
+     "stepping_seconds": 6.863669375889003,
+     "full_seconds": 7.004282194888219
+    }
+   ],
+   "meep float64": [
+    {
+     "setup_seconds": 0.32697272184304893,
+     "stepping_seconds": 7.364496194990352,
+     "full_seconds": 7.692650130018592
+    },
+    {
+     "setup_seconds": 0.13995952811092138,
+     "stepping_seconds": 7.125030677067116,
+     "full_seconds": 7.26609970908612
+    },
+    {
+     "setup_seconds": 0.1413327360060066,
+     "stepping_seconds": 7.144327808870003,
+     "full_seconds": 7.286789183970541
+    }
+   ]
+  },
+  "metalens_2d": {
+   "torchfdtd float32": [
+    {
+     "setup_seconds": 0.03211710089817643,
+     "stepping_seconds": 0.05676046293228865,
+     "full_seconds": 0.1565851408522576
+    },
+    {
+     "setup_seconds": 0.04819542798213661,
+     "stepping_seconds": 0.057387132896110415,
+     "full_seconds": 0.26912366412580013
+    },
+    {
+     "setup_seconds": 0.03856357396580279,
+     "stepping_seconds": 0.05669067380949855,
+     "full_seconds": 0.11582914902828634
+    }
+   ],
+   "meep float32": [
+    {
+     "setup_seconds": 0.27595721394754946,
+     "stepping_seconds": 0.346927106147632,
+     "full_seconds": 0.6228851198684424
+    },
+    {
+     "setup_seconds": 0.27406533202156425,
+     "stepping_seconds": 0.34683814900927246,
+     "full_seconds": 0.6209043131675571
+    },
+    {
+     "setup_seconds": 0.2741707060486078,
+     "stepping_seconds": 0.3461310020647943,
+     "full_seconds": 0.6203028280287981
+    }
+   ],
+   "meep float64": [
+    {
+     "setup_seconds": 0.2683134078979492,
+     "stepping_seconds": 0.41682058898732066,
+     "full_seconds": 0.6851347649935633
+    },
+    {
+     "setup_seconds": 0.2681421819142997,
+     "stepping_seconds": 0.41219128388911486,
+     "full_seconds": 0.6803342020139098
+    },
+    {
+     "setup_seconds": 0.2730094308499247,
+     "stepping_seconds": 0.4121748050674796,
+     "full_seconds": 0.6851849718950689
+    }
+   ]
+  },
+  "metalens_3d": {
+   "torchfdtd float32": [
+    {
+     "setup_seconds": 0.12503419304266572,
+     "stepping_seconds": 0.17506622895598412,
+     "full_seconds": 0.41238244296982884
+    },
+    {
+     "setup_seconds": 0.12117644888348877,
+     "stepping_seconds": 0.17522238404490054,
+     "full_seconds": 0.4107473539188504
+    },
+    {
+     "setup_seconds": 0.12017807806842029,
+     "stepping_seconds": 0.17465465795248747,
+     "full_seconds": 0.4022394120693207
+    }
+   ],
+   "meep float32": [
+    {
+     "setup_seconds": 1.4032936659641564,
+     "stepping_seconds": 3.2398170579690486,
+     "full_seconds": 4.643111940007657
+    },
+    {
+     "setup_seconds": 1.3952338190283626,
+     "stepping_seconds": 2.85237003210932,
+     "full_seconds": 4.247605226933956
+    },
+    {
+     "setup_seconds": 1.3896677729208022,
+     "stepping_seconds": 2.8497084779664874,
+     "full_seconds": 4.239377402933314
+    }
+   ],
+   "meep float64": [
+    {
+     "setup_seconds": 1.4239248409867287,
+     "stepping_seconds": 3.4337993550579995,
+     "full_seconds": 4.857725348090753
+    },
+    {
+     "setup_seconds": 1.4326027971692383,
+     "stepping_seconds": 3.3749827998690307,
+     "full_seconds": 4.80758662102744
+    },
+    {
+     "setup_seconds": 1.4239654808770865,
+     "stepping_seconds": 3.3851822461001575,
+     "full_seconds": 4.809148686937988
+    }
+   ]
+  },
+  "metagrating": {
+   "torchfdtd float32": [
+    {
+     "setup_seconds": 0.021161474054679275,
+     "stepping_seconds": 0.05031180917285383,
+     "full_seconds": 0.08220689580775797
+    },
+    {
+     "setup_seconds": 0.01894268998876214,
+     "stepping_seconds": 0.05044924491085112,
+     "full_seconds": 0.07993438490666449
+    },
+    {
+     "setup_seconds": 0.018390194047242403,
+     "stepping_seconds": 0.05014250194653869,
+     "full_seconds": 0.07821686798706651
+    }
+   ],
+   "meep float32": [
+    {
+     "setup_seconds": 0.007862875005230308,
+     "stepping_seconds": 0.6001783148385584,
+     "full_seconds": 0.6080422459635884
+    },
+    {
+     "setup_seconds": 0.007990102982148528,
+     "stepping_seconds": 0.6087504511233419,
+     "full_seconds": 0.6167421541176736
+    },
+    {
+     "setup_seconds": 0.007881051860749722,
+     "stepping_seconds": 0.6008855581749231,
+     "full_seconds": 0.608768210047856
+    }
+   ],
+   "meep float64": [
+    {
+     "setup_seconds": 0.0076391370967030525,
+     "stepping_seconds": 0.6169752269051969,
+     "full_seconds": 0.6246150999795645
+    },
+    {
+     "setup_seconds": 0.007563779829069972,
+     "stepping_seconds": 0.6081848600879312,
+     "full_seconds": 0.6157496960368007
+    },
+    {
+     "setup_seconds": 0.00749050104059279,
+     "stepping_seconds": 0.611395678948611,
+     "full_seconds": 0.6188870761543512
+    }
+   ]
+  }
+ },
+ "agreement": {
+  "meep float32": {
+   "microring": true,
+   "metalens": true,
+   "metagrating": true
+  },
+  "meep float64": {
+   "microring": true,
+   "metalens": true,
+   "metagrating": true
+  }
+ },
+ "first_run_full_seconds": {
+  "note": "one run each in a new process; TorchFDTD with an empty kernel cache and default settings",
+  "microring": {
+   "torchfdtd float32": 5.339,
+   "meep float32": 7.02
+  },
+  "metalens_2d": {
+   "torchfdtd float32": 5.821,
+   "meep float32": 1.347
+  },
+  "metalens_3d": {
+   "torchfdtd float32": 2.996,
+   "meep float32": 4.625
+  },
+  "metagrating": {
+   "torchfdtd float32": 2.495,
+   "meep float32": 1.174
+  }
+ }
+}

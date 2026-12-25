@@ -70,6 +70,7 @@ def select(project, options, *, operator, execution, gradient, observation, mate
     from .hodge import CUDAOptions, HodgeGrid
     from .reversible import ReversibleOptions
     from .reversible_cpml import ReversibleCPMLOptions
+    from .spectral_adjoint import SpectralAdjointOptions
     from .streamed import StreamedAdjointOptions
 
     grid = isinstance(project, HodgeGrid)
@@ -81,7 +82,8 @@ def select(project, options, *, operator, execution, gradient, observation, mate
     streaming = isinstance(options, StreamedAdjointOptions)
     recorded = isinstance(options, ReversibleOptions)
     plane_options = isinstance(options, CUDAOptions)
-    if options is not None and not (streaming or recorded or plane_options or isinstance(options, AdjointOptions)):
+    spectral = isinstance(options, SpectralAdjointOptions)
+    if options is not None and not (streaming or recorded or plane_options or spectral or isinstance(options, AdjointOptions)):
         raise TypeError("Expected an adjoint options object.")
     if execution is None:
         if tile_plan is not None:
@@ -94,7 +96,7 @@ def select(project, options, *, operator, execution, gradient, observation, mate
     if observation is None:
         if grid or plane_options or operator != "yee":
             observation = "staggered"
-        elif execution == "tiled" or launch is not None:
+        elif execution == "tiled" or launch is not None or spectral or gradient == "spectral":
             observation = "plane"
         else:
             observation = "point"
@@ -103,7 +105,7 @@ def select(project, options, *, operator, execution, gradient, observation, mate
     if observation not in ("point", "plane", "staggered"):
         raise ValueError("Choose a point, plane or staggered observation.")
 
-    inferred = plane_gradient(options) if plane_options else "reverse" if recorded else "checkpoint"
+    inferred = plane_gradient(options) if plane_options else "reverse" if recorded else "spectral" if spectral else "checkpoint"
     if gradient is None:
         gradient = inferred
 
@@ -173,6 +175,12 @@ def select(project, options, *, operator, execution, gradient, observation, mate
         raise ValueError("gradient conflicts with the supplied adjoint options.")
     if gradient == "graph":
         raise ValueError("A graph VJP requires staggered observations on CUDA.")
+    if gradient == "spectral":
+        if not plane or kind != "dielectric" or decomposition is not None:
+            raise ValueError("Spectral gradients require dielectric plane observations on a single domain.")
+        from .spectral_adjoint import _SpectralPlaneSimulation
+        driver = _SpectralPlaneSimulation(project, options, quadrature_counts=quadrature_counts)
+        return route, driver.options, driver
     if gradient == "reverse":
         if kind not in ("dielectric", "mixture"):
             raise ValueError("Recorded reversal takes a dielectric or a declared oscillator material.")

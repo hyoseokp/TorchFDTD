@@ -284,6 +284,45 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, monkeypatch, 
 
 
 @gpu
+@pytest.mark.parametrize('shape, walls, precision, steps, options', [
+    ((40, 48, 48), 'ooo', 'float32', 4, {}),
+    ((37, 47, 53), 'oop', 'float32', 4, {}),
+    ((40, 48, 49), 'ooo', 'float32', 3, {'chunk': 13}),
+    ((37, 47, 53), 'ppo', 'float32', 4, {'interior': TILES[1]}),
+    ((24, 48, 48), 'pep', 'float64', 2, {}),
+])
+def test_boxes_of_cells_take_values_of_their_own(cuda_backend, shape, walls, precision, steps, options):
+    cuda_backend(precision)
+    from torchfdtd.cuda_kernels import FusedYeeCUDA
+    grid = YeeGrid(region_of(shape, walls, precision))
+    random = torch.Generator('cuda').manual_seed(4)
+    grid.inverse_permittivity.copy_((1+torch.randint(0, 4, grid.inverse_permittivity.shape, device='cuda', generator=random))/5)
+    nx, ny, nz = shape
+    feeds = [('E', 0, ((0, nx), (0, ny), (21, 23))), ('E', 1, ((3, nx-2), (5, 41), (30, 31))), ('E', 2, ((8, 9), (0, ny), (9, nz-9))),
+             ('H', 1, ((0, nx), (10, 12), (7, 34))), ('E', 0, ((5, 19), (2, 40), (22, 27)))]
+    kernel = YeePass(grid, steps, feeds=feeds, feed_steps=9, **options).allocate(codes=material_codes(grid.inverse_permittivity))
+    kernel.feed.normal_(generator=random)
+    reference, rows = FusedYeeCUDA(grid), kernel.feed.clone()
+    for step in range(9+steps):                               # the last pass adds nothing
+        for magnetic, family, field in ((False, 'E', grid.E), (True, 'H', grid.H)):
+            reference.update(magnetic)
+            start = 0
+            for name, component, box in feeds:
+                size = tuple(b-a for a, b in box)
+                if name == family and step < 9:
+                    field[(*(slice(*edges) for edges in box), component)] += rows[step, start:start+math.prod(size)].view(size)
+                start += math.prod(size)
+    done = 0
+    while done < 9:
+        kernel.launch(min(steps, 9-done), done)
+        done += min(steps, 9-done)
+    kernel.launch(steps, -1)
+    for name, field in (('E', grid.E), ('H', grid.H)):
+        assert field.abs().max() > 0
+        assert all(torch.equal(values, cells) for values, cells in kernel.matched(kernel.view(name), field.permute(0, 3, 1, 2)))
+
+
+@gpu
 @pytest.mark.parametrize('shape, walls, precision, steps, levels', [
     ((24, 40, 49), 'ppp', 'float32', 4, 2),
     ((24, 40, 50), 'ppe', 'float32', 4, 2),

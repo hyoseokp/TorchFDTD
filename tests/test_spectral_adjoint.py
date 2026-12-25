@@ -1,0 +1,223 @@
+"""gradient="spectral": derivatives from two runs of the kernels with several steps per launch."""
+import math
+
+import pytest
+import torch
+
+from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Source,
+                       SpectralAdjointOptions)
+from torchfdtd.spectral_adjoint import _pulses
+
+gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
+SHAPE = 24, 20, 48
+DESIGN = (20, 27)
+
+
+def scene(walls='cc', precision='float32', steps=3000, injection='soft', normal='z', **region):
+    """A plane wave through a patterned layer, whose fields decay within the run."""
+    kind = {'o': 'periodic', 'c': 'pml', 'e': 'pec'}
+    faces = {f'{a}_{s}': dict(kind=kind[w], **(dict(layers=6) if w == 'c' else {})) for a, w in zip('xyz', walls+'c') for s in ('min', 'max')}
+    h = .02 if walls == 'oo' else .04
+    size = tuple(n*h for n in SHAPE)
+    region = Region(**{**dict(dimension='3d', size=size, mesh=h, mesh_type='uniform', mesh_auto_refine=False, steps=steps, precision=precision,
+                              backend='cuda', boundaries=faces, material_sampling='yee'), **region})
+    across = (size[0], size[1], 0) if walls == 'oo' else (8*h, 8*h, 0)
+    source = Source(kind='plane', normal='z', size=across, center=(0, 0, -12*h), component='Ex', injection=injection, time_definition='standard',
+                    **(dict(wavelength=.7, pulse_length=8e-15, pulse_offset=20e-15) if walls == 'oo' else dict(wavelength=.6, pulse_length=2e-15, pulse_offset=5e-15)))
+    planes = [FieldMonitor(id='out', normal='z', size=(10*h, 7*h, 0), center=(.4*h, .2*h, 10.7*h))]
+    if normal != 'z':
+        planes.append(FieldMonitor(id='side', normal=normal, size=(0, 7*h, 5*h) if normal == 'x' else (7*h, 0, 5*h), center=(1.3*h, .7*h, 10*h)))
+    for plane in planes:
+        plane.spectrum = plane.spectrum.model_copy(update=dict(sampling='frequency', apodization='none'))
+    return Project(region=region, sources=[source], monitors=planes)
+
+
+def walls_of(project):
+    return sum(project.region.boundaries.pair(axis)[0].kind == 'pml' for axis in (0, 1))
+
+
+def medium(project, scalar=False):
+    dtype = torch.float64 if project.region.precision == 'float64' else torch.float32
+    shape = project.region.shape if scalar else (*project.region.shape, 3)
+    epsilon = torch.ones(shape, dtype=dtype)
+    epsilon[:, :, :8] = 1.7
+    generator = torch.Generator().manual_seed(3)
+    layer = 1.05+(1.5 if walls_of(project) == 2 else .2)*torch.rand((SHAPE[0], SHAPE[1], DESIGN[1]-DESIGN[0], *shape[3:]), generator=generator, dtype=dtype)
+    epsilon[:, :, slice(*DESIGN)] = layer
+    return epsilon.cuda()
+
+
+def options(project, **more):
+    cells = [((7, n-6) if face.kind == 'pml' else None) for n, face in zip(SHAPE, (project.region.boundaries.x_min, project.region.boundaries.y_min))]
+    return SpectralAdjointOptions(design_cells=(*cells, DESIGN), **more)
+
+
+def frequencies(project):
+    # Waves at the cutoff of a diffraction order of a periodic cell, here .48 um, hardly decay. The pulse does not hold them.
+    values = (.5, .57, .66) if walls_of(project) else (.62, .7, .8)
+    return [299792458/(v*1e-6) for v in values]
+
+
+def loss_of(planes, dt, magnetic=True):
+    generator, loss = torch.Generator().manual_seed(5), 0.
+    for plane in planes.values():
+        u = plane.fields/dt
+        weights = torch.randn((*u.shape, 2), generator=generator, dtype=torch.float64).to(u.real)
+        weights = torch.view_as_complex(weights)
+        if not magnetic:
+            weights[..., 3:] = 0
+        loss = loss+(u*weights).sum(dim=(1, 2)).abs().square().sum()
+    return loss
+
+
+def gradient(project, epsilon, choice, f, **more):
+    leaf = epsilon.clone().requires_grad_()
+    model = DifferentiableSimulation(project, choice, observation='plane')
+    planes = model(leaf, f, **more)
+    loss = loss_of(planes, project.region.time_step)
+    value, = torch.autograd.grad(loss, leaf)
+    return loss.detach(), value, planes
+
+
+def inside(value, choice):
+    return value[tuple(slice(*(cells or (None, None))) for cells in choice.design_cells)]
+
+
+def relative(a, b):
+    return float((a-b).norm()/b.norm())
+
+
+@gpu
+@pytest.mark.parametrize('walls, injection, normal, scalar, limit', [
+    ('oo', 'soft', 'z', False, 2e-3), ('oo', 'oneway', 'x', True, 2e-3), ('cc', 'soft', 'y', False, 2e-3), ('ec', 'soft', 'z', True, .02)])
+def test_matches_the_discrete_adjoint_where_the_fields_decay(walls, injection, normal, scalar, limit):
+    project = scene(walls, injection=injection, normal=normal)
+    epsilon, f = medium(project, scalar), frequencies(project)
+    choice = options(project)
+    loss, value, planes = gradient(project, epsilon, choice, f)
+    expected_loss, expected, reference = gradient(project, epsilon, AdjointOptions(checkpoints=40), f)
+    report = planes['out'].report
+    for name in reference:
+        assert relative(planes[name].fields, reference[name].fields) < 1e-4
+    assert abs(float(loss/expected_loss)-1) < 1e-4
+    assert relative(inside(value, choice), inside(expected, choice)) < limit
+    outside = value.clone()
+    inside(outside, choice).zero_()
+    assert not outside.any() and report['last_backward']['residual'] < .02
+
+
+@gpu
+def test_matches_finite_differences_in_double_precision():
+    project = scene('cc', 'float64', steps=2000)
+    epsilon, f, choice = medium(project), frequencies(project), options(project)
+    _, value, _ = gradient(project, epsilon, choice, f)
+    model = DifferentiableSimulation(project, choice)
+    change = torch.zeros_like(epsilon)
+    target = inside(change, choice)
+    target.copy_(torch.randn(target.shape, generator=torch.Generator().manual_seed(8), dtype=torch.float64))
+    slopes = []
+    for h in (2e-3, 1e-3):
+        up, down = (loss_of(model(epsilon+sign*h*change, f), project.region.time_step) for sign in (1, -1))
+        slopes.append(float((up-down)/(2*h)))
+    slope = (4*slopes[1]-slopes[0])/3
+    assert float((value*change).sum()) == pytest.approx(slope, rel=2e-3)
+
+
+@gpu
+def test_settings_and_repeated_calls_give_one_gradient():
+    project = scene('cc')
+    epsilon, f, choice = medium(project), frequencies(project), options(project)
+    _, value, _ = gradient(project, epsilon, choice, f)
+    for more in (dict(sample_every=1), dict(sample_every=5, adjoint_steps=2498, source_steps=700)):
+        _, other, planes = gradient(project, epsilon, options(project, **more), f)
+        assert relative(other, value) < 2e-3 and planes['out'].report['sample_every'] == more['sample_every']
+    assert planes['out'].report['last_backward']['adjoint_steps'] == 2500        # whole strides
+    leaf = epsilon.clone().requires_grad_()
+    planes = DifferentiableSimulation(project, choice)(leaf, f)
+    fields = planes['out'].fields/project.region.time_step
+    first, = torch.autograd.grad(fields.abs().square().sum(), leaf, retain_graph=True)
+    again, = torch.autograd.grad(3*fields.abs().square().sum(), leaf, retain_graph=True)
+    zero, = torch.autograd.grad(0*fields.abs().sum(), leaf)
+    assert relative(again, 3*first) < 1e-5 and not zero.any()
+    plain = DifferentiableSimulation(project, choice)(epsilon, f)['out']
+    assert not plain.fields.requires_grad and relative(plain.fields, planes['out'].fields) < 1e-6
+
+
+@gpu
+def test_warns_where_fields_remain():
+    project = scene('cc')
+    with pytest.warns(UserWarning, match='of its peak'):
+        gradient(project, medium(project), options(project, adjoint_steps=60), frequencies(project)[:1])
+
+
+@gpu
+def test_memory_estimate_covers_the_peak():
+    project = scene('cc')
+    epsilon, f, choice = medium(project), frequencies(project), options(project)
+    torch.cuda.empty_cache()
+    before = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    _, _, planes = gradient(project, epsilon, choice, f)
+    assert torch.cuda.max_memory_allocated()-before <= planes['out'].report['gpu_reservation_bytes']
+    with pytest.raises(ValueError, match='smaller design_cells box'):
+        gradient(project, epsilon, options(project, gpu_budget_bytes=2**20), f)
+
+
+@gpu
+def test_memory_estimate_covers_planes_with_few_points():
+    """The driven cells fill the box around the points, however few they are."""
+    project = scene('oo', steps=600)
+    h, n = project.region.mesh, 640
+    project.region.size = (n*h, n*h, SHAPE[2]*h)
+    project.sources[0].size = (n*h, n*h, 0)
+    project.monitors = [project.monitors[0].model_copy(update=dict(id=str(k), size=((n-4)*h, (n-4)*h, 0), center=(0, 0, (8+k)*h))) for k in range(3)]
+    epsilon = torch.ones(n, n, SHAPE[2], device='cuda', requires_grad=True)
+    model = DifferentiableSimulation(project, SpectralAdjointOptions(design_cells=((200, 210), (200, 210), DESIGN)), quadrature_counts={str(k): (30, 30) for k in range(3)})
+    torch.cuda.empty_cache()
+    before = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    planes = model(epsilon, frequencies(project))
+    sum((plane.fields/project.region.time_step).abs().square().sum() for plane in planes.values()).backward()
+    assert torch.cuda.max_memory_allocated()-before <= planes['0'].report['gpu_reservation_bytes']
+
+
+def test_refuses_what_it_does_not_support():
+    project = scene('cc')
+    good = options(project)
+    for cells in ((None, None, DESIGN), ((6, 18), (7, 14), DESIGN), ((7, 18), (7, 14), (20, 60))):
+        with pytest.raises(ValueError, match='outside of the CPML'):
+            DifferentiableSimulation(project, SpectralAdjointOptions(design_cells=cells))
+    with pytest.raises(ValueError, match='design_cells must hold'):
+        SpectralAdjointOptions(design_cells=((3, 2), None, None))
+    for more in (dict(source_steps=3001), dict(adjoint_steps=500, source_steps=501)):
+        with pytest.raises(ValueError, match='source_steps must not exceed'):
+            DifferentiableSimulation(project, options(project, **more))
+    with pytest.raises(ValueError, match='positive integer'):
+        SpectralAdjointOptions(sample_every=0)
+    for change in (dict(material_sampling='cell'), dict(mesh_type='graded'), dict(backend='cpu')):
+        other = project.model_copy(deep=True)
+        for name, value in change.items():
+            setattr(other.region, name, value)
+        with pytest.raises(ValueError, match='gradient="spectral" requires'):
+            DifferentiableSimulation(other, good)
+    with pytest.raises(ValueError, match='plane observations'):
+        DifferentiableSimulation(project, good, observation='point')
+    with pytest.raises(ValueError, match='conflicts'):
+        DifferentiableSimulation(project, good, gradient='reverse')
+    model = DifferentiableSimulation(project, good)
+    assert model.gradient == 'spectral' and model.observation == 'plane'
+    with pytest.raises(ValueError, match='CUDA tensor'):
+        model(torch.ones(project.region.shape), [5e14])
+    with pytest.raises(ValueError, match='fixed_epsilon applies only'):
+        model(torch.ones(project.region.shape), [5e14], fixed_epsilon=torch.ones(project.region.shape))
+
+
+def test_pulses_have_the_wanted_transform():
+    theta = 2*math.pi*torch.tensor([.0171, .0203, .0225], dtype=torch.float64)
+    basis, matrix = _pulses(theta, 1200, None)
+    wanted = torch.tensor([.3-1j, 2+.5j, -.7j], dtype=torch.complex128)
+    series = (matrix @ torch.cat([wanted.real, wanted.imag])) @ basis
+    z = torch.exp(1j*theta[:, None]*(torch.arange(len(series))+1))
+    assert torch.allclose((z*series).sum(dim=1), wanted, rtol=0, atol=1e-10)
+    with pytest.raises(ValueError, match='too close'):
+        _pulses(theta*torch.tensor([1, 1, .9001]), 400, None)

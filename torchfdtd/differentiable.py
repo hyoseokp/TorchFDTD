@@ -179,7 +179,7 @@ class _System(FaceCurl):
             g.cpml[key]=[]
             self.keys[key]=[]
             for seg in segs:
-                item={'slice':seg['slice'], 'psi':initial(seg['shape']),
+                item={'slice':seg['slice'], 'psi':initial(seg['shape']), 'profile':seg['profile'], 'side':seg['side'],
                       **{name:self.tensor(seg[name]) for name in ('b','c','inv_k')}}
                 self.keys[key].append(len(self.segments))
                 self.segments.append(item)
@@ -659,7 +659,7 @@ class DifferentiableSimulation(torch.nn.Module):
     for point DFTs. Lengths are in micrometres.
 
     Choose execution="resident", "streamed" or "tiled" and a compatible
-    gradient="checkpoint", "reverse" or "graph". Typed options may
+    gradient="checkpoint", "reverse", "spectral" or "graph". Typed options may
     supply the schedule. A tile_plan supplies the overlapping crops.
     For material="ade" or "tensor_ade", pass epsilon infinity and
     ade=(strength, omega0, gamma). Use material="tensor" for dielectric

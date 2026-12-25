@@ -829,6 +829,10 @@ class _RegionSource:
             out += [f'{self.psi} u{axis}{t}{lane} = {self.zero};' for axis in self.side_pml for t in range(1, T)]
         if self.sooner:
             out += [self.declare(f'ee{lane}_', self.E) for lane in self.lanes]+[f'{self.psi} gg{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
+        if self.wound or self.k.bloch[0]:                     # the same values of the other image
+            fields = (('hh', self.H), ('ee' if self.sooner else 'e_', self.E)) if self.ahead else (('h_', self.H), ('e_', self.E))
+            out += [self.declare(self.other(f'{name}{lane}_'), components) for lane in self.lanes for name, components in fields]
+            out += [f'{self.psi} {self.other("gg" if self.sooner else "g")}{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
         if self.sooner or self.code_ahead:
             out.append('unsigned int next_code = 0;')
         if self.k.palette:
@@ -1061,36 +1065,81 @@ class _RegionSource:
             return lines if not (edge and lines) else [f'if ({x} < i1{"" if k.periodic[0] else f" && {x} <= {last}"}) {{', *lines, '}']
 
         def plane(array, name, x):
+            """The loads of a plane, and what they add for values beyond a seam."""
+            values = [(c*k.step, [f'{name}{lane}_{c}' for lane in self.lanes]) for c in (self.H if array == 'Hi' else self.E)]
+            at = f'{array}+{place(x)}*{3*k.step}+row'
+            lines = [f'{{ const {self.real}* a = {at};',
+                     *(f'{{ const {kind} v = load((const {kind}*)(a+{start})); '+' '.join(f'{name} = v.{"xyzw"[lane]};' for lane, name in enumerate(names))+' }' for start, names in values), '}']
             turn = self.turn(x, edge) if array in ('Hi', 'Ei') else None
-            value = 'load((const {0}*)(a+{1}))' if turn is None else f'turned((const {{0}}*)(a+{{1}}), a+{{1}}+beside_{array[0]}, turn_here)'
-            return [f'{{ const {self.real}* a = {array}+{place(x)}*{3*k.step}+row;'+(f' const {self.real}2 turn_here = {turn};' if turn else ''),
-                    *(f'{{ const {kind} v = {value.format(kind, c*k.step)}; '+' '.join(f'{name}{lane}_{c} = v.{"xyzw"[lane]};' for lane in self.lanes)+' }'
-                      for c in (self.H if array == 'Hi' else self.E)), '}']
+            return lines, [(turn, 'true', kind, f'{at}+{start}+beside_{array[0]}', names) for start, names in values if turn]
+
+        def memory(name, x, read='load({})'):
+            """The same for the CPML memory of the tile axes."""
+            turn, lines, beyond = self.turn(f'{x}-1', edge), [], []
+            for axis in self.side_pml:
+                for lane in self.lanes:
+                    inside, at = f'in{axis}{self.lane_of(axis, lane)}', f'psi{axis}i+{self.memory_at(axis, place(x), lane)}'
+                    lines.append(f'if ({inside}) {name}{axis}{lane} = {read.format(at)};')
+                    beyond += [(turn, inside, self.psi, f'{at}+beside_psi{axis}', [f'{name}{axis}{lane}.{part}' for part in 'xyzw'[:2*self.terms]])]*(turn is not None)
+            return lines, beyond
+
+        def load(x, *parts, last=k.shape[0]-1):
+            lines, beyond = [line for part, _ in parts for line in part], [item for _, more in parts for item in more]
+            return inside(x, lines+self.beside(beyond)+([] if self.ahead else self.turned(beyond)), last)
         if self.sooner:
             out = [' '.join([f'h_{lane}_{c} = hh{lane}_{c};']*(c in self.H)+[f'e_{lane}_{c} = ee{lane}_{c};']*(c in self.E)) for lane in self.lanes for c in range(3)]
             out += [f'g{axis}{lane} = gg{axis}{lane};' for axis in self.side_pml for lane in self.lanes]+['code = next_code;']
-            later = place(f'{x}+1')
-            memory = [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = {self.fetch(f"psi{axis}", self.memory_at(axis, later, lane), self.psi, self.turn(x, edge), "load({})")};'
-                      for axis in self.side_pml for lane in self.lanes]
-            code = f'next_code = load((const unsigned {"int" if W == 4 else "short"}*)(codes+{later}*{k.step}+cell));'
-            return out+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1')+plane('Ei', 'ee', f'{x}+1')+[code])+inside(f'{x}+1', memory, k.shape[0])
+            later = f'{x}+1'
+            code = f'next_code = load((const unsigned {"int" if W == 4 else "short"}*)(codes+{place(later)}*{k.step}+cell));'
+            return out+load(later, plane('Hi', 'hh', later), plane('Ei', 'ee', later), ([code], []))+load(later, memory('gg', later), last=k.shape[0])
         if self.ahead:
-            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(partial)};' for lane in self.lanes for c in self.H]+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
+            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(partial)};' for lane in self.lanes for c in self.H]+load(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
         else:
-            out = inside(x, plane('Hi', 'h_', x))
+            out = load(x, plane('Hi', 'h_', x))
         if not k.palette:
             material = plane('gain', 'k', x)
         elif self.code_ahead:
             out += ['code = next_code;']+inside(f'{x}+1', [f'next_code = load((const unsigned int*)(codes+{place(f"{x}+1")}*{k.step}+cell));'])
-            material = []
+            material = [], []
         elif W == 4:
-            material = [f'code = *(const unsigned int*)(codes+{place(x)}*{k.step}+cell);']
+            material = [f'code = *(const unsigned int*)(codes+{place(x)}*{k.step}+cell);'], []
         else:
-            material = ['code = '+' | '.join(f'((unsigned int)codes[{place(x)}*{k.step}+cell+{lane}] << {8*lane})' for lane in self.lanes)+';']
-        read = 'load({})' if self.ahead else '*({})'
-        memory = [f'if (in{axis}{self.lane_of(axis, lane)}) g{axis}{lane} = {self.fetch(f"psi{axis}", self.memory_at(axis, place(x), lane), self.psi, self.turn(f"{x}-1", edge), read)};'
-                  for axis in self.side_pml for lane in self.lanes]
-        return out+inside(x, material+plane('Ei', 'e_', x))+inside(x, memory, k.shape[0])
+            material = ['code = '+' | '.join(f'((unsigned int)codes[{place(x)}*{k.step}+cell+{lane}] << {8*lane})' for lane in self.lanes)+';'], []
+        return out+load(x, material, plane('Ei', 'e_', x))+load(x, memory('g', x, 'load({})' if self.ahead else '*({})'), last=k.shape[0])
+
+    def beside(self, items):
+        """Load the same values of the other image, if they lie beyond a seam. items: (turn, condition, kind, place, names)."""
+        out = []
+        for turn, group in itertools.groupby(items, key=lambda item: item[0]):
+            out += [f'{{ const {self.real}2 turn_here = {turn}; if (turn_here.x != 1 || turn_here.y != 0) {{',
+                    *(f'if ({inside}) {{ const {kind} v = load((const {kind}*)({at})); '+' '.join(f'{self.other(name)} = v.{"xyzw"[n]};' for n, name in enumerate(names))+' }'
+                      for _, inside, kind, at, names in group), '} }']
+        return out
+
+    def turned(self, items):
+        """Turn the loaded values with them. In FP32 this waits until the next position, by which they have arrived."""
+        out = []
+        for turn, group in itertools.groupby(items, key=lambda item: item[0]):
+            out += [f'{{ const {self.real}2 turn_here = {turn}; if (turn_here.x != 1 || turn_here.y != 0) {{',
+                    *(f'if ({inside}) {{ '+' '.join(f'{name} = turn_here.x*{name}+turn_here.y*{self.other(name)};' for name in names)+' }' for _, inside, _, _, names in group), '} }']
+        return out
+
+    @staticmethod
+    def other(name):
+        return 'b'+name
+
+    def pending(self, edge):
+        """What enter() left to turn: at position i the values loaded at i-1."""
+        if not self.ahead:
+            return []
+        def fields(name, components, x):
+            return [(self.turn(x, edge), 'true', None, None, [f'{name}{lane}_{c}' for lane in self.lanes for c in components])]
+        def memory(name, x):
+            return [(self.turn(x, edge), f'in{axis}{self.lane_of(axis, lane)}', None, None, [f'{name}{axis}{lane}.{part}' for part in 'xyzw'[:2*self.terms]])
+                    for axis in self.side_pml for lane in self.lanes]
+        items = (fields('hh', self.H, 'i+1')+fields('ee', self.E, 'i+1')+memory('gg', 'i') if self.sooner
+                 else fields('hh', self.H, 'i+1')+fields('e_', self.E, 'i')+memory('g', 'i-1'))
+        return self.turned([item for item in items if item[0]])
 
     def store_fields(self, array, name, x, when='keep'):
         kind = f'{self.real}{self.W}'
@@ -1231,6 +1280,7 @@ class _RegionSource:
             out += [f'seen{j} = progress[{at}];' for j, at in enumerate(beside)]+['}']
         if events:
             out += [f'const unsigned int drive{n} = {self.word(n)};' for n in range(len(self.channels))]
+        out += self.pending(edge)
         out.append(f'const bool keep = own && i >= x0+{T};')  # planes q of level T from x0 on
         if self.table:
             out.append('code0 = code;')

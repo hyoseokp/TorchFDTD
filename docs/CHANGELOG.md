@@ -12,6 +12,9 @@ Commits that only record validation evidence or documentation ("Record ...",
 ### Added
 
 - `DifferentiableSimulation(..., gradient="spectral")` with `SpectralAdjointOptions` computes permittivity gradients of 3D frequency planes from two CUDA runs of up to four steps per launch ([SPECTRAL_ADJOINT.md](SPECTRAL_ADJOINT.md)). On a GH200 one gradient of a metalens tile of 730 × 730 × 125 cells with nine wavelengths and 1200 steps takes 2.2 s instead of 7.8 s with the recorded adjoint. The gradient assumes that the fields decay within the run and is zero outside `design_cells`. The feature is experimental, and the default gradient is unchanged (7ea8283).
+- The documentation site has [guides](https://hyoseokp.github.io/TorchFDTD/#guides) that start from a question, such as metalens inverse design on a GPU, the spectrum of a periodic metasurface or a slow Meep run, each also as Markdown for agents (fc735ed).
+- `examples/metalens_inverse_design.py` optimizes a 2D silicon metalens and checks the binary lens on half the mesh. `examples/metasurface_with_network.py` trains a metasurface and a neural network with one loss (fc735ed).
+- `server.json` describes the MCP server for the MCP registry, where releases list it from the next one on (fc735ed).
 
 ## 1.10.0 (2026-12-24)
 

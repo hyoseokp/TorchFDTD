@@ -3,7 +3,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/assets/**", "AGENTS.md", "README.md", ".github/workflows/pages.yml"]
+    paths: ["site/**", "scripts/build_site.py", "docs/assets/**", "AGENTS.md", "README.md", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:
@@ -25,19 +25,22 @@ jobs:
       - uses: actions/checkout@v4
       - name: Assemble the site
         run: |
-          mkdir -p _site/assets
-          cp site/index.html site/llms.txt _site/
-          # One plain-text file for language models: the agent guide, the README and the core documentation.
-          for f in AGENTS.md README.md docs/PYTHON_BATCH.md docs/DIFFERENTIABLE_FDTD.md docs/EXECUTION_MODES.md docs/INSTALL.md docs/PIC.md; do
-            printf '\n\n# File: %s\n\n' "$f"; cat "$f"
-          done > _site/llms-full.txt
-          cp site/assets/* _site/assets/
-          cp docs/assets/metalens-volume.gif docs/assets/adjoint-inverse-design.png \
-             docs/assets/paper-e1-lens.png docs/assets/paper-e2-e3-holograms.png \
-             docs/assets/microring-pulse-poster.png docs/assets/metalens-3d-poster.png _site/assets/
+          python3 -m pip install "markdown>=3.5" "pytest>=8"
+          python3 -m pytest -q --noconftest tests/test_site.py
+          python3 scripts/build_site.py --output _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
+      # Bing and the other IndexNow search engines fetch the changed pages without waiting for a crawl.
+      - name: Announce the pages to IndexNow
+        continue-on-error: true
+        env:
+          KEY: eb00cac0b4c78c24763a29adf08932ad
+        run: |
+          grep -o '<loc>[^<]*' _site/sitemap.xml | cut -c6- | jq -R . | jq -s --arg key "$KEY" \
+            '{host: "hyoseokp.github.io", key: $key, keyLocation: "https://hyoseokp.github.io/TorchFDTD/\($key).txt", urlList: .}' > indexnow.json
+          curl -sS -o /dev/null -w 'IndexNow answered %{http_code}\n' -H 'Content-Type: application/json; charset=utf-8' \
+            --data @indexnow.json https://api.indexnow.org/indexnow

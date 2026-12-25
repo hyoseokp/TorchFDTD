@@ -10,6 +10,10 @@ TorchFDTD simulates 2D and 3D photonic devices (waveguides, couplers, ring reson
 - [README](https://github.com/hyoseokp/TorchFDTD/blob/main/README.md): quick start, inverse design example, performance and validation
 - [Full text for language models](https://hyoseokp.github.io/TorchFDTD/llms-full.txt): the agent guide, README and core documentation in one file
 
+## Guides
+
+<!-- guides -->
+
 ## Documentation
 
 - [Python and batch API](https://github.com/hyoseokp/TorchFDTD/blob/main/docs/PYTHON_BATCH.md)

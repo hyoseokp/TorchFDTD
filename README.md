@@ -4,9 +4,9 @@
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.22928834.svg)](https://doi.org/10.5281/zenodo.22928834)
 [![PyPI](https://img.shields.io/pypi/v/torchfdtd.svg)](https://pypi.org/project/torchfdtd/)
 
-https://github.com/user-attachments/assets/021d317c-bd63-4019-8391-9211d9be4166
+[![A silicon wavelength splitter takes shape during inverse design, routes two pulses, and a metalens focuses a third, all computed with 3D TorchFDTD](docs/assets/torchfdtd-film.webp)](docs/assets/torchfdtd-film.mp4)
 
-*Also on YouTube: [TorchFDTD Explained: GPU-Accelerated FDTD for Inverse Design](https://www.youtube.com/watch?v=l9mPIDTsBns).*
+*Inverse design of a silicon wavelength splitter, pulses at 1.31 and 1.55 µm through it, and a pulse through a 448-pillar metalens. Every light field is a full 3D TorchFDTD solution. [Full-resolution video](docs/assets/torchfdtd-film.mp4) · [Model and reproduction](docs/assets/torchfdtd-film.md) · [How TorchFDTD works, on YouTube](https://www.youtube.com/watch?v=l9mPIDTsBns).*
 
 Open-source GPU FDTD for photonics, with PyTorch gradients and a browser workbench. MIT licensed.
 
@@ -129,6 +129,8 @@ This route reuses packages available in the base Python environment. Install a s
 </details>
 
 ### Use from an AI agent
+
+<!-- mcp-name: io.github.hyoseokp/torchfdtd -->
 
 [AGENTS.md](https://github.com/hyoseokp/TorchFDTD/blob/main/AGENTS.md) tells coding agents when TorchFDTD fits a request, which example to start from, how to check a simulation and how to cite it. The `mcp` extra adds a [Model Context Protocol](https://modelcontextprotocol.io) server with tools to fetch example projects, validate and run them, normalise flux against a reference, export Python scripts, and take a GDS layout to waveguide modes and S-parameters:
 
@@ -324,6 +326,7 @@ Behind: single-problem multi-GPU (experimental slab decomposition, verified bit 
 
 ## Documentation
 
+- [Guides](https://hyoseokp.github.io/TorchFDTD/#guides): metalens inverse design, metasurface spectra, training optics with a neural network, S-parameters from GDS, ring resonators, moving from Meep to a GPU
 - [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [spectral adjoint](docs/SPECTRAL_ADJOINT.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
 - [Photonic integrated circuits](docs/PIC.md), [mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)

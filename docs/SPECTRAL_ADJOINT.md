@@ -49,8 +49,8 @@ samples over its peak. Above 20% a warning is issued. More steps reduce the erro
 
 - `design_cells`: for x, y and z the first cell and the end (exclusive) of the differentiated box, or `None` for the whole
   axis. The box holds no source and no CPML cell. **Outside of it the gradient is zero, whatever the derivative is.**
-- `adjoint_steps`: steps of the backward run, by default those of the project.
-- `source_steps`: length of the pulses of the backward run. By default the shortest that separates the frequencies well.
+- `adjoint_steps`: steps of the backward run, by default those of the project, rounded up to a multiple of the sampling stride.
+- `source_steps`: length of the pulses of the backward run, at most its steps. By default the shortest that separates the frequencies well.
   Frequencies that are too close to each other for the length of the run are refused.
 - `sample_every`: steps between two samples of the design cells. By default chosen from the spectrum of the sources, at most 16.
 - `gpu_budget_bytes`: limit of the estimated memory, besides 80% of the free GPU memory. `report["gpu_reservation_bytes"]`

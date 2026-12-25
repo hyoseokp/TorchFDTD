@@ -128,9 +128,10 @@ def test_settings_and_repeated_calls_give_one_gradient():
     project = scene('cc')
     epsilon, f, choice = medium(project), frequencies(project), options(project)
     _, value, _ = gradient(project, epsilon, choice, f)
-    for more in (dict(sample_every=1), dict(sample_every=5, adjoint_steps=2500, source_steps=700)):
+    for more in (dict(sample_every=1), dict(sample_every=5, adjoint_steps=2498, source_steps=700)):
         _, other, planes = gradient(project, epsilon, options(project, **more), f)
         assert relative(other, value) < 2e-3 and planes['out'].report['sample_every'] == more['sample_every']
+    assert planes['out'].report['last_backward']['adjoint_steps'] == 2500        # whole strides
     leaf = epsilon.clone().requires_grad_()
     planes = DifferentiableSimulation(project, choice)(leaf, f)
     fields = planes['out'].fields/project.region.time_step
@@ -162,6 +163,24 @@ def test_memory_estimate_covers_the_peak():
         gradient(project, epsilon, options(project, gpu_budget_bytes=2**20), f)
 
 
+@gpu
+def test_memory_estimate_covers_planes_with_few_points():
+    """The driven cells fill the box around the points, however few they are."""
+    project = scene('oo', steps=600)
+    h, n = project.region.mesh, 640
+    project.region.size = (n*h, n*h, SHAPE[2]*h)
+    project.sources[0].size = (n*h, n*h, 0)
+    project.monitors = [project.monitors[0].model_copy(update=dict(id=str(k), size=((n-4)*h, (n-4)*h, 0), center=(0, 0, (8+k)*h))) for k in range(3)]
+    epsilon = torch.ones(n, n, SHAPE[2], device='cuda', requires_grad=True)
+    model = DifferentiableSimulation(project, SpectralAdjointOptions(design_cells=((200, 210), (200, 210), DESIGN)), quadrature_counts={str(k): (30, 30) for k in range(3)})
+    torch.cuda.empty_cache()
+    before = torch.cuda.memory_allocated()
+    torch.cuda.reset_peak_memory_stats()
+    planes = model(epsilon, frequencies(project))
+    sum((plane.fields/project.region.time_step).abs().square().sum() for plane in planes.values()).backward()
+    assert torch.cuda.max_memory_allocated()-before <= planes['0'].report['gpu_reservation_bytes']
+
+
 def test_refuses_what_it_does_not_support():
     project = scene('cc')
     good = options(project)
@@ -170,6 +189,9 @@ def test_refuses_what_it_does_not_support():
             DifferentiableSimulation(project, SpectralAdjointOptions(design_cells=cells))
     with pytest.raises(ValueError, match='design_cells must hold'):
         SpectralAdjointOptions(design_cells=((3, 2), None, None))
+    for more in (dict(source_steps=3001), dict(adjoint_steps=500, source_steps=501)):
+        with pytest.raises(ValueError, match='source_steps must not exceed'):
+            DifferentiableSimulation(project, options(project, **more))
     with pytest.raises(ValueError, match='positive integer'):
         SpectralAdjointOptions(sample_every=0)
     for change in (dict(material_sampling='cell'), dict(mesh_type='graded'), dict(backend='cpu')):

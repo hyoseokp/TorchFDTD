@@ -42,7 +42,7 @@ class SpectralAdjointOptions:
 
     design_cells: for x, y and z the first cell and the end (exclusive) of the box in which epsilon is differentiated, or
         None for the whole axis. Outside of it the gradient is zero whatever the derivative is. It holds no source and no CPML cell.
-    adjoint_steps: time steps of the second run, by default those of the project.
+    adjoint_steps: time steps of the second run, by default those of the project. Rounded up to whole strides of sample_every.
     source_steps: length of the pulses that drive it, by default as short as the spacing of the frequencies allows.
     sample_every: steps between two samples of the design cells, by default from the spectrum of the sources.
     gpu_budget_bytes: upper bound of the memory estimate, besides 80% of the free GPU memory.
@@ -146,7 +146,7 @@ def _pulses(theta, steps, length):
     The pulses are cos and sin of every frequency under a sin^2 window. The matrix makes the sum of s[n] z^(n+1) over the
     steps equal to B at all frequencies together."""
     best = None
-    for pulse in [length] if length else [max(8, steps*eighths//8) for eighths in range(1, 8)]:
+    for pulse in [length] if length else [steps*eighths//8 for eighths in range(1, 8) if steps*eighths >= 64]:
         at = torch.arange(pulse, dtype=torch.float64)
         phase = torch.outer(theta, at+1)
         window = torch.sin(math.pi*(at+.5)/pulse)**2
@@ -172,6 +172,8 @@ class _SpectralPlaneSimulation:
         self.project = Project.model_validate(project.model_dump())
         _validate(self.project)
         self.box = _design_box(self.project, self.options)
+        if (self.options.source_steps or 0) > (self.options.adjoint_steps or self.project.region.steps):
+            raise ValueError('source_steps must not exceed the steps of the backward run.')
         r = self.project.region
         active = [m for m in self.project.monitors if m.enabled]
         if not active or any(m.kind != 'field' for m in active):
@@ -189,10 +191,19 @@ class _SpectralPlaneSimulation:
             plan = plane_plan(r, monitor, counts.get(monitor.id))
             maps = [interpolation_map(r, component, plan['points_um']) for component in COMPONENTS]
             self.planes.append((monitor, plan, maps))
+        self.driven = sum(math.prod(end-first for first, end in self._cells(*pair)[2]) for _, _, maps in self.planes for pair in maps)
         self.signature, self.fingerprint = _plane_signature(self.project), _run_fingerprint(self.project)
         self._snapshot = self.project.model_dump()
         self._internal = self.project.model_copy(deep=True)
         self._internal.monitors = [Monitor()]
+
+    def _cells(self, index, weight):
+        """(points in use, their cells per corner, box of these cells) of an interpolation map."""
+        ny, nz = self.project.region.shape[1:]
+        used = (weight != 0).any(axis=1)
+        cells = index[used]//3
+        at = cells//(ny*nz), cells//nz % ny, cells % nz
+        return used, at, tuple((int(a.min()), int(a.max())+1) for a in at)
 
     @property
     def plan(self):
@@ -204,6 +215,11 @@ class _SpectralPlaneSimulation:
         if not len(f) or not bool(torch.isfinite(f).all()) or bool((f <= 0).any()) or bool((f*self.project.region.time_step >= .5).any()):
             raise ValueError('Frequencies must be nonempty, finite, positive and below temporal Nyquist.')
         return 2*math.pi*f*self.project.region.time_step
+
+    @staticmethod
+    def _rows(every):
+        """Steps whose increments are computed together. Among the automatic strides, 15 gives the most."""
+        return every*math.ceil(16/every)
 
     def reservation(self, frequency_count, *, material_components=3):
         """Estimated peak GPU bytes of a forward or backward call besides the tensors of the caller."""
@@ -217,7 +233,11 @@ class _SpectralPlaneSimulation:
         points = sum(len(plan['weights']) for _, plan, _ in self.planes)
         spectra = 2*frequency_count*design*real
         # Fields in two banks, inverse permittivity with the gains of the kernel or its codes, samples and transforms.
-        total = (12+6)*real*cells+psi+spectra+(SAMPLES+1)*design*real+points*6*(4*frequency_count*real+8*(8+2*real))+2**27
+        run = (12+6)*real*cells+psi+(SAMPLES+1)*design*real
+        # The driven cells take three copies of their transforms before the backward run, then their amplitudes and the rows of the feed.
+        seeds = 6*frequency_count*self.driven*real
+        feed = (2*frequency_count+self._rows(self.options.sample_every or 15))*self.driven*real
+        total = max(run+feed, 3*real*cells+seeds)+spectra+points*6*(4*frequency_count*real+8*(8+2*real))+2**27
         return dict(gpu_reservation_bytes=total, design_spectra_bytes=spectra)
 
     def _admit(self, frequencies, device):
@@ -227,7 +247,7 @@ class _SpectralPlaneSimulation:
         if needed['gpu_reservation_bytes'] > limit:
             raise ValueError(f'gradient="spectral" needs about {needed["gpu_reservation_bytes"]/2**30:.2f} GiB of GPU memory and '
                              f'{limit/2**30:.2f} GiB are available. {needed["design_spectra_bytes"]/2**30:.2f} GiB of it hold the spectra of the '
-                             'design cells: use a smaller design_cells box or fewer frequencies.')
+                             'design cells: use a smaller design_cells box, fewer frequencies or smaller planes.')
         return needed
 
     def _sampling(self, sources, theta, steps, launch):
@@ -345,7 +365,6 @@ class _SpectralPlaneSimulation:
     def _seeds(self, epsilon, theta, gradient):
         """Boxes of driven cells and the transforms [2K][cell] of their increments, over a common scale."""
         r, C = self.project.region, self.project.region.rectangular_courant
-        ny, nz = r.shape[1:]
         half, z = torch.exp(.5j*theta), torch.exp(1j*theta)
         feeds, values, start = [], [], 0
         for _, plan, maps in self.planes:
@@ -354,10 +373,7 @@ class _SpectralPlaneSimulation:
                 g = gradient[:, start:start+points, c].conj().resolve_conj()
                 if not bool((g != 0).any()):
                     continue
-                used = (weight != 0).any(axis=1)
-                cells = index[used]//3
-                at = cells//(ny*nz), cells//nz % ny, cells % nz
-                box = tuple((int(a.min()), int(a.max())+1) for a in at)
+                used, at, box = self._cells(index, weight)
                 sizes = [end-first for first, end in box]
                 place = ((at[0]-box[0][0])*sizes[1]+at[1]-box[1][0])*sizes[2]+at[2]-box[2][0]
                 q = torch.zeros((len(theta), math.prod(sizes)), dtype=g.dtype, device=g.device)
@@ -388,10 +404,11 @@ class _SpectralPlaneSimulation:
             raise RuntimeError('The derivative of the loss is nonfinite.')
         every, steps = report['sample_every'], options.adjoint_steps or self.project.region.steps
         basis, matrix = _pulses(theta, steps, options.source_steps)
+        steps = every*math.ceil(steps/every)                  # whole strides, which take in the end of the pulse
         amplitudes = matrix.to(values) @ values
         del values
         pulse = basis.shape[1]
-        rows = every*math.ceil(16/every)                      # steps whose increments are computed together
+        rows = self._rows(every)
         basis = torch.nn.functional.pad(basis, (0, -pulse % rows)).to(amplitudes)
         system, kernel, codes, _ = self._prepare(epsilon, feeds=feeds, feed_steps=rows, most=report['steps_per_launch'], codes=codes)
         system.grid.E = system.grid.H = None
@@ -399,7 +416,7 @@ class _SpectralPlaneSimulation:
         system.grid.inverse_permittivity = None
         self._tune(kernel, 'adjoint')
         design = _Spectra(kernel, self.box, theta, every, forward=spectra)
-        for step in range(0, steps-steps % every, every):
+        for step in range(0, steps, every):
             driven = step < basis.shape[1]
             if driven and step % rows == 0:
                 torch.matmul(basis[:, step:step+rows].T, amplitudes, out=kernel.feed)

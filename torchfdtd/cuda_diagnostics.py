@@ -110,8 +110,9 @@ extern "C" __global__ void diagnostic_partial(
 #else
     for (long long i=start+threadIdx.x; i<n && i<start+1024*ROWS; i+=256) {
         const long long at = kind<2 ? place(i) : i;
-        double re = (double)data[STRIDE*at];
-        double im = STRIDE==2 ? (double)data[STRIDE*at+1] : 0.;
+        const long long first = kind<2 ? FIRST : STRIDE*at;
+        double re = (double)data[first];
+        double im = STRIDE==2 ? (double)data[first+(kind<2 ? BESIDE : 1)] : 0.;
         if (!isfinite(re) || !isfinite(im)) bad=1;
         if (kind==3) continue;
         double scale=factors[d];
@@ -168,7 +169,7 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
     }
     reduce(sum,peak,bad,out);
 }
-'''.replace('REAL', real).replace('STRIDE', str(stride)).replace('PAIRED', str(int(self.paired))).replace('ROWS', str(self.rows)).replace('CELLS', str(CELLS))
+'''.replace('FIRST', 'STRIDE*at' if stepper is None else 'at').replace('BESIDE', '1' if stepper is None else str(stepper.kernel.image_cells)).replace('REAL', real).replace('STRIDE', str(stride)).replace('PAIRED', str(int(self.paired))).replace('ROWS', str(self.rows)).replace('CELLS', str(CELLS))
         source = source.replace('PLACE', self._place(stepper))
         with cupy.cuda.Device(self.device), self._stream():
             self.kernel, self.module = _compile(source, self.device,

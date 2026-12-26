@@ -170,3 +170,26 @@ def test_output_growth_does_not_hold_expired_cuda_allocation():
     grown=workspace.array('output_packet',(3*count,),torch.uint8,invalidate_bindings=False)
     retained.fill_(7);grown.fill_(9)
     assert bool((retained==7).all()) and bool((grown==9).all())
+
+
+def test_first_upload_into_a_recycled_block_waits_for_the_pending_compute():
+    # The allocator hands a freed block to the same stream at once. An upload on
+    # another stream must still wait for the work that last used the block.
+    gpu()
+    workspace = TileWorkspace('cuda', asynchronous=True)
+    values = torch.arange(2**22, dtype=torch.float32)
+    torch.cuda.empty_cache()
+    busy = torch.zeros(4096, 4096, device='cuda')
+    product = torch.empty_like(busy)
+    torch.mm(busy, busy, out=product)
+    torch.cuda.synchronize()
+    stale = torch.empty(values.numel(), dtype=values.dtype, device='cuda')
+    for _ in range(100):torch.mm(busy, busy, out=product)
+    stale.fill_(7)
+    pointer = stale.data_ptr()
+    del stale
+    assert not torch.cuda.current_stream().query()
+    uploaded = workspace.copy('payload', values)
+    assert uploaded.data_ptr() == pointer
+    torch.testing.assert_close(uploaded.cpu(), values, rtol=0, atol=0)
+    workspace.drain()

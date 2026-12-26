@@ -280,18 +280,18 @@ TorchFDTD 1.9.0 and later [advance several time steps per kernel launch](docs/CU
 
 ## Compared with Meep on the same GPU
 
-Meep's development version (1.37.0b0) can run on NVIDIA GPUs. The two solvers on one GH200 in single precision, in 10⁹ cell updates per second:
+Meep's development version (1.37.0b0) can run on NVIDIA GPUs. The two solvers on the GH200 in single precision, in 10⁹ cell updates per second:
 
-| Scene | TorchFDTD 1.10.0 | Meep, CUDA backend | Faster |
+| Scene | TorchFDTD | Meep, CUDA backend | Faster |
 |---|---:|---:|---|
-| 3D box, 256 × 256 × 256 | 113.7 | 15.4 | TorchFDTD, 7.4× |
-| 3D box, 512 × 512 × 512 | 142.4 | 18.5 | TorchFDTD, 7.7× |
-| 2D, 4096 × 4096 | 619.9 | 42.7 | TorchFDTD, 14.5× |
-| Periodic unit cell, two planes of 20 frequencies | 149.2 | 17.5 | TorchFDTD, 8.5× |
-| Dispersive (Lorentz) medium, default settings | 7.2 | 8.0 | Meep, 1.1× |
-| Bloch boundaries with a phase | 2.1 | 9.4 | Meep, 4.4× |
+| 3D box, 256 × 256 × 256 | 113.5 | 15.4 | TorchFDTD, 7.4× |
+| 3D box, 512 × 512 × 512 | 141.9 | 18.5 | TorchFDTD, 7.7× |
+| 2D, 4096 × 4096 | 672.2 | 42.7 | TorchFDTD, 15.8× |
+| Periodic unit cell, two planes of 20 frequencies | 157.2 | 17.5 | TorchFDTD, 9.0× |
+| Dispersive (Lorentz) medium, default settings | 7.7 | 8.0 | Meep, 1.04× |
+| Bloch boundaries with a phase | 65.7 | 9.4 | TorchFDTD, 7.0× |
 
-In double precision TorchFDTD is 3.5 to 7 times as fast in the scenes without dispersion and Bloch phase. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
+In double precision TorchFDTD is 3 to 6 times as fast in the scenes without dispersion, and Meep 1.3 times with it. Bloch fields run at this speed in the development version; TorchFDTD 1.10.0 reaches 2.1. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
 
 <!-- meep-comparison:start -->
 ## Compared with Meep

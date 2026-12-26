@@ -43,7 +43,7 @@ Four devices were run in both solvers on the same grid, time step, source and mo
 
 The time stepping of the 3D metalens (3.4 million cells, 2,500 steps) took 0.17 s on one NVIDIA GH200 in single precision. Meep 1.34 took 129 s on 4 CPU cores of a shared workstation in double precision, which is an upper bound for Meep. These runs used Meep on the CPU. [Conditions, scripts and records](docs/MEEP_COMPARISON.md).
 
-On the same GH200, Meep's CUDA backend took 2.9 s for this metalens in single precision. Over a set of test scenes with ordinary materials, TorchFDTD stepped 7 to 15 times as fast. Meep was 4.4 times as fast with a Bloch phase and slightly faster with a dispersive medium in default settings, and it finishes a single short 2D run sooner because it compiles no kernels. [Speed on the same GPU](docs/MEEP_GPU_COMPARISON.md).
+On the same GH200, Meep's CUDA backend took 2.9 s for this metalens in single precision. Over a set of test scenes with ordinary materials, TorchFDTD stepped 7 to 16 times as fast, and with a Bloch phase 7 times (in the development version; Meep is 4.4 times as fast as TorchFDTD 1.10.0 there). Meep was slightly faster with a dispersive medium in default settings, and it finishes a single short 2D run sooner because it compiles no kernels. [Speed on the same GPU](docs/MEEP_GPU_COMPARISON.md).
 
 ## Translate a Meep script
 

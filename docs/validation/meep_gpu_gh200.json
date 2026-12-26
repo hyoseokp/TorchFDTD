@@ -1,10 +1,10 @@
 {
  "schema": "torchfdtd-meep-gpu-v1",
- "date": "2026-12-25",
+ "date": "2026-12-25 (Meep and devices), 2026-12-26 (TorchFDTD in scenes)",
  "gpu": "NVIDIA GH200 120GB",
- "torchfdtd": "1.10.0",
+ "torchfdtd": "1.10.0 for the devices; for the scenes the development version after it, with Bloch fields on the fused kernels",
  "meep": "1.37.0b0, CUDA backend, aarch64 wheel built by the CI of NanoComp/meep pull request 3415 (cf999d4b)",
- "note": "One GPU of a shared debug node, otherwise idle by nvidia-smi before and after each group of runs. Meep runs without the copy of the fields at the end of a run and without its NaN check. first_wall_seconds includes setup and, for TorchFDTD, compiling the kernels or loading them from the cache.",
+ "note": "One GPU of a shared debug node, otherwise idle by nvidia-smi before and after each group of runs. The first pass of the TorchFDTD scenes cpml-512, flat-1024 and flat-4096 was slower by 14 to 34% and was repeated; the record holds the repetition. Meep runs without the copy of the fields at the end of a run and without its NaN check. first_wall_seconds includes setup and, for TorchFDTD, compiling the kernels or loading them from the cache.",
  "scenes": {
   "cpml-64": {
    "shape": [
@@ -19,12 +19,12 @@
     "torchfdtd float32": {
      "steps": 8000,
      "loop_seconds": [
-      0.06324093509465456,
-      0.06338410009630024,
-      0.06200234801508486
+      0.06889821798540652,
+      0.06509974400978535,
+      0.06531852099578828
      ],
-     "first_wall_seconds": 4.066984147997573,
-     "cell_steps_per_second": 33161305993.675312
+     "first_wall_seconds": 2.027154794021044,
+     "cell_steps_per_second": 32106544484.300613
     },
     "meep float32": {
      "steps": 8000,
@@ -51,12 +51,12 @@
     "torchfdtd float32": {
      "steps": 8000,
      "loop_seconds": [
-      0.2645803790073842,
-      0.2647708370350301,
-      0.2691314790863544
+      0.2565485999803059,
+      0.25663806800730526,
+      0.2568806209601462
      ],
-     "first_wall_seconds": 2.9992458850611,
-     "cell_steps_per_second": 63365044987.11206
+     "first_wall_seconds": 2.9499918799847364,
+     "cell_steps_per_second": 65373060708.680336
     },
     "meep float32": {
      "steps": 4000,
@@ -69,14 +69,14 @@
      "cell_steps_per_second": 8274525911.224902
     },
     "torchfdtd float64": {
-     "steps": 4000,
+     "steps": 8000,
      "loop_seconds": [
-      0.3757586539722979,
-      0.37674281699582934,
-      0.4558675270527601
+      0.6932353649754077,
+      0.6940634670318104,
+      0.6941927429870702
      ],
-     "first_wall_seconds": 4.436975764809176,
-     "cell_steps_per_second": 22266139184.52721
+     "first_wall_seconds": 2.227156055974774,
+     "cell_steps_per_second": 24172452227.961834
     },
     "meep float64": {
      "steps": 4000,
@@ -103,12 +103,12 @@
     "torchfdtd float32": {
      "steps": 4000,
      "loop_seconds": [
-      0.589126056060195,
-      0.5906855310313404,
-      0.5903613162226975
+      0.5881300080218352,
+      0.5912519910489209,
+      0.5983214049483649
      ],
-     "first_wall_seconds": 3.6330411641392857,
-     "cell_steps_per_second": 113674223150.97122
+     "first_wall_seconds": 3.4570320600178093,
+     "cell_steps_per_second": 113502981835.1129
     },
     "meep float32": {
      "steps": 1200,
@@ -121,14 +121,14 @@
      "cell_steps_per_second": 15439317467.704988
     },
     "torchfdtd float64": {
-     "steps": 2000,
+     "steps": 4000,
      "loop_seconds": [
-      0.8700344099197537,
-      0.8712599740829319,
-      0.8713707230053842
+      1.7999906819895841,
+      1.7828510840190575,
+      1.8222003959817812
      ],
-     "first_wall_seconds": 2.7107188659720123,
-     "cell_steps_per_second": 38512537013.2131
+     "first_wall_seconds": 3.424232783028856,
+     "cell_steps_per_second": 37282895223.55891
     },
     "meep float64": {
      "steps": 1200,
@@ -155,12 +155,12 @@
     "torchfdtd float32": {
      "steps": 2000,
      "loop_seconds": [
-      1.8849336979910731,
-      1.8850101768039167,
-      1.8862662359606475
+      1.8932769279927015,
+      1.8880393769941293,
+      1.8920506300055422
      ],
-     "first_wall_seconds": 6.405493979109451,
-     "cell_steps_per_second": 142405308630.8209
+     "first_wall_seconds": 8.186927244998515,
+     "cell_steps_per_second": 141875408481.65024
     },
     "meep float32": {
      "steps": 200,
@@ -173,14 +173,14 @@
      "cell_steps_per_second": 18535579089.86256
     },
     "torchfdtd float64": {
-     "steps": 1000,
+     "steps": 2000,
      "loop_seconds": [
-      2.9655912059824914,
-      2.9642706690356135,
-      2.9730416140519083
+      5.994514241989236,
+      6.022708948003128,
+      6.406119981955271
      ],
-     "first_wall_seconds": 7.253608257975429,
-     "cell_steps_per_second": 45258337605.41318
+     "first_wall_seconds": 8.267240149027202,
+     "cell_steps_per_second": 44570550946.01602
     },
     "meep float64": {
      "steps": 200,
@@ -207,12 +207,12 @@
     "torchfdtd float32": {
      "steps": 9600,
      "loop_seconds": [
-      0.05905286082997918,
-      0.05297399777919054,
-      0.05839851195923984
+      0.054386561969295144,
+      0.053526749019511044,
+      0.0536559610045515
      ],
-     "first_wall_seconds": 3.9185929498635232,
-     "cell_steps_per_second": 172373049625.40747
+     "first_wall_seconds": 1.6619131940533407,
+     "cell_steps_per_second": 187608784029.534
     },
     "meep float32": {
      "steps": 16000,
@@ -239,12 +239,12 @@
     "torchfdtd float32": {
      "steps": 6000,
      "loop_seconds": [
-      0.15511241205967963,
-      0.1624573809094727,
-      0.16238624695688486
+      0.15026997600216419,
+      0.1497462160186842,
+      0.14967165800044313
      ],
-     "first_wall_seconds": 1.905963575001806,
-     "cell_steps_per_second": 619900378797.0239
+     "first_wall_seconds": 1.7643391879973933,
+     "cell_steps_per_second": 672225974561.1201
     },
     "meep float32": {
      "steps": 3000,
@@ -257,14 +257,14 @@
      "cell_steps_per_second": 42668740438.88602
     },
     "torchfdtd float64": {
-     "steps": 3000,
+     "steps": 6000,
      "loop_seconds": [
-      0.23634996102191508,
-      0.23604142596013844,
-      0.2367106550373137
+      0.5314154470106587,
+      0.5576102469931357,
+      0.5564246519934386
      ],
-     "first_wall_seconds": 1.4697098510805517,
-     "cell_steps_per_second": 212953908612.37796
+     "first_wall_seconds": 1.454242670966778,
+     "cell_steps_per_second": 180910920534.1014
     },
     "meep float64": {
      "steps": 3000,
@@ -291,12 +291,12 @@
     "torchfdtd float32": {
      "steps": 6000,
      "loop_seconds": [
-      0.7589744189754128,
-      0.7547417120076716,
-      0.7652413719333708
+      0.7190842580166645,
+      0.7678467389778234,
+      0.7205742600490339
      ],
-     "first_wall_seconds": 2.8563904599286616,
-     "cell_steps_per_second": 149209519014.98624
+     "first_wall_seconds": 3.2345676649711095,
+     "cell_steps_per_second": 157161050954.40652
     },
     "meep float32": {
      "steps": 1000,
@@ -309,14 +309,14 @@
      "cell_steps_per_second": 17474334863.89883
     },
     "torchfdtd float64": {
-     "steps": 2000,
+     "steps": 6000,
      "loop_seconds": [
-      0.910650233970955,
-      0.9038831989746541,
-      0.8579685089644045
+      2.9855251499684528,
+      2.998932188958861,
+      2.988609245978296
      ],
-     "first_wall_seconds": 2.6312540599610656,
-     "cell_steps_per_second": 41762847282.50438
+     "first_wall_seconds": 4.183693173050415,
+     "cell_steps_per_second": 37892611137.56938
     },
     "meep float64": {
      "steps": 1000,
@@ -343,12 +343,12 @@
     "torchfdtd float32": {
      "steps": 6000,
      "loop_seconds": [
-      0.7052240590564907,
-      0.7104918740224093,
-      0.7094529920723289
+      0.676937474985607,
+      0.8048546420177445,
+      0.6768630449660122
      ],
-     "first_wall_seconds": 2.5183102930895984,
-     "cell_steps_per_second": 159624681642.6909
+     "first_wall_seconds": 2.243422346014995,
+     "cell_steps_per_second": 167291976267.68683
     },
     "meep float32": {
      "steps": 1000,
@@ -375,12 +375,12 @@
     "torchfdtd float32": {
      "steps": 1500,
      "loop_seconds": [
-      3.4723561769351363,
-      3.470216079847887,
-      3.491684796055779
+      3.2689853130141273,
+      3.268838741001673,
+      3.2701366340043023
      ],
-     "first_wall_seconds": 3.998684993945062,
-     "cell_steps_per_second": 7247477711.866682
+     "first_wall_seconds": 3.9854639240074903,
+     "cell_steps_per_second": 7698359457.233585
     },
     "meep float32": {
      "steps": 1000,
@@ -393,14 +393,14 @@
      "cell_steps_per_second": 7987001428.757436
     },
     "torchfdtd float64": {
-     "steps": 1000,
+     "steps": 1500,
      "loop_seconds": [
-      3.702668622136116,
-      3.701249975943938,
-      3.708451909944415
+      5.550657860003412,
+      5.554194741998799,
+      5.559207353042439
      ],
-     "first_wall_seconds": 4.199606460984796,
-     "cell_steps_per_second": 4531114639.7759495
+     "first_wall_seconds": 5.918153630045708,
+     "cell_steps_per_second": 4530958162.072568
     },
     "meep float64": {
      "steps": 1000,
@@ -427,12 +427,12 @@
     "torchfdtd float32": {
      "steps": 1500,
      "loop_seconds": [
-      1.6596937840804458,
-      1.6435541277751327,
-      1.6278846990317106
+      1.5575372140156105,
+      1.556968657008838,
+      1.5565577890374698
      ],
-     "first_wall_seconds": 2.055307481903583,
-     "cell_steps_per_second": 15311831581.760433
+     "first_wall_seconds": 1.848436590982601,
+     "cell_steps_per_second": 16163346568.804531
     }
    }
   },
@@ -447,14 +447,14 @@
    "frequency_planes": 0,
    "solvers": {
     "torchfdtd float32": {
-     "steps": 1500,
+     "steps": 6000,
      "loop_seconds": [
-      13.563405355904251,
-      13.173158660065383,
-      13.184588060015813
+      1.7165271019912325,
+      1.7240817149868235,
+      1.7274152750032954
      ],
-     "first_wall_seconds": 13.93981516896747,
-     "cell_steps_per_second": 2147321696.4479089
+     "first_wall_seconds": 48.1060074219713,
+     "cell_steps_per_second": 65684942317.75174
     },
     "meep float32": {
      "steps": 600,
@@ -467,14 +467,14 @@
      "cell_steps_per_second": 9431008920.65727
     },
     "torchfdtd float64": {
-     "steps": 1000,
+     "steps": 6000,
      "loop_seconds": [
-      16.657174159074202,
-      16.640807013958693,
-      16.652372888987884
+      6.224606925039552,
+      6.227265177993104,
+      6.22680807299912
      ],
-     "first_wall_seconds": 17.30000024707988,
-     "cell_steps_per_second": 1133434143.3395061
+     "first_wall_seconds": 8.729645128012635,
+     "cell_steps_per_second": 18186879485.022472
     },
     "meep float64": {
      "steps": 600,

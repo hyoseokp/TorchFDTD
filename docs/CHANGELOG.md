@@ -21,6 +21,12 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - Streamed runs with `tile_transfers="async"` could compute wrong fields and gradients, or stop with an error, in every version up to 1.10.0. The first upload into a newly allocated tile buffer did not wait for the kernels that had used this memory before, so either could overwrite the other. It happened at random, more often on a busy GPU: on a shared GH200, 10 of 16 passes over the 23 asynchronous cases of the validation case G5-01 had a wrong gradient or stopped, and the largest error seen was 9% of the largest gradient value. `tile_transfers="sync"` is the default and was right, but `tune_streamed`, `tune_adjoint_execution`, `PeriodicLayerResponse.auto` and `run_periodic_design` can choose `"async"`. Earlier result files stay readable. Run gradients from asynchronous tiles again (6549dc6).
 
+### Validation scope
+
+- On GH200 GPUs shared with other jobs (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container), 6,122 tests passed with the release candidate 6187dc7, 110 were skipped and 15 failed. Two of these pass now: the full-aperture example did not take a new argument of the fused kernels, and the install record was missing. The other 13 fail there with 1.10.0 or its development version as well. Five need more than the 64 MB of GPU memory in their settings, because cuBLAS reserves more on this GPU. Three compare single-precision results with limits of 5e-5 to 1e-4, and rounding reaches 1.4e-4 to 2.6e-4. Four expect interface couplings that come only from rounding in their scene and are exactly zero on this CPU. One asks for a platform record of this GPU.
+- The 23 asynchronous cases of G5-01 passed in all of 16 further passes with the corrected tile buffers (6549dc6).
+- A clean CPU and CUDA install of the 1.11.0 wheel on a GH200 (Python 3.12, torch 2.9.1, CuPy for CUDA 12) passed every step, including a fused CUDA forward run and the README examples. The Verify CI and the Install workflow (Ubuntu and Windows, CPU only) passed on the release commit. CUDA on Windows and on x86-64 Linux was not run for this release.
+
 ## 1.10.0 (2026-12-24)
 
 ### Added

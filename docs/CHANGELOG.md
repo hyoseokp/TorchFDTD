@@ -20,7 +20,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - The MCP server tells the client why a tool failed. With version 2 of the `mcp` package the client saw only "Error executing tool" and the tool name (0c86dcd).
 - `device_s_parameters` names the port and the missing room when a port is too close to the PML (0c86dcd).
 - The analytic check of `examples/flux_slab.py` holds for any index and thickness, not only for an index of 1.5 (0c86dcd).
-- Resident and spectral CUDA runs try smaller 3D tiles when the usual layouts do not fit. A two-step FP64 Bloch run with CPML and frequency planes now fits the 99 KiB of shared memory on an RTX 3060 (a6f42fc).
+- Resident and spectral CUDA runs try smaller 3D tiles when the usual layouts do not fit. A two-step FP64 Bloch run with CPML and frequency planes now fits the 99 KiB of shared memory on an RTX 3060 (a6f42fc, 1fbb728).
 - A zero drive gives zero fields and gradients in the spectral adjoint. The solver checks the design sampling interval and warns if an explicit stride can alias the forward drive (ab481f5).
 - The spectral adjoint skips design records under `torch.no_grad()`, counts saved spectra once against the GPU budget and reuses the forward material codes (910a779).
 - One-way source validation in differentiable runs transfers just the minimum and maximum permittivity of the injection planes from CUDA to the host (b326826).

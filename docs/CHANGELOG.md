@@ -19,7 +19,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Results change
 
-- Streamed runs with `tile_transfers="async"` could compute wrong fields and gradients, or stop with an error, in every version up to 1.10.0. The first upload into a newly allocated tile buffer did not wait for the kernels that had used this memory before, so either could overwrite the other. It happened at random, more often on a busy GPU: in repeated runs of the G5-01 validation scenes on a shared GH200, a gradient was wrong by up to 8% of its largest value. `tile_transfers="sync"` is the default and was right, but `tune_streamed`, `tune_adjoint_execution`, `PeriodicLayerResponse.auto` and `run_periodic_design` can choose `"async"`. Earlier result files stay readable. Run gradients from asynchronous tiles again (6549dc6).
+- Streamed runs with `tile_transfers="async"` could compute wrong fields and gradients, or stop with an error, in every version up to 1.10.0. The first upload into a newly allocated tile buffer did not wait for the kernels that had used this memory before, so either could overwrite the other. It happened at random, more often on a busy GPU: on a shared GH200, 10 of 16 passes over the 23 asynchronous cases of the validation case G5-01 had a wrong gradient or stopped, and the largest error seen was 9% of the largest gradient value. `tile_transfers="sync"` is the default and was right, but `tune_streamed`, `tune_adjoint_execution`, `PeriodicLayerResponse.auto` and `run_periodic_design` can choose `"async"`. Earlier result files stay readable. Run gradients from asynchronous tiles again (6549dc6).
 
 ## 1.10.0 (2026-12-24)
 

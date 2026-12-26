@@ -7,11 +7,16 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- `Simulation(project, devices=N)`, `torchfdtd run --devices N` and `SpectralAdjointOptions(devices=N)` run one simulation or spectral gradient on several GPUs with several time steps per launch ([MULTI_GPU.md](MULTI_GPU.md)). The results are those of one GPU bit for bit, except with a Bloch phase along x, where they agree to rounding (2efc2fd).
+
 ## 1.11.1 (2026-12-27)
 
 ### Added
 
-- `Simulation(project, devices=N)`, `torchfdtd run --devices N` and `SpectralAdjointOptions(devices=N)` run one simulation or spectral gradient on several GPUs with several time steps per launch ([MULTI_GPU.md](MULTI_GPU.md)). The results are those of one GPU bit for bit, except with a Bloch phase along x, where they agree to rounding (fd6edac).
 - `diffraction_orders`, `diffraction_efficiency` and `native_radiation_plane` take the line planes of 2D runs, with a list of integer orders and one period ([RADIATION.md](RADIATION.md#2d-gratings)). `examples/grating_orders.py` computes all orders of a dielectric grating and agrees with RCWA (0c86dcd).
 - `inspect_gds` lists the extent of every layer, the text labels with their positions and the referenced cells. `device_s_parameters` of the MCP server returns the complex S matrix, and its NPZ file also holds neff, the mesh, the step count and the port positions (0c86dcd).
 - `estimate` and the workbench warn when `material_sampling="yee"` makes a box one cell thicker because two opposite faces lie on grid nodes, and when `custom_frequencies_hz` is ignored because `sampling` is not `"custom"` (0c86dcd).
@@ -22,7 +27,6 @@ Commits that only record validation evidence or documentation ("Record ...",
 - `device_s_parameters` names the port and the missing room when a port is too close to the PML (0c86dcd).
 - The analytic check of `examples/flux_slab.py` holds for any index and thickness, not only for an index of 1.5 (0c86dcd).
 - Resident and spectral CUDA runs try smaller 3D tiles when the usual layouts do not fit. A two-step FP64 Bloch run with CPML and frequency planes now fits the 99 KiB of shared memory on an RTX 3060 (a6f42fc, 1fbb728).
-- `gradient="spectral"` computes its matrix products in full FP32 where a program or container allows TF32, as the NVIDIA PyTorch containers do. TF32 raised the error of the gradient, in one test from below 0.2% to 0.6% (0b5de73).
 - A zero drive gives zero fields and gradients in the spectral adjoint. The solver checks the design sampling interval and warns if an explicit stride can alias the forward drive (ab481f5).
 - The spectral adjoint skips design records under `torch.no_grad()`, counts saved spectra once against the GPU budget and reuses the forward material codes (910a779).
 - One-way source validation in differentiable runs transfers just the minimum and maximum permittivity of the injection planes from CUDA to the host (b326826).

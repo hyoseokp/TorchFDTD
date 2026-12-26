@@ -13,8 +13,8 @@ authors:
 doi: 10.5281/zenodo.22928834
 repository-code: "https://github.com/hyoseokp/TorchFDTD"
 license: MIT
-version: 1.10.0
-date-released: "2026-12-24"
+version: 1.11.0
+date-released: "2026-12-27"
 preferred-citation:
   type: article
   title: "Inverse design of large-scale freeform meta-optics by breaking the memory wall of full-wave simulation"

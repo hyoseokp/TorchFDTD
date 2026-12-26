@@ -4,7 +4,7 @@
   "generator": "scripts/provenance_inventory.py",
   "project": {
     "name": "torchfdtd",
-    "version": "1.10.0",
+    "version": "1.11.0",
     "license": "MIT",
     "license_files": [
       "LICENSE",
@@ -1785,8 +1785,8 @@
       "docs/validation/sbom.json",
       "tests/test_provenance_inventory.py"
     ],
-    "files_scanned": 1669,
-    "tracked_files": 1733,
+    "files_scanned": 1706,
+    "tracked_files": 1776,
     "findings": []
   },
   "dependency_check": {

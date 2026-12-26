@@ -5,12 +5,12 @@
   "description": "GPU FDTD solver for photonics: run simulations, flux spectra, waveguide modes and S-parameters",
   "websiteUrl": "https://hyoseokp.github.io/TorchFDTD/",
   "repository": {"url": "https://github.com/hyoseokp/TorchFDTD", "source": "github"},
-  "version": "1.10.0",
+  "version": "1.11.0",
   "packages": [
     {
       "registryType": "pypi",
       "identifier": "torchfdtd",
-      "version": "1.10.0",
+      "version": "1.11.0",
       "runtimeHint": "uvx",
       "runtimeArguments": [{"type": "named", "name": "--with", "value": "mcp>=1.2"}],
       "packageArguments": [{"type": "positional", "value": "mcp"}],

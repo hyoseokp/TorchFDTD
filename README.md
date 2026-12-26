@@ -291,7 +291,7 @@ Meep's development version (1.37.0b0) can run on NVIDIA GPUs. The two solvers on
 | Dispersive (Lorentz) medium, default settings | 7.7 | 8.0 | Meep, 1.04× |
 | Bloch boundaries with a phase | 65.7 | 9.4 | TorchFDTD, 7.0× |
 
-In double precision TorchFDTD is 3 to 6 times as fast in the scenes without dispersion, and Meep 1.3 times with it. Bloch fields run at this speed in the development version; TorchFDTD 1.10.0 reaches 2.1. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
+In double precision TorchFDTD is 3 to 6 times as fast in the scenes without dispersion, and Meep 1.3 times with it. Bloch fields run at this speed from TorchFDTD 1.11.0 on; 1.10.0 reaches 2.1. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
 
 <!-- meep-comparison:start -->
 ## Compared with Meep

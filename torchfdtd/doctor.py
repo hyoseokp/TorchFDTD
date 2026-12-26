@@ -35,8 +35,9 @@ def _nvidia_smi():
         return None, None
     if completed.returncode != 0:
         return None, None
-    driver = re.search(r'Driver Version:\s*([0-9.]+)', completed.stdout)
-    cuda = re.search(r'CUDA Version:\s*([0-9.]+)', completed.stdout)
+    # Recent nvidia-smi headers label the kernel and CUDA user-mode drivers separately.
+    driver = re.search(r'(?:Driver|KMD) Version:\s*([0-9.]+)', completed.stdout)
+    cuda = re.search(r'CUDA(?: UMD)? Version:\s*([0-9.]+)', completed.stdout)
     return (driver.group(1) if driver else None), (cuda.group(1) if cuda else None)
 
 

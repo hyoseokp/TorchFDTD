@@ -501,7 +501,7 @@ rule('forward_fused_bloch_ade', dict(backend=['cuda_fused'], boundary=['bloch'],
      'entry', 'torchfdtd/cuda_kernels.py::resolve_bloch_kernel',
      'The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch".',
      format=dict(reason='dispersive materials'), executions=('forward',),
-     note='Refused before the grid is allocated, as are subpixel interfaces and absorber faces with Bloch fields. '
+     note='Refused before the grid is allocated, as are subpixel interfaces with Bloch fields. '
           'cuda_kernel="auto" takes the Torch kernels for them. Tensor materials are dispatched to '
           'run_tensor before this check and ignore the kernel choice.')
 

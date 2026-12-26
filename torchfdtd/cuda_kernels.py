@@ -86,12 +86,10 @@ def resolve_cuda_kernel(region, field='cuda_kernel'):
 
 def resolve_bloch_kernel(project):
     """resolve_cuda_kernel for the resident run of a project with Bloch fields. The fused kernels take part of these scenes."""
-    from .boundaries import absorber_faces
     region, used = project.region, {s.material for s in project.structures if s.enabled}
     reason = next((name for name, found in (
         ('dispersive materials', any(m.oscillators for m in project.materials if m.name in used)),
-        ('subpixel interfaces', region.interface_method == 'subpixel'),
-        ('absorber faces', bool(absorber_faces(project)))) if found), None)
+        ('subpixel interfaces', region.interface_method == 'subpixel')) if found), None)
     if region.cuda_kernel == 'fused' and reason:
         raise ValueError(f'The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch".')
     if region.cuda_kernel != 'auto':
@@ -398,15 +396,16 @@ class FusedYeeCUDA:
             names={(axis,k):argument(f'absorber{axis}_{k}',axes[axis][k]) for axis in axes for k in range(2)}
             family='H' if forward else 'E'
         for comp in range(3):
+            target = f'dst[2*(3*i+{comp})+lane]' if getattr(self, 'complex_fields', False) else f'dst[3*i+{comp}]'
             if subpixel:lines.append(f'curl_buffer[3*i+{comp}]=c{comp};')
             index = '0' if inverse.numel() == 1 else str(comp) if inverse.numel() == 3 else f'3*i+{comp}'
             if absorber is None:
-                lines.append(f'dst[3*i+{comp}] {"-=" if forward else "+="} '
+                lines.append(f'{target} {"-=" if forward else "+="} '
                              f'(({real})({g.courant_number:.17g}) * inverse[{index}]) * c{comp};')
                 continue
             loss='+'.join(f'{names[axis,0 if is_nodal(family,comp,axis) else 1]}[{"xyz"[axis]}]' for axis in sorted(axes))
             lines.extend(['{',f'const {real} s = ({real})0+{loss};',
-                          f'dst[3*i+{comp}] = ((1-s)/(1+s))*dst[3*i+{comp}] {"-" if forward else "+"} '
+                          f'{target} = ((1-s)/(1+s))*{target} {"-" if forward else "+"} '
                           f'((({real})({g.courant_number:.17g}) * (1/(1+s))) * inverse[{index}]) * c{comp};','}'])
         return lines
 

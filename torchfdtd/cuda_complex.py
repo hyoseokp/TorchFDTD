@@ -89,13 +89,5 @@ class FusedComplexYeeCUDA(FusedYeeCUDA):
         lines.extend(self._update_statements(forward,inverse,argument,real))
         return 'extern "C" __global__ void yee_update('+', '.join(parameters)+') {\n'+'\n'.join(lines)+'\n}',tensors
 
-    def _update_statements(self,forward,inverse,argument,real):
-        g=self.grid
-        lines=[]
-        for comp in range(3):
-            index='0' if inverse.numel()==1 else str(comp) if inverse.numel()==3 else f'3*i+{comp}'
-            lines.append(f'dst[2*(3*i+{comp})+lane] {"-=" if forward else "+="} (({real})({g.courant_number:.17g})*inverse[{index}])*c{comp};')
-        return lines
-
     def update(self,forward):
         super().update(forward)

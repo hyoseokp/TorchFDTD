@@ -1261,7 +1261,7 @@
    "executions": [
     "forward"
    ],
-   "note": "Refused before the grid is allocated, as are subpixel interfaces and absorber faces with Bloch fields. cuda_kernel=\"auto\" takes the Torch kernels for them. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice."
+   "note": "Refused before the grid is allocated, as are subpixel interfaces with Bloch fields. cuda_kernel=\"auto\" takes the Torch kernels for them. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice."
   },
   {
    "name": "differentiable_tfsf",

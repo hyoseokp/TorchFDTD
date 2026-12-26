@@ -6,7 +6,7 @@ import pytest
 import torch
 
 from torchfdtd import FieldMonitor, Material, Monitor, Simulation, Source, SpectrumSettings, Structure, cuda_multistep
-from torchfdtd.boundaries import YeeGrid
+from torchfdtd.boundaries import YeeGrid, chosen_absorber_faces
 from torchfdtd.cuda_multistep import TILES, YeePass, material_codes, tile_plan
 from test_cuda_multistep import KINDS, cuda_backend, gpu, planes, region_of, scene, tiles_of_large_grids, uneven  # noqa: F401 (fixtures)
 
@@ -68,6 +68,12 @@ def test_tiles_of_bloch_axes_store_every_cell_once_and_from_one_period(steps, sh
     ((90, 121, 1), 'bb', 'float64', 4, {'chunk': 17}),
     ((64, 130, 1), 'bp', 'float32', 8, {}),
     ((64, 7, 1), 'pb', 'float64', 3, {}),
+    ((40, 48, 48), 'abb', 'float32', 4, {}),
+    ((40, 48, 48), 'bba', 'float64', 2, {}),
+    ((40, 48, 48), 'bap', 'float32', 4, {'levels': 2}),
+    ((37, 47, 53), 'abb', 'float32', 3, {'grey': True, 'chunk': 13}),
+    ((90, 171, 1), 'ab', 'float32', 8, {}),
+    ((90, 60, 1), 'ba', 'float64', 4, {}),
 ])
 def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls, precision, steps, options):  # noqa: F811
     cuda_backend(precision)
@@ -77,7 +83,7 @@ def test_pass_equals_single_steps_from_random_fields(cuda_backend, shape, walls,
     region = phases(region_of(shape, walls, precision, 6, options.pop('mesh', .1)))
     if options.pop('uneven', False):
         region = region.model_copy(update=uneven(*shape))
-    grid = YeeGrid(region)
+    grid = YeeGrid(region, chosen_absorber_faces(region))
     assert grid.E.is_complex()
     random = torch.Generator('cuda').manual_seed(3)
     values = torch.rand(grid.inverse_permittivity.shape, device='cuda', dtype=grid.E.real.dtype, generator=random)
@@ -133,6 +139,11 @@ def bloch_scene(dimension='3d', precision='float64', walls='bbp', *, normal='z',
     return p
 
 
+def point_only(p):
+    p.sources = p.sources[-1:]                                # sheets must not reach into a layer
+    return p
+
+
 def whole(p, normal, **options):
     """A plane over the whole cell, whose interpolation crosses the seams."""
     p.monitors.append(FieldMonitor(id='whole '+normal, normal=normal, center=tuple(.73*(a == normal) for a in 'xyz'),
@@ -165,6 +176,10 @@ def assert_close(a, b, tolerance):
     (4, lambda: whole(bloch_scene(precision='float32', walls='pbo', normal='x'), 'x')),
     (4, lambda: whole(bloch_scene('2d', walls='pb', normal='x'), 'x')),
     (8, lambda: whole(bloch_scene('2d', walls='bp', normal='y', precision='float32'), 'y')),
+    (2, lambda: whole(planes(bloch_scene(walls='bba')), 'z')),
+    (4, lambda: whole(bloch_scene(precision='float32', walls='abb', normal='x'), 'x')),
+    (4, lambda: whole(bloch_scene('2d', walls='ab', normal='x'), 'x')),
+    (1, lambda: point_only(bloch_scene(walls='baa'))),        # absorbers along two axes keep the per-step kernels
 ])
 def test_runs_agree_with_the_torch_kernels(steps, project):
     pytest.importorskip('cupy')
@@ -172,7 +187,8 @@ def test_runs_agree_with_the_torch_kernels(steps, project):
     result = Simulation(project).run(steps_per_launch=steps)
     single = Simulation(project).run(steps_per_launch=1)
     assert (result.summary['steps_per_launch'], single.summary['steps_per_launch']) == (steps, 1)
-    assert result.summary['cuda_kernel'] == single.summary['cuda_kernel'] == result.summary['cuda_monitor_kernel'] == 'fused'
+    assert result.summary['cuda_kernel'] == single.summary['cuda_kernel'] == 'fused'
+    assert result.summary['cuda_monitor_kernel'] == ('fused' if steps > 1 else 'torch')
     project.region.cuda_kernel = project.region.cuda_monitor_kernel = 'torch'
     reference = Simulation(project).run()
     assert reference.summary['cuda_kernel'] == 'torch'

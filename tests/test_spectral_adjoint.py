@@ -334,3 +334,20 @@ def test_short_pulse_reduces_the_stride_or_refuses_unresolved_frequencies():
     assert 1 <= stride < 16
     with pytest.raises(ValueError, match='too close'):
         _pulses(theta*torch.tensor([1, 1, .9001]), 400, None)
+
+
+@gpu
+def test_tf32_products_do_not_change_the_gradient():
+    """Programs and containers may allow TF32 matrix products."""
+    project = scene('oo', steps=1000)
+    epsilon, f, choice = medium(project), frequencies(project), options(project)
+    before, values = torch.get_float32_matmul_precision(), []
+    try:
+        for precision in ('highest', 'high', 'medium'):
+            torch.set_float32_matmul_precision(precision)
+            values.append(gradient(project, epsilon, choice, f)[1])
+            assert torch.get_float32_matmul_precision() == precision
+            assert torch.backends.cuda.matmul.allow_tf32 == (precision != 'highest')
+    finally:
+        torch.set_float32_matmul_precision(before)
+    assert torch.equal(values[0], values[1]) and torch.equal(values[0], values[2])

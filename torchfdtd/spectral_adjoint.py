@@ -14,6 +14,7 @@ truncated sums themselves, whereas this gradient takes both runs to have decayed
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import math
 import time
@@ -35,6 +36,19 @@ NAME = 'DifferentiableSimulation(gradient="spectral")'
 SAMPLES = 8                        # of the design cells that wait for one matrix product
 RESIDUAL = .2                      # part of the peak field at the end of a run from which on it warns
 ALIAS_LEVEL = 1e-5                 # amplitude relative to the weakest requested component of the drive spectrum
+
+
+@contextmanager
+def _full_products():
+    """Matrix products in full FP32. Some programs and containers allow TF32, whose 10-bit mantissas spoil the transforms and pulses."""
+    allowed, precision = torch.backends.cuda.matmul.allow_tf32, torch.get_float32_matmul_precision()
+    torch.backends.cuda.matmul.allow_tf32 = False
+    try:
+        yield
+    finally:
+        torch.backends.cuda.matmul.allow_tf32 = allowed
+        if precision == 'medium':  # the flag above restores "high" only
+            torch.set_float32_matmul_precision(precision)
 
 
 @dataclass(frozen=True)
@@ -522,7 +536,8 @@ class _Spectral(torch.autograd.Function):
     @staticmethod
     def forward(ctx, epsilon, model, theta, report):
         record = ctx.needs_input_grad[0]
-        fields, spectra, codes = model._forward(epsilon, theta, report, record)
+        with _full_products():
+            fields, spectra, codes = model._forward(epsilon, theta, report, record)
         if record:
             ctx.save_for_backward(epsilon, spectra)
             ctx.model, ctx.theta, ctx.report, ctx.codes = model, theta, report, codes
@@ -534,4 +549,6 @@ class _Spectral(torch.autograd.Function):
             raise RuntimeError('gradient="spectral" supports first derivatives only.')
         epsilon, spectra = ctx.saved_tensors
         ctx.model._admit(len(ctx.theta), epsilon.device, saved=spectra.numel()*spectra.element_size())
-        return ctx.model._backward(epsilon, spectra, ctx.codes, ctx.theta, gradient, ctx.report), None, None, None
+        with _full_products():
+            result = ctx.model._backward(epsilon, spectra, ctx.codes, ctx.theta, gradient, ctx.report)
+        return result, None, None, None

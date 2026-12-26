@@ -68,6 +68,8 @@ samples over its peak. Above 20% a warning is issued. More steps reduce the erro
   holds the estimate.
 
 The spectra of the design cells take 24 bytes × cells × frequencies in FP32 and twice that in FP64.
+The backward pass reuses these spectra and counts them once against the total budget. Calls under
+`torch.no_grad()` or with a fixed permittivity skip the design samples and spectra.
 
 ## Supported runs
 

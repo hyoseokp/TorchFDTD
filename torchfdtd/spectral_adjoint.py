@@ -259,13 +259,16 @@ class _SpectralPlaneSimulation:
 
     def reservation(self, frequency_count, *, material_components=3):
         """Estimated peak GPU bytes of a forward or backward call besides the tensors of the caller."""
+        return self._reservation(frequency_count, record=True)
+
+    def _reservation(self, frequency_count, *, record):
         r = self.project.region
         real = 8 if r.precision == 'float64' else 4
         nx, ny, nz = r.shape
         cells = nx*ny*(-(-nz//16)*16)
         layers = [sum(r.pml_layers(a, s)+1 for s in (0, 1) if r.boundaries.pair(a)[s].kind == 'pml') for a in range(3)]
         psi = 16*real*(layers[0]*ny*nz+layers[1]*nx*nz+layers[2]*nx*ny)
-        design = 3*math.prod(end-first for first, end in self.box)
+        design = 3*math.prod(end-first for first, end in self.box) if record else 0
         points = sum(len(plan['weights']) for _, plan, _ in self.planes)
         spectra = 2*frequency_count*design*real
         # Fields in two banks, inverse permittivity with the gains of the kernel or its codes, samples and transforms.
@@ -276,10 +279,12 @@ class _SpectralPlaneSimulation:
         total = max(run+feed, 3*real*cells+seeds)+spectra+points*6*(4*frequency_count*real+8*(8+2*real))+2**27
         return dict(gpu_reservation_bytes=total, design_spectra_bytes=spectra)
 
-    def _admit(self, frequencies, device):
+    def _admit(self, frequencies, device, *, record=True, saved=0):
         from .cuda_memory import cuda_budget_limit
-        needed = self.reservation(frequencies)
-        limit = cuda_budget_limit(device, needed['gpu_reservation_bytes'], self.options.gpu_budget_bytes)
+        needed = self._reservation(frequencies, record=record)
+        # Free memory already excludes the spectra held by autograd. Count them once against the total budget.
+        budget = self.options.gpu_budget_bytes
+        limit = saved+cuda_budget_limit(device, needed['gpu_reservation_bytes']-saved, None if budget is None else budget-saved)
         if needed['gpu_reservation_bytes'] > limit:
             raise ValueError(f'gradient="spectral" needs about {needed["gpu_reservation_bytes"]/2**30:.2f} GiB of GPU memory and '
                              f'{limit/2**30:.2f} GiB are available. {needed["design_spectra_bytes"]/2**30:.2f} GiB of it hold the spectra of the '
@@ -314,7 +319,7 @@ class _SpectralPlaneSimulation:
         """(system, YeePass of at most `most` steps, its material codes, PlaneSpectra) on empty fields."""
         from .cuda_multistep import PlaneSpectra, Unsupported, _best_steps, _select_pass, material_codes
         with torch.no_grad():
-            system = _System(self._internal, epsilon.detach(), prepare_kernels=False)
+            system = _System(self._internal, epsilon.detach(), prepare_kernels=False, prepare_permittivity=codes is None)
         grid = system.grid
         grid.region = self._internal.region
         for segments in grid.cpml.values():
@@ -339,7 +344,7 @@ class _SpectralPlaneSimulation:
             kernel = _select_pass(grid, counts, sources=sources, boxes=spectra, feeds=feeds, feed_steps=feed_steps)
         except Unsupported as exc:
             raise ValueError(f'gradient="spectral" does not support {exc}.') from None
-        if codes is None:
+        if planes:                                           # the forward run already tried coding the same medium
             codes = material_codes(grid.inverse_permittivity)
         return system, kernel, codes, spectra
 
@@ -378,11 +383,14 @@ class _SpectralPlaneSimulation:
         for plane in planes:
             plane.maps = None
         self._tune(kernel, 'forward')
-        drives = (values for family in 'EH' for _, _, values, _ in system.sources[family])
-        every = report['sample_every'] = self._sampling(drives, theta, r.steps, kernel.T)
-        design = _Spectra(kernel, self.box, theta, every) if record else None
-        for step in range(0, r.steps, every if record else r.steps):
-            count = min(every if record else r.steps, r.steps-step)
+        every = r.steps
+        if record:
+            drives = (values for family in 'EH' for _, _, values, _ in system.sources[family])
+            every = self._sampling(drives, theta, r.steps, kernel.T)
+            design = _Spectra(kernel, self.box, theta, every)
+        report['sample_every'] = every if record else None
+        for step in range(0, r.steps, every):
+            count = min(every, r.steps-step)
             for part in range(0, count, run.width):
                 run.advance(min(run.width, count-part))
             if record and count == every:
@@ -487,13 +495,16 @@ class _SpectralPlaneSimulation:
         if (not isinstance(epsilon, torch.Tensor) or epsilon.dtype != dtype or not epsilon.is_cuda
                 or tuple(epsilon.shape) not in (tuple(r.shape), (*r.shape, 3))):
             raise ValueError('epsilon must be a CUDA tensor of the project precision with the grid shape, optionally with three Yee components.')
-        if not bool((torch.isfinite(epsilon) & (epsilon >= 1)).all()):
+        low, high = epsilon.detach().aminmax()
+        if not bool((low >= 1) & torch.isfinite(high)):
             raise ValueError('The CFL contract requires finite epsilon >= 1.')
         from .cuda_bootstrap import prepare_cuda_kernels
         prepare_cuda_kernels()
         theta = self._theta(frequency_hz)
+        if not torch.is_grad_enabled():                      # ctx.needs_input_grad follows the tensor even under no_grad()
+            epsilon = epsilon.detach()
         report = dict(experimental=True, adjoint='reciprocal run with spectra of the design cells', higher_order=False,
-                      design_cells=self.box, steps=r.steps, **self._admit(len(theta), epsilon.device))
+                      design_cells=self.box, steps=r.steps, **self._admit(len(theta), epsilon.device, record=epsilon.requires_grad))
         fields = _Spectral.apply(epsilon, self, theta, report)
         frequency = torch.as_tensor(frequency_hz, device=epsilon.device, dtype=dtype).detach().reshape(-1).clone()
         output, start = {}, 0
@@ -522,5 +533,5 @@ class _Spectral(torch.autograd.Function):
         if torch.is_grad_enabled():
             raise RuntimeError('gradient="spectral" supports first derivatives only.')
         epsilon, spectra = ctx.saved_tensors
-        ctx.model._admit(len(ctx.theta), epsilon.device)
+        ctx.model._admit(len(ctx.theta), epsilon.device, saved=spectra.numel()*spectra.element_size())
         return ctx.model._backward(epsilon, spectra, ctx.codes, ctx.theta, gradient, ctx.report), None, None, None

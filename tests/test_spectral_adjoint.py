@@ -204,6 +204,34 @@ def test_memory_estimate_covers_the_peak():
 
 
 @gpu
+def test_spectral_memory_under_no_grad_and_backward(monkeypatch):
+    project = scene(steps=1000)
+    leaf, f = medium(project).requires_grad_(), frequencies(project)
+    model = DifferentiableSimulation(project, options(project))
+    out = model(leaf, f)['out']
+    peak, saved = (out.report[key] for key in ('gpu_reservation_bytes', 'design_spectra_bytes'))
+    with torch.no_grad():
+        plain = model(leaf, f)['out']
+    assert not plain.fields.requires_grad and 'forward_residual' not in plain.report
+    assert plain.report['design_spectra_bytes'] == 0 and plain.report['gpu_reservation_bytes'] < peak-saved
+    torch.testing.assert_close(plain.fields, out.fields, atol=0, rtol=1e-5)
+    # The free memory reported at backward excludes the saved forward spectra.
+    monkeypatch.setattr('torchfdtd.cuda_memory.cuda_budget_limit', lambda device, required, budget: peak-saved)
+    grad, = torch.autograd.grad(loss_of({'out': out}, project.region.time_step), leaf)
+    assert torch.isfinite(grad).all() and grad.any()
+
+
+@gpu
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf'), .9])
+def test_refuses_bad_permittivity(value):
+    project = scene()
+    epsilon = medium(project)
+    epsilon[7, 11, 23, 1] = value
+    with pytest.raises(ValueError, match='finite epsilon'):
+        DifferentiableSimulation(project, options(project))(epsilon, frequencies(project))
+
+
+@gpu
 def test_memory_estimate_covers_planes_with_few_points():
     """The driven cells fill the box around the points, however few they are."""
     project = scene('oo', steps=600)

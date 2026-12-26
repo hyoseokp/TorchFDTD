@@ -31,6 +31,11 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - In 1.11.0, `gradient="spectral"` could give a wrong permittivity gradient even after both fields had decayed. A short adjoint pulse could alias at the sampling interval chosen for the forward source. In an FP64 slab the derivative was 6587.18 against 621.58 by finite differences. It is now 621.56. The [spectral adjoint](SPECTRAL_ADJOINT.md) cancels the aliases of the pulse and also preserves double precision for frequencies supplied as Python floats. Earlier result files remain readable. Rerun spectral gradients with automatic sampling or `sample_every > 1`, and FP64 spectral calculations that used Python float sequences. The default checkpoint gradient is unchanged (ab481f5).
 
+### Validation scope
+
+- On a GH200 GPU node shared with other jobs (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container), 6,167 tests passed with the release candidate 4e5e5d3, 111 were skipped and 14 failed. One failed because the install record of this version was missing, and it passes now. The other 13 are those that failed there with 1.11.0, for the reasons named in its section.
+- A clean CPU and CUDA install of the 1.11.1 wheel on a GH200 (Python 3.12, torch 2.9.1, CuPy for CUDA 12) passed every step, including a fused CUDA forward run and the README examples. The Verify CI and the Install workflow (CPU only) passed on the release commit. The test suite was not run with CUDA on Windows or x86-64 Linux for this release.
+
 ## 1.11.0 (2026-12-27)
 
 ### Added

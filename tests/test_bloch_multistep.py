@@ -211,6 +211,8 @@ def test_fp64_bloch_planes_fit_a_smaller_tile(cuda_backend):  # noqa: F811
     for kib, interior in ((99, TILES[1]), (227, TILES[0])):
         kernel = cuda_multistep._select_pass(grid, (2,), boxes=boxes, shared=kib*1024)
         assert kernel.sizes['interior'] == interior and kernel.shared <= kib*1024
+    with pytest.raises(cuda_multistep.Unsupported, match='shared memory'):
+        YeePass(grid, 2, boxes=boxes, shared=99*1024, interior=TILES[0])
 
 
 @gpu

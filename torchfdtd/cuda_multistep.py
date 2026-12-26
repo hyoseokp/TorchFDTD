@@ -178,7 +178,8 @@ class YeePass:
                  frame=None, narrow=None, pace=None, shared=None, polarizations=None):
         import cupy
         flat = grid.E.shape[2] == 1
-        interior, frame = interior or ((1, 4) if flat else TILES[0]), frame or ((64, 2) if flat else (16, 2))
+        interiors = (interior,) if interior else ((1, 4),) if flat else TILES
+        frame = frame or ((64, 2) if flat else (16, 2))
         self.threads = threads or (32 if flat else 256)
         self.sets = tuple(POLARIZATIONS[n] for n in polarizations or (0, 1)) if flat else (ALL,)
         self.grid, self.cp = grid, cupy
@@ -219,14 +220,21 @@ class YeePass:
         self.limit = shared or self.attributes['MaxSharedMemoryPerBlockOptin']           # bytes for a block
         self.parts = {}                                       # kernels for shorter passes
         self.palette, self.two = True, False                  # until allocate() knows the medium
-        for walls in [narrow] if narrow else [(self.slow in self.pml, self.fast in self.pml), (True, True)]:
-            self._plan(steps, dict(threads=self.threads, interior=interior, frame=frame, narrow=walls))
-            if self.shared <= self.limit:                     # else with narrow tiles at every wall, which take less
+        # Narrow the walls first, then try the smaller interior unless the caller fixed the layout.
+        walls = [narrow] if narrow else [(self.slow in self.pml, self.fast in self.pml), (True, True)]
+        for tile, edges in itertools.product(interiors, walls):
+            try:
+                self._plan(steps, dict(threads=self.threads, interior=tile, frame=frame, narrow=edges))
+            except Unsupported as exc:
+                reason = str(exc)
+                continue
+            if self.shared <= self.limit:
                 break
+            reason = f'{steps} steps per launch in {self.limit//1024} KiB of shared memory'
+        else:
+            raise Unsupported(reason)
         if chunk:
             self.divide(chunk)
-        if self.shared > self.limit:
-            raise Unsupported(f'{steps} steps per launch in {self.limit//1024} KiB of shared memory')
 
     def _plan(self, steps, sizes):
         """Lay out the tiles for passes of up to `steps` steps."""
@@ -2059,27 +2067,21 @@ def _check_support(grid, monitors):
 
 
 def _select_pass(grid, counts, *, boxes=(), soft=False, **options):
-    """Choose the usual layout first. If none fits, try the smaller 3D tiles before giving up."""
+    """Compare both tile sizes on small FP32 grids. Otherwise let YeePass choose the first that fits."""
     cells, flat = math.prod(grid.E.shape[:3]), grid.E.shape[2] == 1
-    if flat:
-        layouts = ((None,),)
-    elif cells < TINY and grid.E.real.dtype == torch.float32:
-        layouts = (TILES,)                                   # compare both sizes by effort on small FP32 grids
-    else:
-        layouts = (TILES[:1], TILES[1:])
+    tiles = TILES if not flat and cells < TINY and grid.E.real.dtype == torch.float32 else (None,)
     kernels = []
-    for tiles in layouts:
-        for count, interior in itertools.product(counts, tiles):
-            try:
-                recorded = [group for group in boxes if not soft or group.every % count]
-                kernels.append(YeePass(grid, count, interior=interior, boxes=recorded, **options))
-            except Unsupported as exc:
-                reason = str(exc)                             # not the exception, which would keep the grid alive
-            if kernels and (cells >= SMALL or flat):
-                break
-        if kernels:
-            return min(kernels, key=YeePass.effort)
-    raise Unsupported(reason)
+    for count, interior in itertools.product(counts, tiles):
+        try:
+            recorded = [group for group in boxes if not soft or group.every % count]
+            kernels.append(YeePass(grid, count, interior=interior, boxes=recorded, **options))
+        except Unsupported as exc:
+            reason = str(exc)                                 # not the exception, which would keep the grid alive
+        if kernels and (cells >= SMALL or flat):
+            break
+    if not kernels:
+        raise Unsupported(reason)
+    return min(kernels, key=YeePass.effort)
 
 
 def prepare_run(grid, request, steps, sources, points, monitors, counter, traces, *, barriers=(), graph=True, soft=False):

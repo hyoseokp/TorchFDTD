@@ -23,6 +23,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+from functools import cache, partial
+import sys
+import tempfile
+
 from ..cuda_bootstrap import prepare_cuda_kernels
 from ..cuda_material import _WEIGHTED_ADE, _WEIGHTED_TRANSPOSE
 from ._tile import _TILE, _PLANE_PAIRS
@@ -237,18 +241,48 @@ _TILED_KERNELS = ("tile_e", "tile_h", "tile_e_transpose", "tile_h_transpose")
 _RESTRICTED = ("adef", "adea", "mst", "plane_pairs_transpose", "plane_current_transpose")
 _KERNELS = _TILED_KERNELS + _RESTRICTED + ("plane_metric", "plane_curl_transpose", "plane_filter_transpose",
                                              "plane_magnetic_transpose", "hgat", "hsct", "zout")
-_MOD = {}
+
+
+class _MemoryModule:
+    """Compile the header-free kernels without a temporary source filename."""
+
+    def __init__(self, code, options):
+        from cupy.cuda import compiler, function
+        # Match CuPy RawModule's floating-point options and architecture selection.
+        image, _ = compiler.compile_using_nvrtc(code, options=options + ("-ftz=true",), cache_in_memory=True)
+        self.module = function.Module()
+        self.module.load(image)
+
+    def get_function(self, name):
+        from cupy_backends.cuda.api import driver
+        kernel = self.module.get_function(name)
+        # Low-level CuPy functions launch directly but lack the attributes used by _fits and benchmarks.
+        launch = partial(kernel)
+        launch.attributes = {
+            key: driver.funcGetAttribute(getattr(driver, "CU_FUNC_ATTRIBUTE_" + key.upper()), kernel.ptr)
+            for key in ("max_threads_per_block", "num_regs", "local_size_bytes", "shared_size_bytes")
+        }
+        return launch
+
+
+def _raw_module(source, dtype, options=("--std=c++14",)):
+    # NVRTC can misread a non-ASCII temporary path on Windows, even for ASCII kernel text.
+    memory = sys.platform == "win32" and not tempfile.gettempdir().isascii()
+    return _compile_module(source, dtype, options, torch.cuda.current_device(), memory)
+
+
+@cache
+def _compile_module(source, dtype, options, device, memory):
+    """Loaded modules belong to the CUDA device that compiled them."""
+    cp = prepare_cuda_kernels()
+    code = source.replace("REAL", "double" if dtype == torch.float64 else "float")
+    return _MemoryModule(code, options) if memory else cp.RawModule(code=code, options=options)
 
 
 def _module(dtype, *, open_cpml=False, cap=None, bounded=False):
-    cp = prepare_cuda_kernels()
-    key = (torch.cuda.current_device(), str(dtype), open_cpml, cap, bounded)
-    if key not in _MOD:
-        real = "double" if dtype == torch.float64 else "float"
-        opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}")
-        if cap is not None:
-            opts += (f"--maxrregcount={cap}",)
-        if bounded:
-            opts += ("-DTILE_BOUNDED=1",)
-        _MOD[key] = cp.RawModule(code=_SRC.replace("REAL", real), options=opts)
-    return _MOD[key]
+    opts = ("--std=c++14", f"-DOPEN_CPML={int(open_cpml)}")
+    if cap is not None:
+        opts += (f"--maxrregcount={cap}",)
+    if bounded:
+        opts += ("-DTILE_BOUNDED=1",)
+    return _raw_module(_SRC, dtype, opts)

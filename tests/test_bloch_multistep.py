@@ -245,3 +245,24 @@ def test_scenes_without_fused_bloch_kernels():
     project.region.cuda_monitor_kernel = 'fused'
     with pytest.raises(ValueError, match='Fused frequency monitors require real CUDA fields'):
         Simulation(project).run()
+
+
+@gpu
+def test_single_steps_after_a_trial_use_the_padded_fields(monkeypatch):
+    """The trial of an automatic run extends the storage of the fields before the per-step kernels take their addresses."""
+    pytest.importorskip('cupy')
+    trials, measure = [], cuda_multistep._step_seconds
+
+    def step_seconds(grid, kernel):
+        measure(grid, kernel)
+        launches = grid.update_E.__self__.launches
+        trials.append([launches[False][1][1].data.ptr == grid.E.data_ptr(), launches[True][1][1].data.ptr == grid.H.data_ptr()])
+        return 0.                                             # the per-step kernels win
+    monkeypatch.setattr(cuda_multistep, '_worthwhile', lambda *args: True)
+    monkeypatch.setattr(cuda_multistep, '_slower', set())
+    monkeypatch.setattr(cuda_multistep, '_step_seconds', step_seconds)
+    project = bloch_scene(walls='bbp', **uneven(40, 41, 42))
+    result = Simulation(project).run()
+    assert trials == [[True, True]] and result.summary['steps_per_launch'] == 1 and result.summary['cuda_kernel'] == 'fused'
+    project.region.cuda_kernel = 'torch'
+    assert_close(result, Simulation(project).run(), 1e-11)

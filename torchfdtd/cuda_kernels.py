@@ -449,7 +449,7 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
         implementation = FilteredCUDA(grid)
     elif torch.is_tensor(grid.E) and grid.E.is_complex():
         from .cuda_complex import FusedComplexYeeCUDA
-        implementation = FusedComplexYeeCUDA(grid)
+        implementation = FusedComplexYeeCUDA(grid, deferred=True)
     else:
         implementation = FusedYeeCUDA(grid, deferred=True)
     if fused_ade:

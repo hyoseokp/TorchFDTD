@@ -11,7 +11,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 ### Added
 
-- `Simulation(project, devices=N)`, `torchfdtd run --devices N` and `SpectralAdjointOptions(devices=N)` run one simulation or spectral gradient on several GPUs with several time steps per launch ([MULTI_GPU.md](MULTI_GPU.md)). The results are those of one GPU bit for bit, except with a Bloch phase along x, where they agree to rounding (2efc2fd).
+- `Simulation(project, devices=N)`, `torchfdtd run --devices N` and `SpectralAdjointOptions(devices=N)` run one simulation or spectral gradient on several GPUs with several time steps per launch ([MULTI_GPU.md](MULTI_GPU.md)). The results are those of one GPU bit for bit, except with a Bloch phase along x, where they agree to rounding (34529e4).
 
 ## 1.11.1 (2026-12-27)
 

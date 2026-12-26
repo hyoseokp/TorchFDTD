@@ -12,6 +12,7 @@ from .models import Model, Project
 from . import gds
 
 MAX_UPLOAD_BYTES = 32_000_000
+MAX_LISTED_LABELS = 200
 # Uploads keep the vertex limit that the Python API leaves open (docs/SECURITY.md).
 SERVER_GDS_LIMITS = gds.GDSLimits(max_total_vertices=1_000_000)
 
@@ -34,21 +35,41 @@ class GDSExport(Model):
     precision_m: float = Field(default=1e-9, gt=0)
 
 
+def _path_bounds(path):
+    boxes = [polygon.bounding_box() for polygon in path.to_polygons()]
+    return [corner for box in boxes for corner in box] or None
+
+
 def inspect_gds(data):
-    """Cells, layer/datatype pairs and units of a GDS file given as bytes."""
+    """Cells, layer/datatype pairs with their extents, labels and units of a GDS file given as bytes."""
     gds._audit_records(data)
     dependency = gds._gdstk()
     with gds._gds_io() as path:
         path.write_bytes(data)
         unit, precision = dependency.gds_units(path)
         library = dependency.read_gds(path)
+    to_um = unit*1e6
     cells = []
     for cell in sorted(library.cells, key=lambda value: value.name):
-        pairs = {(p.layer, p.datatype) for p in cell.polygons}
+        shapes = [((p.layer, p.datatype), p) for p in cell.polygons]
         for path in cell.paths:
-            pairs.update(zip(path.layers, path.datatypes))
-        cells.append({'name': cell.name, 'geometry_pairs': sorted(pairs),
-                      'text_pairs': sorted({(p.layer, p.texttype) for p in cell.labels})})
+            shapes += [(pair, path) for pair in zip(path.layers, path.datatypes)]
+        extents = {}
+        for pair, shape in shapes:
+            box = shape.bounding_box() if hasattr(shape, 'bounding_box') else _path_bounds(shape)
+            if box is not None:
+                extents.setdefault(pair, []).extend(box)
+        labels = [{'text': label.text, 'position_um': [float(v)*to_um for v in label.origin],
+                   'layer': label.layer, 'texttype': label.texttype} for label in cell.labels[:MAX_LISTED_LABELS]]
+        cells.append({'name': cell.name, 'geometry_pairs': sorted({pair for pair, _ in shapes}),
+                      'text_pairs': sorted({(p.layer, p.texttype) for p in cell.labels}),
+                      # Shapes of the cell itself; referenced cells are listed on their own.
+                      'bounds_um': [{'layer': pair[0], 'datatype': pair[1],
+                                     'min': [min(p[a] for p in points)*to_um for a in (0, 1)],
+                                     'max': [max(p[a] for p in points)*to_um for a in (0, 1)]}
+                                    for pair, points in sorted(extents.items())],
+                      'labels': labels, 'label_count': len(cell.labels),
+                      'references': sorted({r.cell if isinstance(r.cell, str) else r.cell.name for r in cell.references})})
     return {'cells': cells, 'unit_m': unit, 'precision_m': precision,
             'sha256': hashlib.sha256(data).hexdigest()}
 

@@ -40,6 +40,7 @@ def register_radiation_routes(app,get_job):
             except StopIteration:raise ValueError('The selected frequency monitor is missing. Reference runs must retain the same monitor ID.')
             result=native_radiation_plane(record,frequency_index=request.frequency_index)
             region=Project.model_validate(current['project']).region
+            if region.dimension!='3d':raise ValueError('Diffraction of a job requires a 3D plane. For a 2D run use torchfdtd.diffraction_orders in Python.')
             a='xyz'.index(result.normal);b,c=(a+1)%3,(a+2)%3
             if any(region.boundaries.pair(d)[0].kind not in ('periodic','bloch') for d in (b,c)):
                 raise ValueError('Diffraction requires periodic/Bloch transverse axes and a complete unit-cell plane. An isolated open plane is not a far-field surface.')

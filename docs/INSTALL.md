@@ -122,7 +122,8 @@ always need a working CuPy.
 NVIDIA's PyTorch containers set `TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=1`. FP32 matrix
 products are then accurate to about three digits, and with them the spectra of
 differentiable runs, near-to-far transforms and detector responses. The field
-updates and frequency monitors do not use such products. Set the variable to 0
+updates and frequency monitors do not use such products, and
+`gradient="spectral"` computes its own in full FP32. Set the variable to 0
 before Python starts; for Apptainer, on the host:
 `export APPTAINERENV_TORCH_ALLOW_TF32_CUBLAS_OVERRIDE=0`.
 

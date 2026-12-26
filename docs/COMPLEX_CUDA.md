@@ -35,7 +35,7 @@ and alternates backend order across measured repetitions. The benchmark checks
 responses against the same Torch calculation. It is not an equal-accuracy
 comparison against another solver and does not include backward.
 
-Native `Simulation` fused execution, ADE/subpixel-interface updates, complex spatial streaming are outside this forward implementation. The fused
+`Simulation` runs Bloch fields on these kernels and, where it can, on those of [several steps per launch](CUDA_MULTISTEP.md). ADE and subpixel-interface updates and complex spatial streaming are outside this forward implementation. The fused
 complex transpose is documented and validated separately.
 The current full-pupil CR run started before this option and continues using
 the original Torch path.

@@ -18,7 +18,7 @@ batch.raise_for_errors()
 
 A [complete Python example](../examples/spectral_batch.py) constructs independent TFSF sphere projects and evaluates signed spectral flux without the browser.
 
-An explicit setting is serialized in project JSON and Python exports. Each result records the kernel that ran as `cuda_monitor_kernel`. Changing this implementation choice does not invalidate an otherwise matching flux-normalization signature. CPU and complex Bloch field monitors reject `"fused"` explicitly. Their reference monitor path remains available.
+An explicit setting is serialized in project JSON and Python exports. Each result records the kernel that ran as `cuda_monitor_kernel`. Changing this implementation choice does not invalidate an otherwise matching flux-normalization signature. CPU and complex Bloch field monitors reject `"fused"` explicitly. With `"auto"` the planes of a Bloch run use the Torch monitors, or the monitors of the kernel that takes [several steps per launch](CUDA_MULTISTEP.md) where the run changes over to it.
 
 ## Algorithm and numerical scope
 

@@ -497,10 +497,12 @@ rule('endpoint_monitors', dict(boundary=PMC, monitor=['plane_dft', 'radiation_bo
      'PMC native dispatch accepts enabled point E/H monitors at every timestep only.', executions=('forward',))
 
 # Native forward on the Yee grid (fused kernel choice)
-rule('forward_fused_complex', dict(backend=['cuda_fused'], boundary=['bloch'], material=['dielectric', 'dispersive_ade', 'pec']),
-     'entry', 'torchfdtd/solver.py::Simulation._run',
-     'The fused CUDA kernel currently supports real fields. Select cuda_kernel="torch" for Bloch fields.', executions=('forward',),
-     note='Refused before the grid is allocated; FusedYeeCUDA repeats the refusal. Tensor materials are dispatched to '
+rule('forward_fused_bloch_ade', dict(backend=['cuda_fused'], boundary=['bloch'], material=['dispersive_ade']),
+     'entry', 'torchfdtd/cuda_kernels.py::resolve_bloch_kernel',
+     'The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch".',
+     format=dict(reason='dispersive materials'), executions=('forward',),
+     note='Refused before the grid is allocated, as are subpixel interfaces and absorber faces with Bloch fields. '
+          'cuda_kernel="auto" takes the Torch kernels for them. Tensor materials are dispatched to '
           'run_tensor before this check and ignore the kernel choice.')
 
 # Differentiable APIs: constructors

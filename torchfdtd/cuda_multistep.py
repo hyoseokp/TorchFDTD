@@ -19,6 +19,12 @@ warp needs no barriers.
 Every value is computed by the expressions of the per-step kernels in the same order. Inside a run the fast axis is cut
 into strips of 16 cells: the fields lie as F[strip][x][component][y][z]. A block then reads from the same few memory pages
 on its whole way along x. In the order of the grid every plane of a large cross-section lies in pages of its own.
+
+Bloch fields F(r+L) = exp(i*phase)*F(r) are complex, but every coefficient is real: away from the seam their real and
+imaginary parts do not act on each other. Each part is an image of its own with its own blocks. A tile that crosses a seam
+continues the fields of its stored cells beyond it: what it loads from there is turned by the phase, which takes the
+other image. No tile closes on itself. The per-step kernels turn the differences at the seam instead of the fields, so the
+two agree to rounding and not bit for bit.
 """
 from __future__ import annotations
 
@@ -64,6 +70,7 @@ class Tile(NamedTuple):
     first: int
     end: int
     wall: bool                     # holds a wall, layers or the seam of a periodic axis
+    turn: int = 0                  # periods from the cells 0 .. n-1 down to those that the tile stores (Bloch axes)
 
 
 class Fields(NamedTuple):
@@ -86,20 +93,34 @@ class Region(NamedTuple):
     cells: int                     # cells along the fast axis
 
 
-def tile_axis(n, periodic, walls, size, frame, halo, step=1, seam=False):
+def tile_axis(n, periodic, walls, size, frame, halo, step=1, seam=False, bloch=False):
     """Overlapping tiles along an axis of n cells: `halo` cells are lost at a cut edge.
 
     walls: cells at both ends that touch a wall or lie in layers. They belong to tiles of `frame` cells, whose code
     handles walls and layers; the other tiles never read them.
     seam: whether up to three cells of the padding end a periodic axis. They lie in the middle of the first tile, whose code
-    passes over them, and too far from the cells that the others store to matter there."""
-    if n == 1 or periodic and n <= size:                      # one tile holds the whole axis
+    passes over them, and too far from the cells that the others store to matter there.
+    bloch: whether the fields turn at the seam of the periodic axis. A tile then never closes on itself, and it stores cells of
+    one period only."""
+    if n == 1 or periodic and n <= size and not bloch:        # one tile holds the whole axis
         return [Tile(0, n, 0, n, seam)]
+    if seam and bloch:
+        margin = halo
+        while margin-3*-(-margin//n) < halo:                  # each crossing passes over up to three cells of the padding
+            margin += halo
+        if n+2*margin <= size:
+            return [Tile(-margin, size, 0, n, True)]
+        if n <= size//2:
+            raise Unsupported(f'a Bloch axis with {n} cells and padding')
     low, high = (0, n+2*size) if periodic else (-(-walls[0]//step)*step, (n-walls[1])//step*step)
     tiles, row = [], 0
     if seam:
-        row, n = size//2-halo, n-size//2+halo
-        tiles.append(Tile(-size//2, size, -row, row, True))
+        row, n, whole = size//2-halo, n-size//2+halo, n
+        if bloch:                                             # the cells on the two sides of the seam lie in different periods
+            n = max(n, row)
+            tiles += [Tile(-size//2, size, 0, row, True), Tile(-size//2, size, n-whole, 0, True, 1)]
+        else:
+            tiles.append(Tile(-size//2, size, -row, row, True))
     while row < n:
         start = row-halo if row or periodic else 0            # first cell the tile needs
         if (periodic or start >= low) and high-start > frame and high-low >= size:
@@ -109,22 +130,24 @@ def tile_axis(n, periodic, walls, size, frame, halo, step=1, seam=False):
         end = n if wall and origin+extent == n else origin+extent-halo
         if end <= row or tiles and origin <= tiles[-1].origin:
             raise Unsupported(f'tiles of {extent} cells along an axis of {n} cells')
-        tiles.append(Tile(origin, extent, row, min(end, n), wall))
+        tiles.append(Tile(origin, extent, row, min(end, n), wall or bloch and not seam and (origin < 0 or origin+extent > n)))
         row = end
     return tiles
 
 
-def tile_plan(steps, shape, periodic, walls, *, threads=256, interior=(32, 4), frame=(16, 2), narrow=(True, True), seam=False):
+def tile_plan(steps, shape, periodic, walls, *, threads=256, interior=(32, 4), frame=(16, 2), narrow=(True, True), seam=False, bloch=(False, False)):
     """(tiles along the slow axis, tiles along the fast axis, regions) of a (slow, fast) cross-section.
 
     walls: for each axis the cells at both ends that touch a wall or lie in its layers (0, 0 on a periodic axis).
     narrow: for each axis whether the tiles at its walls are of frame[0] cells with frame[1] cells per thread, which leaves
     registers for CPML. Otherwise they are as large as the others.
-    seam: whether the fast axis, whose length is a multiple of four, is periodic and ends with cells of the padding."""
+    seam: whether the fast axis, whose length is a multiple of four, is periodic and ends with cells of the padding.
+    bloch: for each axis whether the fields turn at its seam."""
+    narrow = tuple(a and not b for a, b in zip(narrow, bloch))
     rows, run = interior
     cells = threads*run//rows
-    slow = tile_axis(shape[0], periodic[0], walls[0], rows, frame[0] if narrow[0] else rows, steps)
-    fast = tile_axis(shape[1], periodic[1], walls[1], cells, frame[0] if narrow[1] else cells, -(-steps//run)*run, 4, seam)
+    slow = tile_axis(shape[0], periodic[0], walls[0], rows, frame[0] if narrow[0] else rows, steps, bloch=bloch[0])
+    fast = tile_axis(shape[1], periodic[1], walls[1], cells, frame[0] if narrow[1] else cells, -(-steps//run)*run, 4, seam, bloch[1])
     regions = {(s.wall, f.wall): Region(s.wall, f.wall, min(run, frame[1]) if s.wall and narrow[0] or f.wall and narrow[1] and not seam else run, s.size, f.size)
                for s in slow for f in fast}
     return slow, fast, list(regions.values())
@@ -144,7 +167,7 @@ class YeePass:
 
     The constructor lays out the tiles and raises Unsupported where a pass is not possible; allocate() creates the
     arrays and compiles the kernel.
-    sources: {'E': [...], 'H': [...]} of (component, box, values per step)
+    sources: {'E': [...], 'H': [...]} of (component, box, values per step), with complex fields and (complex weight per cell or None) at the end
     points:  [(family, component, cell)], recorded into traces[step, point]
     boxes:   [PlaneSpectra], whose cells are recorded on the steps that they sample, each into its own ring
     feeds:   [(family, component, box)], boxes of cells that each take a value of their own per step, added like a source.
@@ -160,18 +183,22 @@ class YeePass:
         self.sets = tuple(POLARIZATIONS[n] for n in polarizations or (0, 1)) if flat else (ALL,)
         self.grid, self.cp = grid, cupy
         self.shape = nx, ny, nz = tuple(grid.E.shape[:3])
-        self.dtype, self.tensor_device, self.device = grid.E.dtype, grid.E.device, grid.E.device.index
+        self.dtype, self.tensor_device, self.device = grid.E.real.dtype, grid.E.device, grid.E.device.index
+        self.images = 1+grid.E.is_complex()                   # the real part of the fields and the imaginary part
         self.real = 'double' if self.dtype == torch.float64 else 'float'
         # Tile axes: rows along `slow`, runs of cells along `fast`. A 2D grid has one row.
         self.slow, self.fast = (2, 1) if nz == 1 else (1, 2)
         self.ns, self.nf = self.shape[self.slow], self.shape[self.fast]
         self.periodic = [axis in grid.wrap for axis in range(3)]
+        self.bloch = [self.images == 2 and axis in grid.wrap and grid.region.boundaries.pair(axis)[0].kind == 'bloch' for axis in range(3)]
+        self.windings = 2+max([0]+[-(-self.threads*4//self.shape[axis]) for axis in (1, 2) if self.bloch[axis]])          # periods in a tile at most
         self.width = -(-self.nf//4)*4
         self.plane = self.ns*self.width
         # 16 cells of FP32 are 64 bytes, the least that a GPU reads from its memory. The last strip may be incomplete. A 2D grid is one strip.
         self.strip = self.width if flat else min(16, self.width)
         self.strips, self.step = -(-self.width//self.strip), self.ns*self.strip    # step: cells of a strip in one plane
         self.cells = nx*self.strips*self.step                 # of a component, with the padding cells
+        self.image_cells = 3*self.cells                       # values of an image in E and in H
         self.wide = 3*self.cells >= 2**31                     # the place of a value in the fields needs 64 bits, that in a strip 32
         self.sources = sources or {'E': [], 'H': []}
         self.points, self.boxes, self.feeds, self.feed_steps = list(points), list(boxes), list(feeds), feed_steps
@@ -206,9 +233,10 @@ class YeePass:
         self.T, self.sizes = steps, sizes
         self.slow_tiles, self.fast_tiles, self.regions = tile_plan(
             steps, (self.ns, self.width), (self.periodic[self.slow], self.periodic[self.fast]),
-            (self._walls(self.slow), self._walls(self.fast)), seam=self.periodic[self.fast] and self.width > self.nf, **sizes)
+            (self._walls(self.slow), self._walls(self.fast)), seam=self.periodic[self.fast] and self.width > self.nf,
+            bloch=(self.bloch[self.slow], self.bloch[self.fast]), **sizes)
         self.tiles = len(self.slow_tiles)*len(self.fast_tiles)
-        self.blocks = self.tiles*len(self.sets)               # for each part of x
+        self.blocks = self.tiles*len(self.sets)*self.images   # for each part of x
         # Without a trial: the least work for the busiest SM, whose blocks compute about 2T more positions than they have planes.
         self.divide(min((planes for planes in self.options() if planes <= PLANES[0]),
                         key=lambda planes: math.ceil(self.blocks*math.ceil(self.shape[0]/planes)/self.running)*(planes+2*steps)))
@@ -310,7 +338,7 @@ class YeePass:
         self._events(counter, traces)
         if self.pace:
             parts = -(-self.shape[0]//min(self.chunk, *self.options()))
-            self._argument('progress', self._zeros(parts*(self.tiles+2*len(self.fast_tiles))*len(self.sets), dtype=torch.int32), 'volatile int')
+            self._argument('progress', self._zeros(parts*(self.tiles+2*len(self.fast_tiles))*len(self.sets)*self.images, dtype=torch.int32), 'volatile int')
         self.source = self._source()
         self.parity = 0
         self._build()
@@ -333,13 +361,13 @@ class YeePass:
         return torch.zeros(shape, device=self.tensor_device, dtype=dtype or self.dtype)
 
     def _fields(self, buffers):
-        self.fields = buffers or {name: [self._zeros(3*self.cells), self._zeros(3*self.cells)] for name in 'EH'}
+        self.fields = buffers or {name: [self._zeros(self.images*3*self.cells), self._zeros(self.images*3*self.cells)] for name in 'EH'}
         for name in 'EH':
             self._pair(name, self.fields[name])
 
-    def view(self, name, bank=None):
-        """The current (or a given) bank as [strip][x][component][slow][cell]."""
-        return self.fields[name][self.parity if bank is None else bank].view(self.strips, self.shape[0], 3, self.ns, self.strip)
+    def view(self, name, bank=None, image=0):
+        """The current (or a given) bank as [strip][x][component][slow][cell]. image: 1 for the imaginary part of complex fields."""
+        return self.fields[name][self.parity if bank is None else bank][image*self.image_cells:][:self.image_cells].view(self.strips, self.shape[0], 3, self.ns, self.strip)
 
     def matched(self, strips, cells):
         """Equal views of an array [strip][x]...[slow][cell] and of an array [x]...[slow][fast] without the padding cells."""
@@ -436,7 +464,7 @@ class YeePass:
     def _memory(self):
         """CPML memory: one real4 per cell and axis, (two E terms of plane p, two H terms of plane p-1). In 2D a polarization has one
         term of each: a real2, those of the second behind those of the first."""
-        nx, self.memory = self.shape[0], {}
+        nx, self.memory, self.image_memory = self.shape[0], {}, {}
         for axis, (low, _, rows, _) in self.pml.items():
             n = self.shape[axis]
             coefficients = np.zeros((rows+1, 6))       # b, c, 1/kappa for E and for H; the last row leaves d unchanged
@@ -449,7 +477,8 @@ class YeePass:
             self._argument(f'coefficient{axis}', torch.as_tensor(coefficients, device=self.tensor_device, dtype=self.dtype).contiguous())
             shape = {0: (rows, self.plane), self.slow: (nx+(not self.periodic[0]), rows, self.width),
                      self.fast: (nx+(not self.periodic[0]), self.ns, rows)}[axis]
-            self.memory[axis] = [self._zeros(*shape, 4) for _ in range(2)]
+            self.memory[axis] = [self._zeros(self.images*shape[0], *shape[1:], 4) for _ in range(2)]
+            self.image_memory[axis] = math.prod(shape)*(1 if self.sets[0] is ALL else 2)
             self._pair(f'psi{axis}', self.memory[axis], self.real+('4' if self.sets[0] is ALL else '2'))
 
     def _walls(self, axis):
@@ -460,12 +489,20 @@ class YeePass:
 
     def _tables(self):
         """The sources, with boxes as (x, slow, fast) ranges and the places of their values, and the recorded points."""
-        order, self.tables, start = (0, self.slow, self.fast), {}, 0
+        order, self.tables, start, self.weights = (0, self.slow, self.fast), {}, 0, []
         for family in 'EH':
             rows = self.tables[f'source{family}'] = []
-            for component, box, values in self.sources[family]:
-                rows.append([*(edge for axis in order for edge in box[axis]), component, start])
+            sheets = self.tables[f'sheet{family}'] = []       # with complex fields: every cell has a weight, first all the real parts
+            for component, box, values, *weight in self.sources[family]:
+                row = [*(edge for axis in order for edge in box[axis]), component, start]
                 start += values.numel()
+                if self.images == 1:
+                    rows.append(row)
+                    continue
+                size = [end-first for first, end in box]
+                weight = torch.ones(size, device=self.tensor_device, dtype=self.grid.E.dtype) if weight[0] is None else weight[0].expand(size)
+                sheets.append([*row, sum(map(torch.numel, self.weights)), math.prod(size)])
+                self.weights.append(torch.stack([weight.real, weight.imag]).permute(0, *(1+axis for axis in order)).reshape(-1))
         for family in 'EH':
             self.tables[f'point{family}'] = [[*(cell[axis] for axis in order), component, k]
                                             for k, (fam, component, cell) in enumerate(self.points) if fam == family]
@@ -478,15 +515,21 @@ class YeePass:
 
     def _events(self, counter, traces):
         """What the sources drive and what is recorded for the points and planes."""
-        waves = [values.reshape(-1) for family in 'EH' for _, _, values in self.sources[family]]
+        waves = [term[2].reshape(-1) for family in 'EH' for term in self.sources[family]]
         places = {}
         self.groups = [spectra.layout(self, places) for spectra in self.boxes]
         if self.points or self.groups or waves:
             self._argument('counter', counter, 'long long')
         if waves:
             self._argument('wave', torch.cat(waves))
+        if self.weights:
+            self._argument('weights', torch.cat(self.weights))
+        if any(self.bloch):                                   # cos and sin of the phase over -windings .. windings periods, axis after axis
+            angles = np.outer([self.grid.region.bloch_phase[axis] if self.bloch[axis] else 0. for axis in range(3)], range(-self.windings, self.windings+1))
+            self._argument('turns', torch.as_tensor(np.stack([np.cos(angles), np.sin(angles)], axis=-1).reshape(-1, 2), device=self.tensor_device, dtype=self.dtype).contiguous(),
+                           self.real+'2')
         if self.points:
-            self._argument('traces', traces, write=True)
+            self._argument('traces', torch.view_as_real(traces) if self.images == 2 else traces, write=True)
         if places:
             self._argument('places', torch.tensor(np.frombuffer(b''.join(places), np.int32), device=self.tensor_device), 'int')
         for j, spectra in enumerate(self.boxes):
@@ -531,7 +574,7 @@ class YeePass:
         """Advance by `steps` <= T steps from step index counter+shift."""
         part, i32 = self.parts.get(steps, self), np.int32
         with self.cp.cuda.Device(self.device), self._stream():
-            part.kernel((part.tiles, part.chunks, len(part.sets)), (part.threads,),
+            part.kernel((part.tiles, part.chunks, len(part.sets)*part.images), (part.threads,),
                         part.arguments[self.parity]+(i32(part.chunk), i32(self.T if steps is None else steps), i32(shift)),
                         shared_mem=part.shared)
         self.parity ^= 1
@@ -540,7 +583,7 @@ class YeePass:
 class _TextInput(SimpleNamespace):
     """Everything the kernel text depends on: the text is written from this object alone, which makes it the cache key."""
     NAMES = ('T', 'real', 'shape', 'slow', 'fast', 'ns', 'width', 'plane', 'strip', 'step', 'wide', 'periodic', 'threads', 'pace', 'slow_tiles', 'fast_tiles', 'regions', 'pml',
-             'loss', 'palette', 'two', 'early', 'sets', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'asked', 'feed_stride')
+             'loss', 'palette', 'two', 'early', 'sets', 'magnetic', 'permeability', 'parameters', 'tables', 'points', 'groups', 'asked', 'feed_stride', 'images', 'bloch', 'windings', 'image_cells', 'image_memory')
 
     def __hash__(self):
         return hash(repr(self))
@@ -551,13 +594,13 @@ def _kernel_text(k):
     nx = k.shape[0]
     tables, bodies = [], []
     for name, tiles in (('slow', k.slow_tiles), ('fast', k.fast_tiles)):
-        tables.append(_table(name+'_tile', [(t.origin, t.first, t.end, int(t.wall)) for t in tiles]))
+        tables.append(_table(name+'_tile', [(t.origin, t.first, t.end, int(t.wall), t.turn) for t in tiles]))
     for n, fields in enumerate(k.sets):
         for region in k.regions:
-            bodies += [f'if ({f"blockIdx.z == {n} && "*(len(k.sets) > 1)}{"" if region.slow_wall else "!"}us[3] && {"" if region.fast_wall else "!"}uf[3]) {{',
+            bodies += [f'if ({f"blockIdx.z/{k.images} == {n} && "*(len(k.sets) > 1)}{"" if region.slow_wall else "!"}us[3] && {"" if region.fast_wall else "!"}uf[3]) {{',
                        *_RegionSource(k, region, fields).lines(), 'return; }']
     rows = TABLE_BYTES//(16 if k.real == 'float' else 32)
-    head = [*_loads(k.real), *(f'__device__ __forceinline__ {k.real} from_{name}({k.real} v{more}) {{ return __shfl_{call}sync(0xffffffffu, v, {lane}); }}'
+    head = [*_loads(k.real), *(_turns(k.real) if k.images == 2 else []), *(f'__device__ __forceinline__ {k.real} from_{name}({k.real} v{more}) {{ return __shfl_{call}sync(0xffffffffu, v, {lane}); }}'
                                for name, more, call, lane in (('next', '', 'down_', '1'), ('last', '', 'up_', '1'), ('lane', ', int lane', '', 'lane'))),
             f'struct Table {{ {k.real}4 {("low, high"+", low_inverse, high_inverse"*bool(k.loss)) if k.two else f"row[{rows}]"}; }};',
             f'extern __shared__ {k.real}4 shared_memory[];', f'#define S (({k.real}*)shared_memory)', *tables,
@@ -567,6 +610,10 @@ def _kernel_text(k):
             f'const int tid = threadIdx.x; const int* us = slow_tile[blockIdx.x/{len(k.fast_tiles)}]; const int* uf = fast_tile[blockIdx.x % {len(k.fast_tiles)}];',
             f'const int x0 = blockIdx.y*chunk, x1 = x0+chunk < {nx} ? x0+chunk : {nx};',
             f'const {k.real} cm = {k.magnetic};', *["const float minus_zero = chunk > 0 ? -0.0f : 0.0f;"]*(k.real == 'float')]        # not known to the compiler
+    if k.images == 2:
+        arrays = {'E': k.image_cells, 'H': k.image_cells, **{f'psi{axis}': count for axis, count in k.image_memory.items()}}
+        head += ['const int image = blockIdx.z & 1;', *(f'const long long beside_{name} = image ? -{count}LL : {count}LL; if (image) {{ {name}i += {count}LL; {name}o += {count}LL; }}'
+                                                       for name, count in arrays.items())]       # from an image to the other one
     return '\n'.join([*head, *bodies, '}'])
 
 
@@ -588,6 +635,16 @@ def _loads(real):
                 '__device__ __forceinline__ void store(double* p, double a, double b, double c, double d) { store(p, a, b); store(p+2, c, d); }']
     return out+[f'__device__ __forceinline__ unsigned int load(const unsigned {kind}* p) {{ unsigned {kind} v; asm volatile("ld.global.{word} %0, [%1];" : "={letter}"(v) : "l"(p)); return v; }}'
                 for kind, word, letter in (('int', 'u32', 'r'), ('short', 'u16', 'h'))]
+
+
+def _turns(real):
+    """Loads of values that can lie beyond a seam: the phase turns them, which takes the same values of the other image."""
+    out = []
+    for n in (1, 2, 4):
+        kind, parts = f'{real}{n if n > 1 else ""}', [f'.{"xyzw"[m]}' for m in range(n)] if n > 1 else ['']
+        out.append(f'template<class P> __device__ __forceinline__ {kind} turned(const {kind}* p, const P* beside, {real}2 turn) {{ {kind} v = load(p); if (turn.x != 1 || turn.y != 0) '
+                   f'{{ const {kind} u = load((const {kind}*)beside); {" ".join(f"v{m} = turn.x*v{m}+turn.y*u{m};" for m in parts)} }} return v; }}')
+    return out
 
 
 class _RegionSource:
@@ -617,6 +674,7 @@ class _RegionSource:
         self.table = k.palette and (self.absorber is not None or not (single and self.T <= 10))      # every level looks its gains up. Otherwise they stay in registers
         self.shuffle = 32 % self.runs == 0                    # the runs of a row are in one warp
         self.alone = self.flat and self.shuffle               # and no other warp shares its memory
+        self.wound = any(k.bloch[axis] and self.wall[axis] for axis in (k.slow, k.fast))            # whether threads can lie beyond a seam
         self.unroll = 1+self.flat                             # positions per round of a loop
         # The neighbours need the components tangential to their axis: of E the lower one, of H the upper one.
         self.cross = {(axis, last): tuple(c for c in (self.H if last else self.E) if c != axis) for axis in (k.slow, k.fast) for last in (False, True)}
@@ -680,6 +738,21 @@ class _RegionSource:
             return f'(({x})*{k.ns}+s)*{rows}+r{axis}{lane}{half}'
         return f'(({x})*{rows}+r{axis}0)*{k.width}+f0+{lane}'
 
+    # Seams of Bloch fields
+
+    def turn(self, x, edge):
+        """The phase factor (cos, sin with the sign for this image) of what a thread reads on plane x, or None where it is 1.
+
+        The CPML memory of plane x follows plane x-1: a pass stores that of the planes 1 .. nx, the last one in the place of plane 0."""
+        if edge and self.k.bloch[0]:
+            return f'turn_at({x})'
+        return 'turn' if self.wound else None
+
+    def fetch(self, name, at, kind, turn, plain='*({})'):
+        """A load of `kind` from place `at` of the input array `name`, turned if it lies beyond a seam."""
+        pointer = f'(const {kind}*)({name}i+{at})'
+        return plain.format(pointer) if turn is None else f'turned({pointer}, {name}i+{at}+beside_{name}, {turn})'
+
     # Setup of a thread
 
     def setup(self):
@@ -688,6 +761,16 @@ class _RegionSource:
         out = [f'if (tid >= {self.used}) return;', f'const int tf = tid % {self.runs}, ts = tid/{self.runs};',
                f'int s = us[0]+ts, f0 = uf[0]+tf*{W};',
                'const bool own = s >= us[1] && s < us[2] && f0 >= uf[1] && f0 < uf[2];']
+        if any(k.bloch):
+            middle, real = [k.windings+axis*(2*k.windings+1) for axis in range(3)], self.real
+            for name, axis, place, n, table in (('s', k.slow, 's', ns, 'us'), ('f', k.fast, 'f0', width, 'uf')):
+                wound = k.bloch[axis] and self.wall[axis]
+                out.append(f'const {real}2 turn_{name} = '+(f'turns[{middle[axis]}+({place} < 0 ? -(({n}-1-{place})/{n}) : {place}/{n})+{table}[4]];' if wound else f'make_{real}2(1, 0);'))
+            product = 'make_{0}2({1}.x*{2}.x-{1}.y*{2}.y, {1}.x*{2}.y+{1}.y*{2}.x)'
+            out += [f'const {real}2 both = {product.format(real, "turn_s", "turn_f")};', f'const {real}2 turn = make_{real}2(both.x, image ? both.y : -both.y);']
+            if k.bloch[0]:
+                out.append(f'auto turn_at = [&](int x) -> {real}2 {{ if (x >= 0 && x < {k.shape[0]}) return turn; const {real}2 a = turns[x < 0 ? {middle[0]-1} : {middle[0]+1}], '
+                           f'b = {product.format(real, "both", "a")}; return make_{real}2(b.x, image ? b.y : -b.y); }};')
         if k.periodic[k.slow]:
             out.append(f's = ((s % {ns})+{ns}) % {ns};')
         if k.periodic[k.fast]:
@@ -698,11 +781,11 @@ class _RegionSource:
                 f'const long long row = strip*{3*nx*k.step}LL+within; const int cell = strip*{nx*k.step}+within;']
         # A tile that holds a whole periodic axis closes on itself.
         self.next_s, self.last_s, self.next_f, self.last_f = f'+{self.runs}', f'-{self.runs}', '+1', '-1'
-        if r.rows == ns and k.periodic[k.slow]:
+        if r.rows == ns and k.periodic[k.slow] and not k.bloch[k.slow]:
             out.append(f'const int up_s = ts < {r.rows-1} ? {self.runs} : {(1-r.rows)*self.runs}, down_s = ts ? {-self.runs} : {(r.rows-1)*self.runs};')
             self.next_s, self.last_s = '+up_s', '+down_s'
         if k.periodic[k.fast]:
-            whole, last = r.cells == width, k.shape[k.fast]-1-self.last           # the first cell of the run with the last cell
+            whole, last = r.cells == width and not k.bloch[k.fast], k.shape[k.fast]-1-self.last           # the first cell of the run with the last cell
             jump = -(last//W) if whole else (width-last)//W                       # from this run to the one with cell 0
             if whole or r.fast_wall and jump > 1:
                 out.append(f'const int up_f = f0 == {last} ? {jump} : 1, down_f = f0 ? -1 : {-jump};')
@@ -746,6 +829,10 @@ class _RegionSource:
             out += [f'{self.psi} u{axis}{t}{lane} = {self.zero};' for axis in self.side_pml for t in range(1, T)]
         if self.sooner:
             out += [self.declare(f'ee{lane}_', self.E) for lane in self.lanes]+[f'{self.psi} gg{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
+        if self.wound or self.k.bloch[0]:                     # the same values of the other image
+            fields = (('hh', self.H), ('ee' if self.sooner else 'e_', self.E)) if self.ahead else (('h_', self.H), ('e_', self.E))
+            out += [self.declare(self.other(f'{name}{lane}_'), components) for lane in self.lanes for name, components in fields]
+            out += [f'{self.psi} {self.other("gg" if self.sooner else "g")}{axis}{lane} = {self.zero};' for axis in self.side_pml for lane in self.lanes]
         if self.sooner or self.code_ahead:
             out.append('unsigned int next_code = 0;')
         if self.k.palette:
@@ -853,11 +940,15 @@ class _RegionSource:
         for j in slots:                                       # null: a level that the planes do not sample
             group = k.groups[j]
             sampled = 'n < steps'+(f' && (step0+n) % {group.every} == 0')*(group.every > 1)
-            common.append(f'{self.slot(j, "n")} = {sampled} ? ring{j}+(long long)((unsigned int)(step0+n)/{group.every}u & {group.slots-1}u)*{group.stride} : 0;')
+            common.append(f'{self.slot(j, "n")} = {sampled} ? ring{j}+(long long)((unsigned int)(step0+n)/{group.every}u & {group.slots-1}u)*{group.stride}{f"+image*{group.stride//2}"*(k.images == 2)} : 0;')
         for family in 'EH':
             for row in self.fed(family):
                 x, slow, fast = row[:2], row[2:4], row[4:6]
                 tests.setdefault((*x, False), []).append(f'(shift >= 0 && s >= {slow[0]} && s < {slow[1]} && f0+{W} > {fast[0]} && f0 < {fast[1]})')
+        for family in 'EH':
+            for row in self.fed(family, 'sheet'):
+                x, slow, fast = row[:2], row[2:4], row[4:6]
+                tests.setdefault((*x, False), []).append(f'(s >= {slow[0]} && s < {slow[1]} && f0+{W} > {fast[0]} && f0 < {fast[1]})')
         if len(tests) > 32:
             tests = {(0, k.shape[0], False): sum(tests.values(), [])}
         self.ranges = list(tests)
@@ -886,10 +977,10 @@ class _RegionSource:
         first, end, table = held
         return f'((unsigned int)({at}-{first}) < {end-first}u ? {at}-{first} : -1)' if table is None else f'places[{table}+{at}]'
 
-    def fed(self, family):
-        """The rows of the table of feeds that these tiles hold cells of."""
+    def fed(self, family, table='feed'):
+        """The rows of the table of feeds, or of another one, that these tiles hold cells of."""
         k = self.k
-        return [row for row in k.tables[f'feed{family}'] if row[6] in getattr(self.fields, family)
+        return [row for row in k.tables[f'{table}{family}'] if row[6] in getattr(self.fields, family)
                 and self.near(k.slow, *row[2:4]) and self.near(k.fast, *row[4:6])]
 
     def inject(self, family, name, level, x, edge, partial):
@@ -910,6 +1001,13 @@ class _RegionSource:
             out += [f'if ({"on && "*partial}shift >= 0 && {x} >= {x0} && {x} < {x1} && s >= {s0} && s < {s1}) {{',
                     f'const {self.real}* const from = feed+(long long)(shift+{level-1})*{self.k.feed_stride}+{start}+(({x}-{x0})*{s1-s0}+s-{s0})*{f1-f0};',
                     *(f'if (f0+{lane} >= {f0} && f0+{lane} < {f1}) {name}{lane}_{component} += from[f0+{lane-f0}];' for lane in self.lanes), '}']
+        turn = self.turn('p' if family == 'E' else 'q', edge) or f'make_{self.real}2(1, 0)'
+        for x0, x1, s0, s1, f0, f1, component, start, weights, size in self.fed(family, 'sheet'):
+            out += [f'if ({"on && "*partial}{x} >= {x0} && {x} < {x1} && s >= {s0} && s < {s1}) {{',
+                    f'const {self.real} w = wave[{start}+(int)counter[0]+shift+{level-1}]; const {self.real}2 a = {turn};',
+                    f'const {self.real}* const from = weights+{weights}+(({x}-{x0})*{s1-s0}+s-{s0})*{f1-f0};',
+                    *(f'if (f0+{lane} >= {f0} && f0+{lane} < {f1}) {name}{lane}_{component} += w*(a.x*from[f0+{lane-f0}+image*{size}]+a.y*from[f0+{lane-f0}+(1-image)*{size}]);'
+                      for lane in self.lanes), '}']
         return values, out
 
     def record(self, partial):
@@ -917,10 +1015,10 @@ class _RegionSource:
         k, T, W, out, first = self.k, self.T, self.W, [], len(self.channels)
         held = {'E': lambda t, lane, c: f'ep{t}{lane}_{c}', 'H': lambda t, lane, c: f'h{"p" if t < T else "n"}{t}{lane}_{c}'}
         if self.points:
-            out += [f'const unsigned int recorded = {self.word(first)};', 'if (recorded) {', f'{self.real}* const row = traces+(long long)((int)counter[0]+shift)*{len(k.points)};']
+            out += [f'const unsigned int recorded = {self.word(first)};', 'if (recorded) {', f'{self.real}* const row = traces+(long long)((int)counter[0]+shift)*{k.images*len(k.points)}{"+image"*(k.images == 2)};']
             for family, (x, _, cell, c, column), bit in self.points:
                 out.append(f'if (recorded & {1 << bit}u) {{')
-                out += [f'if (i == {x+t-(family == "E")}{f" && {t} <= steps" if partial else ""}) row[{(t-1)*len(k.points)+column}] = {held[family](t, cell % W, c)};' for t in range(1, T+1)]+['}']
+                out += [f'if (i == {x+t-(family == "E")}{f" && {t} <= steps" if partial else ""}) row[{((t-1)*len(k.points)+column)*k.images}] = {held[family](t, cell % W, c)};' for t in range(1, T+1)]+['}']
             out.append('}')
         for n, (j, stack, parts) in enumerate(self.stacks):
             (low, high, table), stride = stack.held[0], stack.strides[0]
@@ -967,34 +1065,81 @@ class _RegionSource:
             return lines if not (edge and lines) else [f'if ({x} < i1{"" if k.periodic[0] else f" && {x} <= {last}"}) {{', *lines, '}']
 
         def plane(array, name, x):
-            return [f'{{ const {self.real}* a = {array}+{place(x)}*{3*k.step}+row;',
-                    *(f'{{ const {kind} v = load((const {kind}*)(a+{c*k.step})); '+' '.join(f'{name}{lane}_{c} = v.{"xyzw"[lane]};' for lane in self.lanes)+' }'
-                      for c in (self.H if array == 'Hi' else self.E)), '}']
+            """The loads of a plane, and what they add for values beyond a seam."""
+            values = [(c*k.step, [f'{name}{lane}_{c}' for lane in self.lanes]) for c in (self.H if array == 'Hi' else self.E)]
+            at = f'{array}+{place(x)}*{3*k.step}+row'
+            lines = [f'{{ const {self.real}* a = {at};',
+                     *(f'{{ const {kind} v = load((const {kind}*)(a+{start})); '+' '.join(f'{name} = v.{"xyzw"[lane]};' for lane, name in enumerate(names))+' }' for start, names in values), '}']
+            turn = self.turn(x, edge) if array in ('Hi', 'Ei') else None
+            return lines, [(turn, 'true', kind, f'{at}+{start}+beside_{array[0]}', names) for start, names in values if turn]
+
+        def memory(name, x, read='load({})'):
+            """The same for the CPML memory of the tile axes."""
+            turn, lines, beyond = self.turn(f'{x}-1', edge), [], []
+            for axis in self.side_pml:
+                for lane in self.lanes:
+                    inside, at = f'in{axis}{self.lane_of(axis, lane)}', f'psi{axis}i+{self.memory_at(axis, place(x), lane)}'
+                    lines.append(f'if ({inside}) {name}{axis}{lane} = {read.format(at)};')
+                    beyond += [(turn, inside, self.psi, f'{at}+beside_psi{axis}', [f'{name}{axis}{lane}.{part}' for part in 'xyzw'[:2*self.terms]])]*(turn is not None)
+            return lines, beyond
+
+        def load(x, *parts, last=k.shape[0]-1):
+            lines, beyond = [line for part, _ in parts for line in part], [item for _, more in parts for item in more]
+            return inside(x, lines+self.beside(beyond)+([] if self.ahead else self.turned(beyond)), last)
         if self.sooner:
             out = [' '.join([f'h_{lane}_{c} = hh{lane}_{c};']*(c in self.H)+[f'e_{lane}_{c} = ee{lane}_{c};']*(c in self.E)) for lane in self.lanes for c in range(3)]
             out += [f'g{axis}{lane} = gg{axis}{lane};' for axis in self.side_pml for lane in self.lanes]+['code = next_code;']
-            later = place(f'{x}+1')
-            memory = [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = load(psi{axis}i+{self.memory_at(axis, later, lane)});'
-                      for axis in self.side_pml for lane in self.lanes]
-            code = f'next_code = load((const unsigned {"int" if W == 4 else "short"}*)(codes+{later}*{k.step}+cell));'
-            return out+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1')+plane('Ei', 'ee', f'{x}+1')+[code])+inside(f'{x}+1', memory, k.shape[0])
+            later = f'{x}+1'
+            code = f'next_code = load((const unsigned {"int" if W == 4 else "short"}*)(codes+{place(later)}*{k.step}+cell));'
+            return out+load(later, plane('Hi', 'hh', later), plane('Ei', 'ee', later), ([code], []))+load(later, memory('gg', later), last=k.shape[0])
         if self.ahead:
-            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(partial)};' for lane in self.lanes for c in self.H]+inside(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
+            out = [f'h_{lane}_{c} = hh{lane}_{c}{self.move(partial)};' for lane in self.lanes for c in self.H]+load(f'{x}+1', plane('Hi', 'hh', f'{x}+1'))
         else:
-            out = inside(x, plane('Hi', 'h_', x))
+            out = load(x, plane('Hi', 'h_', x))
         if not k.palette:
             material = plane('gain', 'k', x)
         elif self.code_ahead:
             out += ['code = next_code;']+inside(f'{x}+1', [f'next_code = load((const unsigned int*)(codes+{place(f"{x}+1")}*{k.step}+cell));'])
-            material = []
+            material = [], []
         elif W == 4:
-            material = [f'code = *(const unsigned int*)(codes+{place(x)}*{k.step}+cell);']
+            material = [f'code = *(const unsigned int*)(codes+{place(x)}*{k.step}+cell);'], []
         else:
-            material = ['code = '+' | '.join(f'((unsigned int)codes[{place(x)}*{k.step}+cell+{lane}] << {8*lane})' for lane in self.lanes)+';']
-        read = 'load(psi{}i+{})' if self.ahead else 'psi{}i[{}]'
-        memory = [f'if (in{axis}{self.lane_of(axis, lane)}) g{axis}{lane} = {read.format(axis, self.memory_at(axis, place(x), lane))};'
-                  for axis in self.side_pml for lane in self.lanes]
-        return out+inside(x, material+plane('Ei', 'e_', x))+inside(x, memory, k.shape[0])
+            material = ['code = '+' | '.join(f'((unsigned int)codes[{place(x)}*{k.step}+cell+{lane}] << {8*lane})' for lane in self.lanes)+';'], []
+        return out+load(x, material, plane('Ei', 'e_', x))+load(x, memory('g', x, 'load({})' if self.ahead else '*({})'), last=k.shape[0])
+
+    def beside(self, items):
+        """Load the same values of the other image, if they lie beyond a seam. items: (turn, condition, kind, place, names)."""
+        out = []
+        for turn, group in itertools.groupby(items, key=lambda item: item[0]):
+            out += [f'{{ const {self.real}2 turn_here = {turn}; if (turn_here.x != 1 || turn_here.y != 0) {{',
+                    *(f'if ({inside}) {{ const {kind} v = load((const {kind}*)({at})); '+' '.join(f'{self.other(name)} = v.{"xyzw"[n]};' for n, name in enumerate(names))+' }'
+                      for _, inside, kind, at, names in group), '} }']
+        return out
+
+    def turned(self, items):
+        """Turn the loaded values with them. In FP32 this waits until the next position, by which they have arrived."""
+        out = []
+        for turn, group in itertools.groupby(items, key=lambda item: item[0]):
+            out += [f'{{ const {self.real}2 turn_here = {turn}; if (turn_here.x != 1 || turn_here.y != 0) {{',
+                    *(f'if ({inside}) {{ '+' '.join(f'{name} = turn_here.x*{name}+turn_here.y*{self.other(name)};' for name in names)+' }' for _, inside, _, _, names in group), '} }']
+        return out
+
+    @staticmethod
+    def other(name):
+        return 'b'+name
+
+    def pending(self, edge):
+        """What enter() left to turn: at position i the values loaded at i-1."""
+        if not self.ahead:
+            return []
+        def fields(name, components, x):
+            return [(self.turn(x, edge), 'true', None, None, [f'{name}{lane}_{c}' for lane in self.lanes for c in components])]
+        def memory(name, x):
+            return [(self.turn(x, edge), f'in{axis}{self.lane_of(axis, lane)}', None, None, [f'{name}{axis}{lane}.{part}' for part in 'xyzw'[:2*self.terms]])
+                    for axis in self.side_pml for lane in self.lanes]
+        items = (fields('hh', self.H, 'i+1')+fields('ee', self.E, 'i+1')+memory('gg', 'i') if self.sooner
+                 else fields('hh', self.H, 'i+1')+fields('e_', self.E, 'i')+memory('g', 'i-1'))
+        return self.turned([item for item in items if item[0]])
 
     def store_fields(self, array, name, x, when='keep'):
         kind = f'{self.real}{self.W}'
@@ -1135,6 +1280,7 @@ class _RegionSource:
             out += [f'seen{j} = progress[{at}];' for j, at in enumerate(beside)]+['}']
         if events:
             out += [f'const unsigned int drive{n} = {self.word(n)};' for n in range(len(self.channels))]
+        out += self.pending(edge)
         out.append(f'const bool keep = own && i >= x0+{T};')  # planes q of level T from x0 on
         if self.table:
             out.append('code0 = code;')
@@ -1159,7 +1305,7 @@ class _RegionSource:
             if 0 in axes:
                 out += [f'const {real} cx{t}{j} = coefficient0[6*rx{t}+{j}];' for j in self.coefficient_set(0)]
                 for lane in self.lanes:
-                    place = f'psi0i[{self.memory_at(0, None, lane, "rx1")}]' if t == 1 else self.delay_slot(t, lane)
+                    place = self.fetch('psi0', self.memory_at(0, None, lane, 'rx1'), self.psi, self.turn(None, False)) if t == 1 else self.delay_slot(t, lane)
                     out.append(f'{self.psi} {"g" if t == 1 else "o"}0{lane} = {self.zero}; if (inx{t}) {"g" if t == 1 else "o"}0{lane} = {place};')
             if t > 1:
                 out += [f'const {self.psi} o{axis}{lane} = u{axis}{t-1}{lane};' for axis in self.side_pml for lane in self.lanes]
@@ -1233,14 +1379,16 @@ class _RegionSource:
         first = f'x0-{T-1}' if periodic else f'(x0 > {T-1} ? x0-{T-1} : 0)'
         out.append(f'const int i0 = {first}, i1 = x1+{T};')
         start = 'around(i0-1)' if periodic else '(i0-1)'
-        out.append(f'{"" if periodic else "if (i0 > 0) "}{{ const {self.real}* a = Hi+{start}*{3*k.step}+row; '
-                   + ' '.join(f'hp0{lane}_{c} = a[{c*k.step+lane}];' for lane in self.lanes for c in self.H)+' }')
-        if self.ahead:
-            out += [f'hh{lane}_{c} = Hi[{"around(i0)" if periodic else "i0"}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in self.H]
+        before, now = self.turn('i0-1', True), self.turn('i0', True)
+        out.append(f'{"" if periodic else "if (i0 > 0) "}{{ '
+                   + ' '.join(f'hp0{lane}_{c} = {self.fetch("H", f"{start}*{3*k.step}+row+{c*k.step+lane}", self.real, before)};' for lane in self.lanes for c in self.H)+' }')
         at = 'around(i0)' if periodic else 'i0'
+        if self.ahead:
+            out += [f'hh{lane}_{c} = {self.fetch("H", f"{at}*{3*k.step}+row+{c*k.step+lane}", self.real, now)};' for lane in self.lanes for c in self.H]
         if self.sooner:
-            out += [f'ee{lane}_{c} = Ei[{at}*{3*k.step}+row+{c*k.step+lane}];' for lane in self.lanes for c in self.E]
-            out += [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = psi{axis}i[{self.memory_at(axis, at, lane)}];' for axis in self.side_pml for lane in self.lanes]
+            out += [f'ee{lane}_{c} = {self.fetch("E", f"{at}*{3*k.step}+row+{c*k.step+lane}", self.real, now)};' for lane in self.lanes for c in self.E]
+            out += [f'if (in{axis}{self.lane_of(axis, lane)}) gg{axis}{lane} = {self.fetch(f"psi{axis}", self.memory_at(axis, at, lane), self.psi, before)};'
+                    for axis in self.side_pml for lane in self.lanes]
         if self.sooner or self.code_ahead:
             out.append(f'next_code = *(const unsigned {"int" if self.W == 4 else "short"}*)(codes+{at}*{k.step}+cell);')
         out += self.enter('i0', True, True)+self.share(self.place(1, False), 'h_', True)
@@ -1248,7 +1396,7 @@ class _RegionSource:
             out += self.share(self.place(t, True), f'ep{t}', False)
         if k.pace:
             row = f'(gridDim.x+{2*len(k.fast_tiles)})'
-            out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*{row}{f"+blockIdx.z*gridDim.y*{row}"*(len(k.sets) > 1)}; int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
+            out.append(f'const int me = {len(k.fast_tiles)}+blockIdx.x+blockIdx.y*{row}{f"+blockIdx.z*gridDim.y*{row}"*(len(k.sets)*k.images > 1)}; int seen0 = 0, seen1 = 0, seen2 = 0, seen3 = 0;')
         if k.palette and not k.two:                           # constant memory serves the rows that a warp reads one after the other
             for name, values, at in (('rows', 'table.row', self.table_at),)*(self.absorber in (None, 0))+(('inverse', 'inverse_rows', self.inverse_at),)*(self.absorber is not None):
                 out += [f'{self.real4}* const {name} = ({self.real4}*)(S+{at});',
@@ -1371,7 +1519,9 @@ class Group(NamedTuple):
 class PlaneSpectra:
     """Online DFT of the frequency planes that sample the same steps, up to SLOTS samples per launch.
 
-    The terms, their precision and their order are those of cuda_monitors.FusedFrequencyPlanes.
+    The terms, their precision and their order are those of cuda_monitors.FusedFrequencyPlanes. Of complex fields the
+    interpolated real parts are added in one launch and the imaginary parts, times i, in a second one: a plane then has two
+    rows in the tables, and each half of a slot of the ring holds the cells of one image.
     """
     def __init__(self, monitors):
         self.monitors = list(monitors)
@@ -1380,14 +1530,16 @@ class PlaneSpectra:
         self.last = False                                     # whether only last steps of passes are sampled: they are copied from the bank
         self.order = (0, 2, 1) if self.shape[2] == 1 else (0, 1, 2)               # x, the slow and the fast axis of the kernels
         axis = np.repeat(range(3), self.shape)
-        self.maps = [self._corners(m.maps) for m in self.monitors]
+        self.images = 1+self.monitors[0].grid.E.is_complex()
+        self.rows = [(m, image) for image in range(self.images) for m in self.monitors]
+        self.maps = [self._corners(m.maps if self.images == 1 else [self._image(*part, image) for part in m.maps]) for m, image in self.rows]
         parts = [torch.stack([self._held(index) for index, _ in maps]).cpu().numpy() for maps in self.maps]
         cells = [[[np.flatnonzero(held[axis == a]) for a in self.order] for held in part] for part in parts]
         for alike in (True, False):
             # Planes that only differ along their normal share a stack, if that is the fast axis those that hold the same cells of
             # their quads. Where the planes differ in many ways, all with the same normal share it, because every stack adds to the kernel.
             stacks, self.places = {}, []
-            for monitor, held in zip(self.monitors, cells):
+            for (monitor, _), held in zip(self.rows, cells):
                 x, rows, fast = (np.unique(np.concatenate(parts)) for parts in zip(*held))
                 normal = self.order.index('xyz'.index(monitor.monitor.normal))
                 names, found = [(name[0], 'xyz'.index(name[1].lower())) for name in monitor.components], {}
@@ -1415,8 +1567,15 @@ class PlaneSpectra:
             stacks[key] = SimpleNamespace(vectors=tuple(vectors), start=self.stride, strides=(len(parts[1])*len(parts[2])*size, len(parts[2])*size, size), cells=parts)
             self.stride += len(parts[0])*len(parts[1])*len(parts[2])*size
         self.stacks, self.places = list(stacks.values()), [[stacks[key] for key in dict.fromkeys(keys)] for keys in self.places]
+        self.stride *= self.images
         if self.stride >= 2**31:
             raise Unsupported('more than 2^31 recorded values per step')
+
+    def _image(self, index, weight, image):
+        """The interpolation of the real (image 0) or imaginary part of complex fields, whose cells are numbered on in the other image."""
+        real, imaginary = (weight.real, weight.imag) if weight.is_complex() else (weight, torch.zeros_like(weight))
+        beside = index+3*math.prod(self.shape)
+        return torch.cat([index, beside]), torch.cat([imaginary, real] if image else [real, -imaginary])
 
     @staticmethod
     def _corners(maps):
@@ -1432,7 +1591,7 @@ class PlaneSpectra:
         return out
 
     def _cells(self, index):
-        cell = index//3
+        cell = index//3 % math.prod(self.shape)
         return cell//(self.shape[1]*self.shape[2]), (cell//self.shape[2]) % self.shape[1], cell % self.shape[2]
 
     def _held(self, index):
@@ -1475,30 +1634,31 @@ class PlaneSpectra:
                 table = np.full(n, -2**40)
                 table[cells] = stride*np.arange(len(cells))
                 stack.tables.append(torch.as_tensor(table, device=counter.device))
-        for m, maps, stacks in zip(self.monitors, self.maps, self.places):
-            key = m.frequency.tobytes(), m.grid.time_step
+        for (m, image), maps, stacks in zip(self.rows, self.maps, self.places):
+            key = m.frequency.tobytes(), m.grid.time_step, image
             if key not in groups:
                 groups[key] = m.omega, m.half_phase, torch.zeros((2, len(m.frequency), self.slots, 2), device=counter.device, dtype=first.value.real.dtype)
             index = torch.cat([self._offsets(name, stacks, part) for name, (corners, _) in zip(m.components, maps)
                                for part in corners.split(max(1, 2**20//corners.shape[1]))]).contiguous()              # in parts, for the memory
-            weight = torch.cat([w for _, w in maps]).contiguous()
+            weight = torch.cat([w for _, w in maps]).to(kernel.dtype).contiguous()
             arrays = [index, weight, m.value, *m.windows, groups[key][2]]
             self.owners += arrays
             corners, points = maps[0][0].shape
             rows.append([*(a.data_ptr() for a in arrays), points, len(m.frequency), corners, len(m.components), sum(c[0] == 'E' for c in m.components)])
         self.maps = None                                      # the run needs only the tables made from them
         # Blocks of 32 tiles of four points; so many of 128 threads and up to 128 registers run at the same time that 1024 fill the largest GPUs twice.
-        blocks = plane_blocks([(j, -(-m.value.shape[1]//4)*len(m.components), len(m.frequency)) for j, m in enumerate(self.monitors)], least=1024, each=32)
-        phases = [[w.data_ptr(), h.data_ptr(), phase.data_ptr(), phase.shape[1]] for w, h, phase in groups.values()]
+        blocks = [plane_blocks([(j, -(-m.value.shape[1]//4)*len(m.components), len(m.frequency)) for j, (m, part) in enumerate(self.rows) if part == image], least=1024, each=32)
+                  for image in range(self.images)]
+        phases = [[w.data_ptr(), h.data_ptr(), phase.data_ptr(), phase.shape[1], key[2]] for key, (w, h, phase) in groups.items()]
         self.owners += [t for group in groups.values() for t in group]
-        self.frequencies, self.groups, self.blocks = max(row[3] for row in phases), len(phases), len(blocks)
-        tables = [torch.tensor(v, device=counter.device, dtype=torch.int64) for v in (rows, blocks, phases)]
+        self.frequencies, self.groups, self.blocks = max(row[3] for row in phases), len(phases), [len(part) for part in blocks]
+        tables = [torch.tensor(v, device=counter.device, dtype=torch.int64) for v in (rows, phases, *blocks)]
         self.owners += tables
         source, wide = SPECTRA, first.value.dtype == torch.complex128
         for name, value in dict(REAL=kernel.real, SPECTRAL_='double' if wide else 'float', SLOTS=self.slots, THREADS=128, PART=2 if wide else 4, GROUP=min(4, self.slots),
                                 BATCH=min(8, self.slots), CORNERS=max(row[-3] for row in rows)).items():
             source = source.replace(name, str(value))
-        self.shared = 128*self.slots*first.grid.E.element_size()
+        self.shared = 128*self.slots*kernel.dtype.itemsize
         if self.last:
             cells, self.copied = [], []                       # a row for every cell of the quads of a stack
             for stack in self.stacks:
@@ -1508,10 +1668,11 @@ class PlaneSpectra:
                         parts = x, rows, np.minimum(4*quads+v.lane+j, kernel.nf-1)
                         at = np.cumsum([sum(map(len, cells)), *map(len, parts)]).tolist()
                         cells += parts
-                        self.copied.append([int(v.family == 'H'), v.component, stack.start+v.place+j, *stack.strides, *map(len, parts), *at[:3]])
+                        self.copied += [[int(v.family == 'H'), v.component, stack.start+v.place+j+image*(self.stride//self.images), *stack.strides, *map(len, parts), *at[:3], image]
+                                        for image in range(self.images)]
             self.positions = [torch.tensor(np.asarray(v), device=counter.device, dtype=torch.int32).contiguous() for v in (self.copied, np.concatenate(cells))]
             self.owners += self.positions
-            source += COPY.replace('REAL', kernel.real).replace('NX', str(kernel.shape[0])).replace('SLOW', str(kernel.ns)).replace('STRIP', str(kernel.strip)).replace('SLOTS', str(self.slots))
+            source += COPY.replace('REAL', kernel.real).replace('NX', str(kernel.shape[0])).replace('SLOW', str(kernel.ns)).replace('STRIP', str(kernel.strip)).replace('SLOTS', str(self.slots)).replace('IMAGE', str(kernel.image_cells))
         with cupy.cuda.Device(self.device), self._stream():
             self.accumulate, self.module = _compile(source, self.device, cupy.cuda.Device(self.device).compute_capability, 'accumulate_planes')
             if self.last:
@@ -1519,7 +1680,7 @@ class PlaneSpectra:
                 self.banks = [tuple(_direct_cuda_view(cupy, kernel.fields[name][bank]) for name in 'EH') for bank in (0, 1)]
                 self.positions = [cupy.from_dlpack(t) for t in self.positions]
             self.phase = self.module.get_function('spectral_phases')
-            self.table, self.block_table, self.phase_table, self.counter = (cupy.from_dlpack(t) for t in (*tables, counter))
+            self.table, self.phase_table, *self.block_tables, self.counter = (cupy.from_dlpack(t) for t in (*tables, counter))
             self.values = _direct_cuda_view(cupy, self.ring)
 
     def _stream(self):
@@ -1531,6 +1692,7 @@ class PlaneSpectra:
         x, rows, fast = (cells[a] for a in self.order)
         places, lane = (x, rows, fast//4), fast % 4
         offset = torch.full_like(index, -1, dtype=torch.int32)
+        beside = index//(3*math.prod(self.shape))*(self.stride//self.images)
         for stack in stacks:                                  # one of them holds the cell
             lanes = np.full(4, -2**40)
             for v in stack.vectors:
@@ -1539,7 +1701,7 @@ class PlaneSpectra:
             place = torch.as_tensor(lanes, device=index.device)[lane]
             for table, at in zip(stack.tables, places):
                 place += table[at]
-            offset = torch.where(place >= 0, place.to(torch.int32), offset)
+            offset = torch.where(place >= 0, (place+beside).to(torch.int32), offset)
         return offset
 
     def samples(self, start, end):
@@ -1557,7 +1719,8 @@ class PlaneSpectra:
         i32 = np.int32
         with self.cp.cuda.Device(self.device), self._stream():
             self.phase(((self.frequencies*self.slots+127)//128, self.groups), (128,), (self.phase_table, self.counter, i32(self.every), i32(shift), i32(count)))
-            self.accumulate((self.blocks,), (128,), (self.table, self.block_table, self.counter, self.values, np.int64(self.stride), i32(self.every), i32(shift), i32(count)), shared_mem=self.shared)
+            for blocks, table in zip(self.blocks, self.block_tables):              # one image after the other: they add to the same spectra
+                self.accumulate((blocks,), (128,), (self.table, table, self.counter, self.values, np.int64(self.stride), i32(self.every), i32(shift), i32(count)), shared_mem=self.shared)
 
 
 SPECTRA = r'''
@@ -1566,7 +1729,7 @@ typedef SPECTRAL_ spectral;
 struct __align__(2*sizeof(spectral)) Phase { spectral re, im; };
 // Sample k = 0, 1, ... is the k-th multiple of `every` among the steps counter+shift .. counter+shift+count-1.
 extern "C" __global__ void spectral_phases(const long long* groups, const long long* counter, int every, int shift, int count) {
-    const long long* row = groups+4*blockIdx.y;
+    const long long* row = groups+5*blockIdx.y;                // the last value: 1 for the phases times i
     const int nf = (int)row[3], i = blockIdx.x*blockDim.x+threadIdx.x, f = i/SLOTS;
     const long long from = counter[0]+shift, step = ((from+every-1)/every+i%SLOTS)*every;
     if (f >= nf || step >= from+count) return;
@@ -1579,6 +1742,8 @@ extern "C" __global__ void spectral_phases(const long long* groups, const long l
     phase[0].re = er; phase[0].im = ei;
     phase[nf*SLOTS].re = er*half[2*f]-ei*half[2*f+1];
     phase[nf*SLOTS].im = er*half[2*f+1]+ei*half[2*f];
+    if (row[4])
+        for (int j = 0; j < 2; ++j) { Phase& p = phase[j*nf*SLOTS]; const spectral re = p.re; p.re = -p.im; p.im = re; }
 }
 // The compiler neither moves nor splits these.
 __device__ __forceinline__ void load(const float* p, float& a, float& b) { asm volatile("ld.global.v2.f32 {%0, %1}, [%2];" : "=f"(a), "=f"(b) : "l"(p)); }
@@ -1679,10 +1844,10 @@ COPY = r'''
 // Copy the recorded cells of the state after step counter+shift from a bank: a block per 256 lines along the fast axis, a row of blocks per box.
 extern "C" __global__ void copy_planes(const REAL* __restrict__ E, const REAL* __restrict__ H, const long long* counter, const int* __restrict__ boxes, const int* __restrict__ cells,
                                        REAL* __restrict__ ring, long long stride, int every, int shift) {
-    const int* box = boxes+12*blockIdx.y;                     // H or E, component, start; strides, numbers and places of the positions along x, the slow and the fast axis
+    const int* box = boxes+13*blockIdx.y;                     // H or E, component, start; strides, numbers and places of the positions along x, the slow and the fast axis; image
     const int line = blockIdx.x*256+threadIdx.x, ix = line/box[7], is = line%box[7], n = box[8];
     if (ix >= box[6]) return;
-    const REAL* field = (box[0] ? H : E)+((long long)(3*cells[box[9]+ix]+box[1])*SLOW+cells[box[10]+is])*STRIP;
+    const REAL* field = (box[0] ? H : E)+box[12]*(long long)IMAGE+((long long)(3*cells[box[9]+ix]+box[1])*SLOW+cells[box[10]+is])*STRIP;
     REAL* to = ring+((counter[0]+shift)/every & (SLOTS-1))*stride+box[2]+(long long)ix*box[3]+(long long)is*box[4];
     const int* at = cells+box[11];
     for (int j = 0; j < n; j += 8) {
@@ -1723,7 +1888,9 @@ class MultistepRun:
 
     def _padded(self, field):
         """The memory of a grid array, which grows by the padding cells. No kernel holds its address yet."""
-        size = 3*self.kernel.cells
+        size = self.kernel.images*self.kernel.image_cells
+        if field.is_complex():
+            field = torch.view_as_real(field)
         if size > field.numel():
             with torch.cuda.device(field.device):
                 field.untyped_storage().resize_(size*field.element_size())
@@ -1737,8 +1904,8 @@ class MultistepRun:
         k = self.kernel
         nx, real = k.shape[0], k.dtype.itemsize
         rows = [k.pml[axis][2] if axis in k.pml else 0 for axis in range(3)]
-        required = (real*6*(2*k.cells-math.prod(k.shape))+(2*k.cells if palette else 3*real*k.cells)
-                    + 8*real*(rows[0]*k.plane+(nx+1)*(rows[k.slow]*k.width+rows[k.fast]*k.ns))+32*2**20)
+        required = (real*6*k.images*(2*k.cells-math.prod(k.shape))+(2*k.cells if palette else 3*real*k.cells)
+                    + 8*real*k.images*(rows[0]*k.plane+(nx+1)*(rows[k.slow]*k.width+rows[k.fast]*k.ns))+32*2**20)
         corners = [weight for spectra in self.spectra for maps in spectra.maps for _, weight in maps]
         required += (4+real)*sum(w.numel() for w in corners)                      # the tables of the interpolation
         required += 80*max((min(w.numel(), max(2**20, w.shape[1])) for w in corners), default=0)           # to make a part of them
@@ -1815,9 +1982,10 @@ class MultistepRun:
         self.replays += 1
 
     def banks(self):
-        """(E, H, CPML memory) of both banks, for the state diagnostics."""
+        """(E, H, CPML memory) of both banks, for the state diagnostics, which take the memory of complex fields as pairs of values."""
         k = self.kernel
-        return [(k.fields['E'][bank], k.fields['H'][bank], [memory[bank] for memory in k.memory.values()]) for bank in (0, 1)]
+        pairs = (lambda t: torch.view_as_complex(t.unflatten(-1, (2, 2)))) if k.images == 2 else (lambda t: t)
+        return [(k.fields['E'][bank], k.fields['H'][bank], [pairs(memory[bank]) for memory in k.memory.values()]) for bank in (0, 1)]
 
     def arrays(self):
         """The state after the completed steps: E, H, the CPML memory and the spectra."""
@@ -1833,8 +2001,13 @@ class MultistepRun:
 
     def plane(self, family, component, axis, index):
         """One component of the current fields on a plane, along the other two axes."""
+        if self.kernel.images == 2:
+            return torch.complex(*(self._plane(family, component, axis, index, image).contiguous() for image in (0, 1)))
+        return self._plane(family, component, axis, index)
+
+    def _plane(self, family, component, axis, index, image=0):
         k = self.kernel
-        field = k.view(family)[:, :, component]               # [strip][x][slow][cell]
+        field = k.view(family, image=image)[:, :, component]               # [strip][x][slow][cell]
         if axis == k.fast:
             return field[index//k.strip, :, :, index % k.strip]
         data = field.select(1 if axis == 0 else 2, index).transpose(0, 1).flatten(1)[:, :k.nf]
@@ -1847,8 +2020,10 @@ class MultistepRun:
         for family, field in (('E', self.grid.E), ('H', self.grid.H)):
             if k.parity == 0:                                 # the state lies in the memory of the grid array itself
                 k.fields[family][1].copy_(k.fields[family][0])
-            for values, target in k.matched(k.view(family, 1), field.permute(0, 3, k.slow, k.fast)):
-                target.copy_(values)
+            for image in range(k.images):
+                part = torch.view_as_real(field)[..., image] if k.images == 2 else field
+                for values, target in k.matched(k.view(family, 1, image), part.permute(0, 3, k.slow, k.fast)):
+                    target.copy_(values)
 
 
 def validate_steps(value):
@@ -1866,14 +2041,13 @@ def supported(project):
 
 
 def _check_support(grid, monitors):
-    from .cuda_kernels import resolve_cuda_kernel
+    from .cuda_kernels import fused_kernels_available, resolve_cuda_kernel
     if not grid.is_torch or not grid.E.is_cuda:
         raise Unsupported('CPU runs')
     region = grid.region
     for reason, found in (
-            ('the Torch kernels', resolve_cuda_kernel(region) != 'fused'),
-            ('Bloch fields', grid.E.is_complex()),
-            ('the Torch monitor kernels', monitors and resolve_cuda_kernel(region, 'cuda_monitor_kernel') != 'fused'),
+            ('the Torch kernels', (region.cuda_kernel == 'torch' or not fused_kernels_available()) if grid.E.is_complex() else resolve_cuda_kernel(region) != 'fused'),
+            ('the Torch monitor kernels', monitors and (region.cuda_monitor_kernel if grid.E.is_complex() else resolve_cuda_kernel(region, 'cuda_monitor_kernel')) == 'torch'),
             ('nonlocal operators', grid.constitutive is not None),
             ('dispersive materials', bool(grid.material_states)),
             ('subpixel interfaces', getattr(grid, 'subpixel', None) is not None),
@@ -1900,8 +2074,8 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
         _check_support(grid, monitors)
         if request != 'auto' and request > MAX_STEPS and shape[2] > 1:
             raise Unsupported(f'3D grids, which take at most {MAX_STEPS} steps per launch')
-        terms = {family: [(loc[3], tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, shape[:3])), values)
-                          for values, _, loc, _ in sources[family]] for family in 'EH'}
+        terms = {family: [(loc[3], tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, shape[:3])), values, profile)[:3+grid.E.is_complex()]
+                          for values, _, loc, profile in sources[family]] for family in 'EH'}
         places = [(name[0], 'xyz'.index(name[1].lower()), tuple(map(int, cell))) for name, cell in points]
         # The fields of a run start at zero, and in 2D a polarization without a source keeps them there.
         polarizations = [n for n, fields in enumerate(POLARIZATIONS) if any(term[0] in getattr(fields, family) for family in 'EH' for term in terms[family])] if shape[2] == 1 else []
@@ -1917,7 +2091,7 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
             groups.setdefault((m.monitor.time_downsample, m.value.dtype), []).append(m)
         spectra = [PlaneSpectra(group) for group in groups.values()]
         counts = (request,) if request != 'auto' else range(_best_steps(grid), 1, -1)
-        tiles = (None,) if shape[2] == 1 else TILES if cells < TINY and grid.E.dtype == torch.float32 else TILES[:1]
+        tiles = (None,) if shape[2] == 1 else TILES if cells < TINY and grid.E.real.dtype == torch.float32 else TILES[:1]
         kernels = []
         for count, interior in itertools.product(counts, tiles):
             try:
@@ -1979,7 +2153,7 @@ def _cache_bytes(device):
 def _best_steps(grid):
     """The steps per launch that 'auto' takes where they fit, or on small 3D grids at most. With more, the registers of a thread
     do not suffice, and the blocks of a small grid compute too many cells twice."""
-    double, cells = grid.E.dtype == torch.float64, math.prod(grid.E.shape[:3])
+    double, cells = grid.E.real.dtype == torch.float64, math.prod(grid.E.shape[:3])
     if grid.E.shape[2] > 1:
         return 2 if double else MAX_STEPS
     return 3+(cells >= 2**20) if double else 4+2*((cells >= 2**20)+(cells >= 2**22))

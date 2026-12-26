@@ -942,11 +942,14 @@ class Simulation:
         validate_graph_steps(cuda_graph_steps, use_cuda and cuda_graph)
         if use_cuda and not torch.cuda.is_available():
             raise RuntimeError('CUDA requested but unavailable. Install a CUDA-enabled PyTorch build or choose CPU.')
-        from .cuda_kernels import configure_cuda_kernel, resolve_cuda_kernel
-        cuda_kernel = resolve_cuda_kernel(r)
-        if use_cuda and cuda_kernel == 'fused' and r.complex_fields:
-            # The same refusal as FusedYeeCUDA, before the grid is allocated.
-            raise ValueError('The fused CUDA kernel currently supports real fields. Select cuda_kernel="torch" for Bloch fields.')
+        from .cuda_kernels import configure_cuda_kernel, resolve_bloch_kernel, resolve_cuda_kernel
+        bloch = use_cuda and r.complex_fields and not self._filtered
+        cuda_kernel = resolve_bloch_kernel(p) if bloch else resolve_cuda_kernel(r)
+        if use_cuda and r.complex_fields:
+            if cuda_kernel == 'fused' and not bloch:
+                raise ValueError('The fused CUDA kernels of nonlocal operators require real fields. Select cuda_kernel="torch" for Bloch fields.')
+            if r.cuda_monitor_kernel == 'fused' and any(m.enabled and m.kind == 'field' for m in p.monitors):
+                raise ValueError('Fused frequency monitors require real CUDA fields. Use cuda_monitor_kernel="auto" or "torch" for Bloch fields.')
         from .plan import resources_copy
         plan = self._resolved_plan()
         stats = resources_copy(plan)
@@ -1309,7 +1312,7 @@ class Simulation:
                      cuda_graph_steps=width, cuda_graph_replays=graph_replays,
                      steps_per_launch=multistep.T if multistep is not None else 1,
                      cuda_kernel=cuda_kernel if use_cuda else None,
-                     cuda_monitor_kernel=resolve_cuda_kernel(r, 'cuda_monitor_kernel') if use_cuda else None,
+                     cuda_monitor_kernel=('fused' if multistep is not None and r.complex_fields else resolve_cuda_kernel(r, 'cuda_monitor_kernel')) if use_cuda else None,
                      steps=completed, requested_steps=r.steps, cancelled=termination_reason=='cancelled',
                      termination_reason=termination_reason, auto_shutoff=termination_reason=='decayed',
                       diagnostics=decision.history, diagnostic_seconds=diagnostic_seconds,

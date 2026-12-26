@@ -84,6 +84,21 @@ def resolve_cuda_kernel(region, field='cuda_kernel'):
     return 'fused' if region.backend != 'cpu' and not region.complex_fields and fused_kernels_available() else 'torch'
 
 
+def resolve_bloch_kernel(project):
+    """resolve_cuda_kernel for the resident run of a project with Bloch fields. The fused kernels take part of these scenes."""
+    from .boundaries import absorber_faces
+    region, used = project.region, {s.material for s in project.structures if s.enabled}
+    reason = next((name for name, found in (
+        ('dispersive materials', any(m.oscillators for m in project.materials if m.name in used)),
+        ('subpixel interfaces', region.interface_method == 'subpixel'),
+        ('absorber faces', bool(absorber_faces(project)))) if found), None)
+    if region.cuda_kernel == 'fused' and reason:
+        raise ValueError(f'The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch".')
+    if region.cuda_kernel != 'auto':
+        return region.cuda_kernel
+    return 'fused' if region.backend != 'cpu' and not reason and fused_kernels_available() else 'torch'
+
+
 def _face_slot(upper, shape, coords):
     """Mask and packed offset of one stored upper endpoint block."""
     q = ['0' if a in upper else v for a, v in enumerate(coords)]
@@ -433,6 +448,9 @@ def configure_cuda_kernel(grid, choice, *, fused_ade=False):
     if getattr(grid, 'constitutive', None) is not None:
         from .hodge.resident_cuda import FilteredCUDA
         implementation = FilteredCUDA(grid)
+    elif torch.is_tensor(grid.E) and grid.E.is_complex():
+        from .cuda_complex import FusedComplexYeeCUDA
+        implementation = FusedComplexYeeCUDA(grid, deferred=True)
     else:
         implementation = FusedYeeCUDA(grid, deferred=True)
     if fused_ade:

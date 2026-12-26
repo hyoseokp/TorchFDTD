@@ -43,8 +43,9 @@
       "epsilon": "the voxelized sphere scene as a (Nx, Ny, Nz) tensor with requires_grad"
     },
     "forward_cells": 64,
-    "forward_valid_cells": 40,
-    "forward_rejected_cells": 24,
+    "forward_valid_cells": 48,
+    "forward_rejected_cells": 16,
+    "forward_cells_note": "declared as 40 valid and 24 rejected cells; the fused kernels take Bloch fields since the release after 1.10.0, so the 8 complex cells with the fused Yee kernel and the torch plane DFT now run and are compared with the reference",
     "adjoint_cells": 32,
     "grid_cells": 5760,
     "cuda_budget": "one 20 x 18 x 16 grid per cell, well below the 32^3 limit of the shared RTX 3060"
@@ -66,7 +67,7 @@
     "float32": {"rtol": 0.0001, "atol": 1e-06},
     "float64": {"rtol": 1e-07, "atol": 1e-09},
     "comparison": "numpy.testing.assert_allclose on the normalized observables, elementwise |got - ref| <= atol + rtol |ref|",
-    "rejection_policy": "complex fields with cuda_kernel='fused' raise ValueError 'The fused CUDA kernel currently supports real fields'; complex fields with cuda_monitor_kernel='fused' raise ValueError 'Fused frequency monitors require real CUDA fields'; backward_kernel='fused' on CPU raises ValueError 'fused backward requires a CUDA tensor'; a fused backward with PMC faces raises ValueError 'does not implement PMC'; a fused kernel on the CPU backend raises ValueError; cuda_graph_steps outside 1..64 or above 1 without graphs raises ValueError. No silent fallback is accepted",
+    "rejection_policy": "complex fields with cuda_monitor_kernel='fused' raise ValueError 'Fused frequency monitors require real CUDA fields'; backward_kernel='fused' on CPU raises ValueError 'fused backward requires a CUDA tensor'; a fused backward with PMC faces raises ValueError 'does not implement PMC'; a fused kernel on the CPU backend raises ValueError; cuda_graph_steps outside 1..64 or above 1 without graphs raises ValueError. No silent fallback is accepted",
     "documented_contract": "DifferentiableSimulation runs the fused kernel for every real CUDA forward regardless of Region.cuda_kernel (DIFFERENTIABLE_FDTD.md); the adjoint cells assert the reported forward backend instead of treating this as a fallback",
     "source_of_limits": "completion_gates.json proposed_thresholds discrete_dimensionless_fp32 and discrete_dimensionless_fp64",
     "pilot_note": "a design pilot on 2026-09-22 before this declaration measured normalized deviations of at most 1.6e-6 (float32) and 2.1e-15 (float64) on this fixture; the declared limits are the program thresholds, not the pilot values"

@@ -44,12 +44,13 @@ response, and `torchfdtd.spectra.frequency_samples(settings)` for actual nodes.
 
 ## Frequency fields and reflection/transmission
 
-The optional fused real-field CUDA implementation is selected with
+The optional fused CUDA implementation is selected with
 `project.region.cuda_kernel = 'fused'` and `backend = 'cuda'`. Install
 `torchfdtd[cuda-kernels]` with a compatible CUDA 12 / NVRTC runtime first.
 It supports CPML, periodic boundaries, uniform/graded meshes and existing ADE
-materials. Complex Bloch configurations require `cuda_kernel = 'torch'`.
-The default is `auto`: the fused kernels for real fields where CuPy works, otherwise
+materials. Complex Bloch fields take them too, except with dispersive materials,
+subpixel interfaces or absorber faces, which require `cuda_kernel = 'torch'`.
+The default is `auto`: the fused kernels where they support the run and CuPy works, otherwise
 the Torch kernels. `result.summary['cuda_kernel']` records the choice.
 Every case in `BatchRunner` can select its own kernel through the same field.
 This is a forward-only accelerator. A separate [`run_tensor_batch`](TENSOR_BATCH.md)

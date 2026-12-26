@@ -18,7 +18,7 @@ else one of them); the rules table gives the code path and the exact
 message prefix. "Rejected" is a contract, not a defect: the code refuses the input before
 allocating fields, with that message.
 
-Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. Lanes: 25.
+Axes: 9. Combinations: 211,680 (11,978 admitted, 199,702 rejected). Rules: 86. Lanes: 25.
 
 ## Axes
 
@@ -75,119 +75,119 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Dimension \ Mesh | uniform | graded | explicit nodes |
 | --- | --- | --- | --- |
-| 2D | ✓ 1736/35280 | ✓ 1724/35280 | ✓ 1724/35280 |
-| 3D | ✓ 2424/35280 | ✓ 2146/35280 | ✓ 2152/35280 |
+| 2D | ✓ 1748/35280 | ✓ 1736/35280 | ✓ 1736/35280 |
+| 3D | ✓ 2436/35280 | ✓ 2158/35280 | ✓ 2164/35280 |
 
 ### Dimension × Material
 
 | Dimension \ Material | dielectric | dispersive ADE | anisotropic tensor | tensor ADE | PEC material |
 | --- | --- | --- | --- | --- | --- |
-| 2D | ✓ 2646/21168 | ✓ 2538/21168 | ✗ tensor_project_2d | ✗ tensor_project_2d | ✗ material_pec_schema |
-| 3D | ✓ 3493/21168 | ✓ 3181/21168 | ✓ 36/21168 | ✓ 12/21168 | ✗ material_pec_schema |
+| 2D | ✓ 2682/21168 | ✓ 2538/21168 | ✗ tensor_project_2d | ✗ tensor_project_2d | ✗ material_pec_schema |
+| 3D | ✓ 3529/21168 | ✓ 3181/21168 | ✓ 36/21168 | ✓ 12/21168 | ✗ material_pec_schema |
 
 ### Dimension × Boundaries
 
 | Dimension \ Boundaries | CPML | periodic | Bloch | PEC | antisymmetric | PMC | symmetric |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2D | ✓ 1140/15120 | ✓ 1236/15120 | ✓ 792/15120 | ✓ 1008/15120 | ✓ 1008/15120 | ✗ pmc_2d_schema | ✗ pmc_2d_schema |
-| 3D | ✓ 1530/15120 | ✓ 1768/15120 | ✓ 1156/15120 | ✓ 888/15120 | ✓ 888/15120 | ✓ 246/15120 | ✓ 246/15120 |
+| 2D | ✓ 1140/15120 | ✓ 1236/15120 | ✓ 828/15120 | ✓ 1008/15120 | ✓ 1008/15120 | ✗ pmc_2d_schema | ✗ pmc_2d_schema |
+| 3D | ✓ 1530/15120 | ✓ 1768/15120 | ✓ 1192/15120 | ✓ 888/15120 | ✓ 888/15120 | ✓ 246/15120 | ✓ 246/15120 |
 
 ### Dimension × Source
 
 | Dimension \ Source | point | sheet | plane one-way | TFSF | mode | tiled sheet |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2D | ✓ 1608/17640 | ✓ 1608/17640 | ✓ 228/17640 | ✓ 120/17640 | ✗ modal_periodic_launch_region | ✓ 1620/17640 |
-| 3D | ✓ 2492/17640 | ✓ 2433/17640 | ✓ 282/17640 | ✓ 120/17640 | ✓ 78/17640 | ✓ 1317/17640 |
+| 2D | ✓ 1620/17640 | ✓ 1620/17640 | ✓ 228/17640 | ✓ 120/17640 | ✗ modal_periodic_launch_region | ✓ 1632/17640 |
+| 3D | ✓ 2504/17640 | ✓ 2445/17640 | ✓ 282/17640 | ✓ 120/17640 | ✓ 78/17640 | ✓ 1329/17640 |
 
 ### Dimension × Monitor
 
 | Dimension \ Monitor | point | plane DFT | mode port | radiation box |
 | --- | --- | --- | --- | --- |
-| 2D | ✓ 2586/26460 | ✓ 2598/26460 | ✗ port_periodic_launch_region | ✗ radiation_box_2d_schema |
-| 3D | ✓ 2814/26460 | ✓ 2325/26460 | ✓ 54/26460 | ✓ 1529/26460 |
+| 2D | ✓ 2604/26460 | ✓ 2616/26460 | ✗ port_periodic_launch_region | ✗ radiation_box_2d_schema |
+| 3D | ✓ 2832/26460 | ✓ 2343/26460 | ✓ 54/26460 | ✓ 1529/26460 |
 
 ### Dimension × Execution
 
 | Dimension \ Execution | forward | checkpointed adjoint | reversible adjoint | streamed | streamed adjoint | tensor batch | tiled |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2D | ✓ 1152/15120 | ✓ 1116/15120 | ✗ reversible_cpml_region | ✓ 1116/15120 | ✓ 1116/15120 | ✓ 672/15120 | ✓ 12/15120 |
-| 3D | ✓ 1089/15120 | ✓ 1611/15120 | ✓ 78/15120 | ✓ 1626/15120 | ✓ 1626/15120 | ✓ 680/15120 | ✓ 12/15120 |
+| 2D | ✓ 1188/15120 | ✓ 1116/15120 | ✗ reversible_cpml_region | ✓ 1116/15120 | ✓ 1116/15120 | ✓ 672/15120 | ✓ 12/15120 |
+| 3D | ✓ 1125/15120 | ✓ 1611/15120 | ✓ 78/15120 | ✓ 1626/15120 | ✓ 1626/15120 | ✓ 680/15120 | ✓ 12/15120 |
 
 ### Dimension × Precision
 
 | Dimension \ Precision | float32 | float64 |
 | --- | --- | --- |
-| 2D | ✓ 2592/52920 | ✓ 2592/52920 |
-| 3D | ✓ 3445/52920 | ✓ 3277/52920 |
+| 2D | ✓ 2610/52920 | ✓ 2610/52920 |
+| 3D | ✓ 3463/52920 | ✓ 3295/52920 |
 
 ### Dimension × Backend
 
 | Dimension \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| 2D | ✓ 1528/35280 | ✓ 1864/35280 | ✓ 1792/35280 |
-| 3D | ✓ 2056/35280 | ✓ 2396/35280 | ✓ 2270/35280 |
+| 2D | ✓ 1528/35280 | ✓ 1864/35280 | ✓ 1828/35280 |
+| 3D | ✓ 2056/35280 | ✓ 2396/35280 | ✓ 2306/35280 |
 
 ### Mesh × Material
 
 | Mesh \ Material | dielectric | dispersive ADE | anisotropic tensor | tensor ADE | PEC material |
 | --- | --- | --- | --- | --- | --- |
-| uniform | ✓ 2173/14112 | ✓ 1939/14112 | ✓ 36/14112 | ✓ 12/14112 | ✗ material_pec_schema |
-| graded | ✓ 1980/14112 | ✓ 1890/14112 | ✗ tensor_project_mesh | ✗ tensor_project_mesh | ✗ material_pec_schema |
-| explicit nodes | ✓ 1986/14112 | ✓ 1890/14112 | ✗ tensor_project_mesh | ✗ tensor_project_mesh | ✗ material_pec_schema |
+| uniform | ✓ 2197/14112 | ✓ 1939/14112 | ✓ 36/14112 | ✓ 12/14112 | ✗ material_pec_schema |
+| graded | ✓ 2004/14112 | ✓ 1890/14112 | ✗ tensor_project_mesh | ✗ tensor_project_mesh | ✗ material_pec_schema |
+| explicit nodes | ✓ 2010/14112 | ✓ 1890/14112 | ✗ tensor_project_mesh | ✗ tensor_project_mesh | ✗ material_pec_schema |
 
 ### Mesh × Boundaries
 
 | Mesh \ Boundaries | CPML | periodic | Bloch | PEC | antisymmetric | PMC | symmetric |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| uniform | ✓ 950/10080 | ✓ 1104/10080 | ✓ 676/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 83/10080 | ✓ 83/10080 |
-| graded | ✓ 860/10080 | ✓ 950/10080 | ✓ 636/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 80/10080 | ✓ 80/10080 |
-| explicit nodes | ✓ 860/10080 | ✓ 950/10080 | ✓ 636/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 83/10080 | ✓ 83/10080 |
+| uniform | ✓ 950/10080 | ✓ 1104/10080 | ✓ 700/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 83/10080 | ✓ 83/10080 |
+| graded | ✓ 860/10080 | ✓ 950/10080 | ✓ 660/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 80/10080 | ✓ 80/10080 |
+| explicit nodes | ✓ 860/10080 | ✓ 950/10080 | ✓ 660/10080 | ✓ 632/10080 | ✓ 632/10080 | ✓ 83/10080 | ✓ 83/10080 |
 
 ### Mesh × Source
 
 | Mesh \ Source | point | sheet | plane one-way | TFSF | mode | tiled sheet |
 | --- | --- | --- | --- | --- | --- | --- |
-| uniform | ✓ 1430/11760 | ✓ 1377/11760 | ✓ 170/11760 | ✓ 80/11760 | ✓ 78/11760 | ✓ 1025/11760 |
-| graded | ✓ 1332/11760 | ✓ 1332/11760 | ✓ 170/11760 | ✓ 80/11760 | ✗ modal_periodic_launch_mesh | ✓ 956/11760 |
-| explicit nodes | ✓ 1338/11760 | ✓ 1332/11760 | ✓ 170/11760 | ✓ 80/11760 | ✗ modal_periodic_launch_mesh | ✓ 956/11760 |
+| uniform | ✓ 1438/11760 | ✓ 1385/11760 | ✓ 170/11760 | ✓ 80/11760 | ✓ 78/11760 | ✓ 1033/11760 |
+| graded | ✓ 1340/11760 | ✓ 1340/11760 | ✓ 170/11760 | ✓ 80/11760 | ✗ modal_periodic_launch_mesh | ✓ 964/11760 |
+| explicit nodes | ✓ 1346/11760 | ✓ 1340/11760 | ✓ 170/11760 | ✓ 80/11760 | ✗ modal_periodic_launch_mesh | ✓ 964/11760 |
 
 ### Mesh × Monitor
 
 | Mesh \ Monitor | point | plane DFT | mode port | radiation box |
 | --- | --- | --- | --- | --- |
-| uniform | ✓ 1850/17640 | ✓ 1699/17640 | ✓ 54/17640 | ✓ 557/17640 |
-| graded | ✓ 1772/17640 | ✓ 1612/17640 | ✗ port_periodic_launch_mesh | ✓ 486/17640 |
-| explicit nodes | ✓ 1778/17640 | ✓ 1612/17640 | ✗ port_periodic_launch_mesh | ✓ 486/17640 |
+| uniform | ✓ 1862/17640 | ✓ 1711/17640 | ✓ 54/17640 | ✓ 557/17640 |
+| graded | ✓ 1784/17640 | ✓ 1624/17640 | ✗ port_periodic_launch_mesh | ✓ 486/17640 |
+| explicit nodes | ✓ 1790/17640 | ✓ 1624/17640 | ✗ port_periodic_launch_mesh | ✓ 486/17640 |
 
 ### Mesh × Execution
 
 | Mesh \ Execution | forward | checkpointed adjoint | reversible adjoint | streamed | streamed adjoint | tensor batch | tiled |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| uniform | ✓ 795/10080 | ✓ 947/10080 | ✓ 78/10080 | ✓ 930/10080 | ✓ 930/10080 | ✓ 456/10080 | ✓ 24/10080 |
-| graded | ✓ 720/10080 | ✓ 890/10080 | ✗ reversible_cpml_mesh | ✓ 906/10080 | ✓ 906/10080 | ✓ 448/10080 | ✗ tiled_mesh |
-| explicit nodes | ✓ 726/10080 | ✓ 890/10080 | ✗ reversible_cpml_mesh | ✓ 906/10080 | ✓ 906/10080 | ✓ 448/10080 | ✗ tiled_mesh |
+| uniform | ✓ 819/10080 | ✓ 947/10080 | ✓ 78/10080 | ✓ 930/10080 | ✓ 930/10080 | ✓ 456/10080 | ✓ 24/10080 |
+| graded | ✓ 744/10080 | ✓ 890/10080 | ✗ reversible_cpml_mesh | ✓ 906/10080 | ✓ 906/10080 | ✓ 448/10080 | ✗ tiled_mesh |
+| explicit nodes | ✓ 750/10080 | ✓ 890/10080 | ✗ reversible_cpml_mesh | ✓ 906/10080 | ✓ 906/10080 | ✓ 448/10080 | ✗ tiled_mesh |
 
 ### Mesh × Precision
 
 | Mesh \ Precision | float32 | float64 |
 | --- | --- | --- |
-| uniform | ✓ 2161/35280 | ✓ 1999/35280 |
-| graded | ✓ 1935/35280 | ✓ 1935/35280 |
-| explicit nodes | ✓ 1941/35280 | ✓ 1935/35280 |
+| uniform | ✓ 2173/35280 | ✓ 2011/35280 |
+| graded | ✓ 1947/35280 | ✓ 1947/35280 |
+| explicit nodes | ✓ 1953/35280 | ✓ 1947/35280 |
 
 ### Mesh × Backend
 
 | Mesh \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| uniform | ✓ 1258/23520 | ✓ 1486/23520 | ✓ 1416/23520 |
-| graded | ✓ 1162/23520 | ✓ 1386/23520 | ✓ 1322/23520 |
-| explicit nodes | ✓ 1164/23520 | ✓ 1388/23520 | ✓ 1324/23520 |
+| uniform | ✓ 1258/23520 | ✓ 1486/23520 | ✓ 1440/23520 |
+| graded | ✓ 1162/23520 | ✓ 1386/23520 | ✓ 1346/23520 |
+| explicit nodes | ✓ 1164/23520 | ✓ 1388/23520 | ✓ 1348/23520 |
 
 ### Material × Boundaries
 
 | Material \ Boundaries | CPML | periodic | Bloch | PEC | antisymmetric | PMC | symmetric |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| dielectric | ✓ 1342/6048 | ✓ 1671/6048 | ✓ 978/6048 | ✓ 948/6048 | ✓ 948/6048 | ✓ 126/6048 | ✓ 126/6048 |
+| dielectric | ✓ 1342/6048 | ✓ 1671/6048 | ✓ 1050/6048 | ✓ 948/6048 | ✓ 948/6048 | ✓ 126/6048 | ✓ 126/6048 |
 | dispersive ADE | ✓ 1312/6048 | ✓ 1317/6048 | ✓ 954/6048 | ✓ 948/6048 | ✓ 948/6048 | ✓ 120/6048 | ✓ 120/6048 |
 | anisotropic tensor | ✓ 12/6048 | ✓ 12/6048 | ✓ 12/6048 | ✗ tensor_project_faces | ✗ tensor_project_faces | ✗ tensor_project_faces | ✗ tensor_project_faces |
 | tensor ADE | ✓ 4/6048 | ✓ 4/6048 | ✓ 4/6048 | ✗ tensor_project_faces | ✗ tensor_project_faces | ✗ tensor_project_faces | ✗ tensor_project_faces |
@@ -197,7 +197,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Material \ Source | point | sheet | plane one-way | TFSF | mode | tiled sheet |
 | --- | --- | --- | --- | --- | --- | --- |
-| dielectric | ✓ 2035/7056 | ✓ 2034/7056 | ✓ 390/7056 | ✓ 120/7056 | ✓ 78/7056 | ✓ 1482/7056 |
+| dielectric | ✓ 2059/7056 | ✓ 2058/7056 | ✓ 390/7056 | ✓ 120/7056 | ✓ 78/7056 | ✓ 1506/7056 |
 | dispersive ADE | ✓ 2017/7056 | ✓ 2007/7056 | ✓ 120/7056 | ✓ 120/7056 | ✗ modal_periodic_launch_materials | ✓ 1455/7056 |
 | anisotropic tensor | ✓ 36/7056 | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources |
 | tensor ADE | ✓ 12/7056 | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources | ✗ tensor_project_sources |
@@ -207,7 +207,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Material \ Monitor | point | plane DFT | mode port | radiation box |
 | --- | --- | --- | --- | --- |
-| dielectric | ✓ 2739/10584 | ✓ 2538/10584 | ✓ 54/10584 | ✓ 808/10584 |
+| dielectric | ✓ 2775/10584 | ✓ 2574/10584 | ✓ 54/10584 | ✓ 808/10584 |
 | dispersive ADE | ✓ 2613/10584 | ✓ 2385/10584 | ✗ port_periodic_launch_materials | ✓ 721/10584 |
 | anisotropic tensor | ✓ 36/10584 | ✗ tensor_project_monitors | ✗ tensor_project_monitors | ✗ tensor_project_monitors |
 | tensor ADE | ✓ 12/10584 | ✗ tensor_project_monitors | ✗ tensor_project_monitors | ✗ tensor_project_monitors |
@@ -217,7 +217,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Material \ Execution | forward | checkpointed adjoint | reversible adjoint | streamed | streamed adjoint | tensor batch | tiled |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| dielectric | ✓ 1140/6048 | ✓ 1422/6048 | ✓ 51/6048 | ✓ 1419/6048 | ✓ 1419/6048 | ✓ 676/6048 | ✓ 12/6048 |
+| dielectric | ✓ 1212/6048 | ✓ 1422/6048 | ✓ 51/6048 | ✓ 1419/6048 | ✓ 1419/6048 | ✓ 676/6048 | ✓ 12/6048 |
 | dispersive ADE | ✓ 1086/6048 | ✓ 1290/6048 | ✓ 27/6048 | ✓ 1314/6048 | ✓ 1314/6048 | ✓ 676/6048 | ✓ 12/6048 |
 | anisotropic tensor | ✓ 9/6048 | ✓ 9/6048 | ✗ reversible_materials | ✓ 9/6048 | ✓ 9/6048 | ✗ tensor_batch_tensor_material | ✗ tensor_project_2d |
 | tensor ADE | ✓ 6/6048 | ✓ 6/6048 | ✗ tensor_ade_unavailable | ✗ tensor_ade_streamed_unavailable | ✗ tensor_ade_streamed_unavailable | ✗ tensor_ade_unavailable | ✗ tensor_ade_unavailable |
@@ -227,7 +227,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Material \ Precision | float32 | float64 |
 | --- | --- | --- |
-| dielectric | ✓ 3116/21168 | ✓ 3023/21168 |
+| dielectric | ✓ 3152/21168 | ✓ 3059/21168 |
 | dispersive ADE | ✓ 2873/21168 | ✓ 2846/21168 |
 | anisotropic tensor | ✓ 36/21168 | ✗ tensor_project_fp64 |
 | tensor ADE | ✓ 12/21168 | ✗ tensor_project_fp64 |
@@ -237,7 +237,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Material \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| dielectric | ✓ 1853/14112 | ✓ 2191/14112 | ✓ 2095/14112 |
+| dielectric | ✓ 1853/14112 | ✓ 2191/14112 | ✓ 2167/14112 |
 | dispersive ADE | ✓ 1713/14112 | ✓ 2051/14112 | ✓ 1955/14112 |
 | anisotropic tensor | ✓ 12/14112 | ✓ 12/14112 | ✓ 12/14112 |
 | tensor ADE | ✓ 6/14112 | ✓ 6/14112 | ✗ tensor_ade_fused_backward |
@@ -249,7 +249,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 | --- | --- | --- | --- | --- | --- | --- |
 | CPML | ✓ 816/5040 | ✓ 786/5040 | ✗ oneway_needs_periodic_transverse | ✓ 240/5040 | ✓ 18/5040 | ✓ 810/5040 |
 | periodic | ✓ 814/5040 | ✓ 810/5040 | ✓ 510/5040 | ✗ tfsf_needs_pml_everywhere | ✓ 60/5040 | ✓ 810/5040 |
-| Bloch | ✓ 658/5040 | ✓ 645/5040 | ✗ oneway_needs_periodic_transverse | ✗ tfsf_needs_pml_everywhere | ✗ modal_periodic_launch_region | ✓ 645/5040 |
+| Bloch | ✓ 682/5040 | ✓ 669/5040 | ✗ oneway_needs_periodic_transverse | ✗ tfsf_needs_pml_everywhere | ✗ modal_periodic_launch_region | ✓ 669/5040 |
 | PEC | ✓ 780/5040 | ✓ 780/5040 | ✗ oneway_needs_periodic_transverse | ✗ tfsf_needs_pml_everywhere | ✗ sheet_writes_pec_wall | ✓ 336/5040 |
 | antisymmetric | ✓ 780/5040 | ✓ 780/5040 | ✗ oneway_needs_periodic_transverse | ✗ tfsf_needs_pml_everywhere | ✗ sheet_writes_pec_wall | ✓ 336/5040 |
 | PMC | ✓ 126/5040 | ✓ 120/5040 | ✗ oneway_needs_periodic_transverse | ✗ tfsf_needs_pml_everywhere | ✗ modal_periodic_launch_mesh | ✗ pmc_sheet_reaches_wall |
@@ -261,7 +261,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 | --- | --- | --- | --- | --- |
 | CPML | ✓ 1144/7560 | ✓ 1164/7560 | ✓ 18/7560 | ✓ 344/7560 |
 | periodic | ✓ 1270/7560 | ✓ 1278/7560 | ✓ 36/7560 | ✓ 420/7560 |
-| Bloch | ✓ 814/7560 | ✓ 801/7560 | ✗ port_periodic_launch_region | ✓ 333/7560 |
+| Bloch | ✓ 850/7560 | ✓ 837/7560 | ✗ port_periodic_launch_region | ✓ 333/7560 |
 | PEC | ✓ 840/7560 | ✓ 840/7560 | ✗ port_periodic_launch_region | ✓ 216/7560 |
 | antisymmetric | ✓ 840/7560 | ✓ 840/7560 | ✗ port_periodic_launch_region | ✓ 216/7560 |
 | PMC | ✓ 246/7560 | ✗ planes_pmc | ✗ port_periodic_launch_mesh | ✗ planes_pmc |
@@ -273,7 +273,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | CPML | ✓ 605/4320 | ✓ 557/4320 | ✗ reversible_cpml_region | ✓ 546/4320 | ✓ 546/4320 | ✓ 392/4320 | ✓ 24/4320 |
 | periodic | ✓ 611/4320 | ✓ 665/4320 | ✓ 54/4320 | ✓ 645/4320 | ✓ 645/4320 | ✓ 384/4320 | ✗ tiled_faces |
-| Bloch | ✓ 293/4320 | ✓ 545/4320 | ✓ 24/4320 | ✓ 543/4320 | ✓ 543/4320 | ✗ tensor_batch_complex | ✗ tiled_complex |
+| Bloch | ✓ 365/4320 | ✓ 545/4320 | ✓ 24/4320 | ✓ 543/4320 | ✓ 543/4320 | ✗ tensor_batch_complex | ✗ tiled_complex |
 | PEC | ✓ 360/4320 | ✓ 432/4320 | ✗ reversible_cpml_region | ✓ 432/4320 | ✓ 432/4320 | ✓ 240/4320 | ✗ tiled_faces |
 | antisymmetric | ✓ 360/4320 | ✓ 432/4320 | ✗ reversible_cpml_region | ✓ 432/4320 | ✓ 432/4320 | ✓ 240/4320 | ✗ tiled_faces |
 | PMC | ✓ 6/4320 | ✓ 48/4320 | ✗ reversible_cpml_pmc_planes | ✓ 72/4320 | ✓ 72/4320 | ✓ 48/4320 | ✗ tiled_faces |
@@ -285,7 +285,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 | --- | --- | --- |
 | CPML | ✓ 1358/15120 | ✓ 1312/15120 |
 | periodic | ✓ 1537/15120 | ✓ 1467/15120 |
-| Bloch | ✓ 994/15120 | ✓ 954/15120 |
+| Bloch | ✓ 1030/15120 | ✓ 990/15120 |
 | PEC | ✓ 948/15120 | ✓ 948/15120 |
 | antisymmetric | ✓ 948/15120 | ✓ 948/15120 |
 | PMC | ✓ 126/15120 | ✓ 120/15120 |
@@ -297,7 +297,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 | --- | --- | --- | --- |
 | CPML | ✓ 760/10080 | ✓ 956/10080 | ✓ 954/10080 |
 | periodic | ✓ 874/10080 | ✓ 1066/10080 | ✓ 1064/10080 |
-| Bloch | ✓ 698/10080 | ✓ 698/10080 | ✓ 552/10080 |
+| Bloch | ✓ 698/10080 | ✓ 698/10080 | ✓ 624/10080 |
 | PEC | ✓ 552/10080 | ✓ 672/10080 | ✓ 672/10080 |
 | antisymmetric | ✓ 552/10080 | ✓ 672/10080 | ✓ 672/10080 |
 | PMC | ✓ 74/10080 | ✓ 98/10080 | ✓ 74/10080 |
@@ -307,52 +307,52 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Source \ Monitor | point | plane DFT | mode port | radiation box |
 | --- | --- | --- | --- | --- |
-| point | ✓ 1914/8820 | ✓ 1617/8820 | ✗ port_periodic_launch_template | ✓ 569/8820 |
-| sheet | ✓ 1857/8820 | ✓ 1617/8820 | ✓ 18/8820 | ✓ 549/8820 |
+| point | ✓ 1926/8820 | ✓ 1629/8820 | ✗ port_periodic_launch_template | ✓ 569/8820 |
+| sheet | ✓ 1869/8820 | ✓ 1629/8820 | ✓ 18/8820 | ✓ 549/8820 |
 | plane one-way | ✓ 228/8820 | ✓ 228/8820 | ✗ port_periodic_launch_template | ✓ 54/8820 |
 | TFSF | ✓ 120/8820 | ✓ 120/8820 | ✗ port_open_launch_tfsf_template | ✗ radiation_box_mesh |
 | mode | ✗ modal_planes_need_field_monitors | ✓ 36/8820 | ✓ 18/8820 | ✓ 24/8820 |
-| tiled sheet | ✓ 1281/8820 | ✓ 1305/8820 | ✓ 18/8820 | ✓ 333/8820 |
+| tiled sheet | ✓ 1293/8820 | ✓ 1317/8820 | ✓ 18/8820 | ✓ 333/8820 |
 
 ### Source × Execution
 
 | Source \ Execution | forward | checkpointed adjoint | reversible adjoint | streamed | streamed adjoint | tensor batch | tiled |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| point | ✓ 711/5040 | ✓ 963/5040 | ✓ 24/5040 | ✓ 981/5040 | ✓ 981/5040 | ✓ 440/5040 | ✗ tiled_sources |
-| sheet | ✓ 681/5040 | ✓ 957/5040 | ✓ 27/5040 | ✓ 972/5040 | ✓ 972/5040 | ✓ 432/5040 | ✗ tiled_sheet_span |
+| point | ✓ 735/5040 | ✓ 963/5040 | ✓ 24/5040 | ✓ 981/5040 | ✓ 981/5040 | ✓ 440/5040 | ✗ tiled_sources |
+| sheet | ✓ 705/5040 | ✓ 957/5040 | ✓ 27/5040 | ✓ 972/5040 | ✓ 972/5040 | ✓ 432/5040 | ✗ tiled_sheet_span |
 | plane one-way | ✓ 144/5040 | ✓ 90/5040 | ✗ reversible_cpml_sources | ✓ 90/5040 | ✓ 90/5040 | ✓ 96/5040 | ✗ mode_port_unavailable |
 | TFSF | ✓ 144/5040 | ✗ differentiable_tfsf | ✗ mode_port_unavailable | ✗ differentiable_tfsf | ✗ differentiable_tfsf | ✓ 96/5040 | ✗ tiled_sources |
 | mode | ✓ 24/5040 | ✓ 24/5040 | ✗ mode_source_unavailable | ✓ 15/5040 | ✓ 15/5040 | ✗ mode_source_unavailable | ✗ mode_source_unavailable |
-| tiled sheet | ✓ 537/5040 | ✓ 693/5040 | ✓ 27/5040 | ✓ 684/5040 | ✓ 684/5040 | ✓ 288/5040 | ✓ 24/5040 |
+| tiled sheet | ✓ 561/5040 | ✓ 693/5040 | ✓ 27/5040 | ✓ 684/5040 | ✓ 684/5040 | ✓ 288/5040 | ✓ 24/5040 |
 
 ### Source × Precision
 
 | Source \ Precision | float32 | float64 |
 | --- | --- | --- |
-| point | ✓ 2092/17640 | ✓ 2008/17640 |
-| sheet | ✓ 2037/17640 | ✓ 2004/17640 |
+| point | ✓ 2104/17640 | ✓ 2020/17640 |
+| sheet | ✓ 2049/17640 | ✓ 2016/17640 |
 | plane one-way | ✓ 255/17640 | ✓ 255/17640 |
 | TFSF | ✓ 120/17640 | ✓ 120/17640 |
 | mode | ✓ 48/17640 | ✓ 30/17640 |
-| tiled sheet | ✓ 1485/17640 | ✓ 1452/17640 |
+| tiled sheet | ✓ 1497/17640 | ✓ 1464/17640 |
 
 ### Source × Backend
 
 | Source \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| point | ✓ 1246/11760 | ✓ 1466/11760 | ✓ 1388/11760 |
-| sheet | ✓ 1227/11760 | ✓ 1443/11760 | ✓ 1371/11760 |
+| point | ✓ 1246/11760 | ✓ 1466/11760 | ✓ 1412/11760 |
+| sheet | ✓ 1227/11760 | ✓ 1443/11760 | ✓ 1395/11760 |
 | plane one-way | ✓ 138/11760 | ✓ 186/11760 | ✓ 186/11760 |
 | TFSF | ✓ 48/11760 | ✓ 96/11760 | ✓ 96/11760 |
 | mode | ✓ 26/11760 | ✓ 26/11760 | ✓ 26/11760 |
-| tiled sheet | ✓ 899/11760 | ✓ 1043/11760 | ✓ 995/11760 |
+| tiled sheet | ✓ 899/11760 | ✓ 1043/11760 | ✓ 1019/11760 |
 
 ### Monitor × Execution
 
 | Monitor \ Execution | forward | checkpointed adjoint | reversible adjoint | streamed | streamed adjoint | tensor batch | tiled |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| point | ✓ 1107/7560 | ✓ 1155/7560 | ✓ 24/7560 | ✓ 1197/7560 | ✓ 1197/7560 | ✓ 720/7560 | ✗ tiled_monitor |
-| plane DFT | ✓ 1089/7560 | ✓ 1053/7560 | ✓ 27/7560 | ✓ 1053/7560 | ✓ 1053/7560 | ✓ 624/7560 | ✓ 24/7560 |
+| point | ✓ 1143/7560 | ✓ 1155/7560 | ✓ 24/7560 | ✓ 1197/7560 | ✓ 1197/7560 | ✓ 720/7560 | ✗ tiled_monitor |
+| plane DFT | ✓ 1125/7560 | ✓ 1053/7560 | ✓ 27/7560 | ✓ 1053/7560 | ✓ 1053/7560 | ✓ 624/7560 | ✓ 24/7560 |
 | mode port | ✓ 27/7560 | ✓ 27/7560 | ✗ mode_port_unavailable | ✗ mode_network_streamed | ✗ mode_network_streamed | ✗ mode_port_unavailable | ✗ mode_port_unavailable |
 | radiation box | ✓ 18/7560 | ✓ 492/7560 | ✓ 27/7560 | ✓ 492/7560 | ✓ 492/7560 | ✓ 8/7560 | ✗ tiled_monitor |
 
@@ -360,8 +360,8 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Monitor \ Precision | float32 | float64 |
 | --- | --- | --- |
-| point | ✓ 2742/26460 | ✓ 2658/26460 |
-| plane DFT | ✓ 2481/26460 | ✓ 2442/26460 |
+| point | ✓ 2760/26460 | ✓ 2676/26460 |
+| plane DFT | ✓ 2499/26460 | ✓ 2460/26460 |
 | mode port | ✓ 36/26460 | ✓ 18/26460 |
 | radiation box | ✓ 778/26460 | ✓ 751/26460 |
 
@@ -369,8 +369,8 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Monitor \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| point | ✓ 1602/17640 | ✓ 1962/17640 | ✓ 1836/17640 |
-| plane DFT | ✓ 1457/17640 | ✓ 1769/17640 | ✓ 1697/17640 |
+| point | ✓ 1602/17640 | ✓ 1962/17640 | ✓ 1872/17640 |
+| plane DFT | ✓ 1457/17640 | ✓ 1769/17640 | ✓ 1733/17640 |
 | mode port | ✓ 18/17640 | ✓ 18/17640 | ✓ 18/17640 |
 | radiation box | ✓ 507/17640 | ✓ 511/17640 | ✓ 511/17640 |
 
@@ -378,7 +378,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Execution \ Precision | float32 | float64 |
 | --- | --- | --- |
-| forward | ✓ 1140/15120 | ✓ 1101/15120 |
+| forward | ✓ 1176/15120 | ✓ 1137/15120 |
 | checkpointed adjoint | ✓ 1377/15120 | ✓ 1350/15120 |
 | reversible adjoint | ✓ 78/15120 | ✗ reversible_cpml_fp64 |
 | streamed | ✓ 1377/15120 | ✓ 1365/15120 |
@@ -390,7 +390,7 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Execution \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| forward | ✓ 796/10080 | ✓ 796/10080 | ✓ 649/10080 |
+| forward | ✓ 796/10080 | ✓ 796/10080 | ✓ 721/10080 |
 | checkpointed adjoint | ✓ 926/10080 | ✓ 926/10080 | ✓ 875/10080 |
 | reversible adjoint | ✓ 26/10080 | ✓ 26/10080 | ✓ 26/10080 |
 | streamed | ✓ 914/10080 | ✓ 914/10080 | ✓ 914/10080 |
@@ -402,8 +402,8 @@ Axes: 9. Combinations: 211,680 (11,906 admitted, 199,774 rejected). Rules: 86. L
 
 | Precision \ Backend | CPU | CUDA Torch | CUDA fused |
 | --- | --- | --- | --- |
-| float32 | ✓ 1821/35280 | ✓ 2159/35280 | ✓ 2057/35280 |
-| float64 | ✓ 1763/35280 | ✓ 2101/35280 | ✓ 2005/35280 |
+| float32 | ✓ 1821/35280 | ✓ 2159/35280 | ✓ 2093/35280 |
+| float64 | ✓ 1763/35280 | ✓ 2101/35280 | ✓ 2041/35280 |
 
 ## Lanes (admitted entry points)
 
@@ -496,7 +496,7 @@ The realized definition of an oblique source, served as the `incidence` block an
 | 44 | `endpoint_ade` | boundary: pmc, symmetric; material: dispersive_ade (executions: forward) | entry | `torchfdtd/endpoint_native.py::validate_endpoint_project` | ValueError | PMC native dispatch does not support ADE/dispersive materials. |
 | 45 | `endpoint_sources` | boundary: pmc, symmetric; source: plane_oneway, sheet, tfsf, tiled_sheet (executions: forward) | entry | `torchfdtd/endpoint_native.py::validate_endpoint_project` | ValueError | PMC native dispatch accepts enabled point soft electric sources only. |
 | 46 | `endpoint_monitors` | boundary: pmc, symmetric; monitor: plane_dft, radiation_box (executions: forward) | entry | `torchfdtd/endpoint_native.py::validate_endpoint_project` | ValueError | PMC native dispatch accepts enabled point E/H monitors at every timestep only. |
-| 47 | `forward_fused_complex` | backend: cuda_fused; boundary: bloch; material: dielectric, dispersive_ade, pec (executions: forward) | entry | `torchfdtd/solver.py::Simulation._run` | ValueError | The fused CUDA kernel currently supports real fields. Select cuda_kernel="torch" for Bloch fields. Refused before the grid is allocated; FusedYeeCUDA repeats the refusal. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice. |
+| 47 | `forward_fused_bloch_ade` | backend: cuda_fused; boundary: bloch; material: dispersive_ade (executions: forward) | entry | `torchfdtd/cuda_kernels.py::resolve_bloch_kernel` | ValueError | The fused CUDA kernels do not support Bloch fields with {reason}. Select cuda_kernel="auto" or "torch". Refused before the grid is allocated, as are subpixel interfaces and absorber faces with Bloch fields. cuda_kernel="auto" takes the Torch kernels for them. Tensor materials are dispatched to run_tensor before this check and ignore the kernel choice. |
 | 48 | `differentiable_tfsf` | source: tfsf (executions: checkpointed_adjoint, streamed, streamed_adjoint) | entry | `torchfdtd/differentiable.py::DifferentiableSimulation.__init__` | ValueError | Live TFSF incident-state derivatives are not implemented yet. |
 | 49 | `dispersive_pmc_fused` | material: dispersive_ade; boundary: pmc, symmetric; backend: cuda_fused; monitor: point (executions: checkpointed_adjoint) | entry | `torchfdtd/dispersive_adjoint.py::DispersiveSimulation.__init__` | ValueError | The fused CUDA ADE kernels do not implement stored PMC/symmetric faces. Use cuda_kernel="torch" and backward_kernel="torch". |
 | 50 | `dispersive_oneway` | material: dispersive_ade; source: plane_oneway; monitor: point (executions: checkpointed_adjoint) | entry | `torchfdtd/dispersive_adjoint.py::DispersiveSimulation.__init__` | ValueError | Dispersive differentiation currently requires soft source injection. |

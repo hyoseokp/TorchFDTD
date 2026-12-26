@@ -1,8 +1,8 @@
 {
   "kind": "clean_install_record",
   "schema_version": 1,
-  "recorded_at": "2026-12-26T21:50:36+00:00",
-  "source_commit": "4e5e5d3a060ba214260cacc15f05245bddff070c",
+  "recorded_at": "2026-12-26T22:47:37+00:00",
+  "source_commit": "154b67f258cf2f9e7601d292f8b3ffb2671f7e65",
   "dirty_paths": [],
   "packaging_inputs_sha256": "8fb0cee899376771488f125e34a40182a64e420b46feb8e21830e392446d1e3d",
   "host": {
@@ -124,10 +124,10 @@
     ]
   },
   "wheel": {
-    "path": "<workdir>/clean/dist/4e5e5d3a060b/torchfdtd-1.11.1-py3-none-any.whl",
+    "path": "<workdir>/clean/dist/154b67f258cf/torchfdtd-1.11.1-py3-none-any.whl",
     "name": "torchfdtd-1.11.1-py3-none-any.whl",
-    "sha256": "158fa04551ae4ff0c91924e28e7631cbdefdeec1a0501f1ae32544620018f614",
-    "bytes": 1199058,
+    "sha256": "1ca28e1451dc5a91c68d9b1734e841541ce0ac17c28ac338aa6f69f94e387a97",
+    "bytes": 1199290,
     "entries": 194,
     "package_files": 187,
     "requires_dist": [
@@ -364,7 +364,7 @@
           "name": "NVIDIA GH200 120GB",
           "capability": "9.0",
           "memory_total_bytes": 102005473280,
-          "memory_free_bytes": 61492031488,
+          "memory_free_bytes": 62254403584,
           "count": 1
         },
         "fused_kernels": {
@@ -373,7 +373,7 @@
             "cells": 400,
             "steps": 20
           },
-          "seconds": 0.403
+          "seconds": 0.361
         },
         "backend": {
           "backend": "cuda",
@@ -399,7 +399,7 @@
           {
             "name": "fused_kernels",
             "status": "ok",
-            "message": "The fused Yee/CPML kernels compiled and ran 20 steps on 400 cells in 0.403 s."
+            "message": "The fused Yee/CPML kernels compiled and ran 20 steps on 400 cells in 0.361 s."
           },
           {
             "name": "backend",
@@ -457,7 +457,7 @@
         "status": "passed",
         "interpreter": "<workdir>/clean/venvs/g8-cuda/bin/python",
         "exit_code": 0,
-        "seconds": 27.42,
+        "seconds": 5.82,
         "stdout_tail": "",
         "stderr_tail": ""
       },
@@ -471,7 +471,7 @@
         "status": "passed",
         "interpreter": "<workdir>/clean/venvs/g8-cpu/bin/python",
         "exit_code": 0,
-        "seconds": 13.18,
+        "seconds": 3.9,
         "stdout_tail": "cpu\n",
         "stderr_tail": ""
       },
@@ -563,11 +563,11 @@
     {
       "name": "build_wheel",
       "status": "passed",
-      "seconds": 6.41,
+      "seconds": 5.21,
       "detail": {
         "name": "torchfdtd-1.11.1-py3-none-any.whl",
-        "sha256": "158fa04551ae4ff0c91924e28e7631cbdefdeec1a0501f1ae32544620018f614",
-        "bytes": 1199058,
+        "sha256": "1ca28e1451dc5a91c68d9b1734e841541ce0ac17c28ac338aa6f69f94e387a97",
+        "bytes": 1199290,
         "entries": 194,
         "web_assets": [
           "torchfdtd/web/assets/index-BaJSkf1a.js",
@@ -581,25 +581,25 @@
     {
       "name": "cpu_venv_create",
       "status": "passed",
-      "seconds": 24.58,
+      "seconds": 14.13,
       "detail": "<workdir>/clean/venvs/g8-cpu/bin/python"
     },
     {
       "name": "cpu_pip_install_torch",
       "status": "passed",
-      "seconds": 61.56,
+      "seconds": 47.78,
       "detail": "rch)\n  Using cached fsspec-2026.9.0-py3-none-any.whl.metadata (10 kB)\nCollecting mpmath<1.4,>=1.1.0 (from sympy>=1.13.3->torch)\n  Using cached mpmath-1.3.0-py3-none-any.whl.metadata (8.6 kB)\nCollecting MarkupSafe>=2.0 (from jinja2->torch)\n  Using cached https://download.pytorch.org/whl/markupsafe-3.0.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl.metadata (2.7 kB)\nUsing cached https://download-r2.pytorch.org/whl/cpu/torch-2.16.0%2Bcpu-cp312-cp312-manylinux_2_28_aarch64.whl (175.2 MB)\nUsing cached fsspec-2026.9.0-py3-none-any.whl (221 kB)\nUsing cached networkx-3.7-py3-none-any.whl (2.1 MB)\nUsing cached https://download.pytorch.org/whl/setuptools-78.1.0-py3-none-any.whl (1.3 MB)\nUsing cached sympy-1.14.0-py3-none-any.whl (6.3 MB)\nUsing cached typing_extensions-4.16.0-py3-none-any.whl (45 kB)\nUsing cached filelock-4.6.1-py3-none-any.whl (250 kB)\nUsing cached https://download.pytorch.org/whl/jinja2-3.1.6-py3-none-any.whl (134 kB)\nUsing cached https://download.pytorch.org/whl/markupsafe-3.0.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl (24 kB)\nUsing cached mpmath-1.3.0-py3-none-any.whl (536 kB)\nInstalling collected packages: mpmath, typing-extensions, sympy, setuptools, networkx, MarkupSafe, fsspec, filelock, jinja2, torch\nSuccessfully installed MarkupSafe-3.0.3 filelock-4.6.1 fsspec-2026.9.0 jinja2-3.1.6 mpmath-1.3.0 networkx-3.7 setuptools-78.1.0 sympy-1.14.0 torch-2.16.0+cpu typing-extensions-4.16.0\n"
     },
     {
       "name": "cpu_pip_install_wheel",
       "status": "passed",
-      "seconds": 31.98,
+      "seconds": 25.05,
       "detail": "nux_2_26_aarch64.manylinux_2_28_aarch64.whl (356 kB)\nUsing cached cycler-0.12.1-py3-none-any.whl (8.3 kB)\nUsing cached fonttools-4.69.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl (6.8 MB)\nUsing cached idna-3.22-py3-none-any.whl (70 kB)\nUsing cached kiwisolver-1.5.1-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl (1.3 MB)\nUsing cached packaging-26.4-py3-none-any.whl (140 kB)\nUsing cached pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl (6.5 MB)\nUsing cached pyparsing-3.3.4-py3-none-any.whl (124 kB)\nUsing cached python_dateutil-4.0.0-py3-none-any.whl (92 kB)\nUsing cached tzdata-2026.6-py2.py3-none-any.whl (348 kB)\nInstalling collected packages: tzdata, typing-inspection, tqdm, pyparsing, pydantic-core, pillow, packaging, opentelemetry-api, numpy, kiwisolver, idna, h11, fonttools, cycler, click, annotated-types, annotated-doc, uvicorn, scipy, python-dateutil, pydantic, contourpy, anyio, starlette, matplotlib, fdtd, fastapi, torchfdtd\nSuccessfully installed annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 click-8.5.1 contourpy-1.4.0 cycler-0.12.1 fastapi-0.168.5 fdtd-0.2.2 fonttools-4.69.1 h11-0.16.0 idna-3.22 kiwisolver-1.5.1 matplotlib-3.11.2 numpy-2.5.5 opentelemetry-api-1.46.2 packaging-26.4 pillow-13.0.0 pydantic-2.14.4 pydantic-core-2.50.5 pyparsing-3.3.4 python-dateutil-4.0.0 scipy-1.18.1 starlette-1.11.2 torchfdtd-1.11.1 tqdm-4.70.2 typing-inspection-0.4.5 tzdata-2026.6 uvicorn-0.58.0\n"
     },
     {
       "name": "cpu_package_list",
       "status": "passed",
-      "seconds": 0.42,
+      "seconds": 0.37,
       "detail": {
         "torch": "2.16.0+cpu",
         "numpy": "2.5.5",
@@ -616,21 +616,21 @@
     {
       "name": "cpu_import_run_save_load",
       "status": "passed",
-      "seconds": 13.2,
+      "seconds": 4.92,
       "detail": {
         "package": "<workdir>/clean/venvs/g8-cpu/lib/python3.12/site-packages/torchfdtd/__init__.py",
         "backend": "cpu",
         "steps": 80,
         "field_peak": 0.11100377142429352,
-        "seconds": 11.05
+        "seconds": 4.13
       }
     },
     {
       "name": "cpu_server_index_assets_api",
       "status": "passed",
-      "seconds": 4.44,
+      "seconds": 4.42,
       "detail": {
-        "port": 42321,
+        "port": 48349,
         "routes": {
           "/": 200,
           "/assets/index-BaJSkf1a.js": 200,
@@ -650,7 +650,7 @@
     {
       "name": "cpu_doctor",
       "status": "passed",
-      "seconds": 4.83,
+      "seconds": 3.97,
       "detail": {
         "exit_code": 0,
         "backend": {
@@ -668,25 +668,25 @@
     {
       "name": "cuda_venv_create",
       "status": "passed",
-      "seconds": 23.75,
+      "seconds": 13.03,
       "detail": "<workdir>/clean/venvs/g8-cuda/bin/python"
     },
     {
       "name": "cuda_pip_install_torch",
       "status": "passed",
-      "seconds": 214.37,
+      "seconds": 307.27,
       "detail": "4.6.1-py3-none-any.whl (250 kB)\nUsing cached https://download.pytorch.org/whl/jinja2-3.1.6-py3-none-any.whl (134 kB)\nUsing cached https://download.pytorch.org/whl/setuptools-78.1.0-py3-none-any.whl (1.3 MB)\nUsing cached https://download.pytorch.org/whl/markupsafe-3.0.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl (24 kB)\nUsing cached mpmath-1.3.0-py3-none-any.whl (536 kB)\nInstalling collected packages: nvidia-cusparselt-cu12, mpmath, typing-extensions, triton, sympy, setuptools, nvidia-nvtx-cu12, nvidia-nvshmem-cu12, nvidia-nvjitlink-cu12, nvidia-nccl-cu12, nvidia-curand-cu12, nvidia-cufile-cu12, nvidia-cuda-runtime-cu12, nvidia-cuda-nvrtc-cu12, nvidia-cuda-cupti-cu12, nvidia-cublas-cu12, networkx, MarkupSafe, fsspec, filelock, nvidia-cusparse-cu12, nvidia-cufft-cu12, nvidia-cudnn-cu12, jinja2, nvidia-cusolver-cu12, torch\nSuccessfully installed MarkupSafe-3.0.3 filelock-4.6.1 fsspec-2026.9.0 jinja2-3.1.6 mpmath-1.3.0 networkx-3.7 nvidia-cublas-cu12-12.6.4.1 nvidia-cuda-cupti-cu12-12.6.80 nvidia-cuda-nvrtc-cu12-12.6.77 nvidia-cuda-runtime-cu12-12.6.77 nvidia-cudnn-cu12-9.10.2.21 nvidia-cufft-cu12-11.3.0.4 nvidia-cufile-cu12-1.11.1.6 nvidia-curand-cu12-10.3.7.77 nvidia-cusolver-cu12-11.7.1.2 nvidia-cusparse-cu12-12.5.4.2 nvidia-cusparselt-cu12-0.7.1 nvidia-nccl-cu12-2.27.5 nvidia-nvjitlink-cu12-12.6.85 nvidia-nvshmem-cu12-3.3.20 nvidia-nvtx-cu12-12.6.77 setuptools-78.1.0 sympy-1.14.0 torch-2.9.1+cu126 triton-3.5.1 typing-extensions-4.16.0\n"
     },
     {
       "name": "cuda_pip_install_wheel_extras",
       "status": "passed",
-      "seconds": 41.5,
+      "seconds": 30.91,
       "detail": "ched cycler-0.12.1-py3-none-any.whl (8.3 kB)\nUsing cached fonttools-4.69.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl (6.8 MB)\nUsing cached idna-3.22-py3-none-any.whl (70 kB)\nUsing cached kiwisolver-1.5.1-cp312-cp312-manylinux_2_24_aarch64.manylinux_2_28_aarch64.whl (1.3 MB)\nUsing cached packaging-26.4-py3-none-any.whl (140 kB)\nUsing cached pillow-13.0.0-cp312-cp312-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl (6.5 MB)\nUsing cached pyparsing-3.3.4-py3-none-any.whl (124 kB)\nUsing cached python_dateutil-4.0.0-py3-none-any.whl (92 kB)\nUsing cached tzdata-2026.6-py2.py3-none-any.whl (348 kB)\nInstalling collected packages: fastrlock, tzdata, typing-inspection, tqdm, pyparsing, pydantic-core, pillow, packaging, opentelemetry-api, numpy, kiwisolver, idna, h11, fonttools, cycler, click, annotated-types, annotated-doc, uvicorn, scipy, python-dateutil, pydantic, cupy-cuda12x, contourpy, anyio, starlette, matplotlib, fdtd, fastapi, torchfdtd\nSuccessfully installed annotated-doc-0.0.7 annotated-types-0.8.0 anyio-4.16.0 click-8.5.1 contourpy-1.4.0 cupy-cuda12x-13.6.0 cycler-0.12.1 fastapi-0.168.5 fastrlock-0.8.4 fdtd-0.2.2 fonttools-4.69.1 h11-0.16.0 idna-3.22 kiwisolver-1.5.1 matplotlib-3.11.2 numpy-2.5.5 opentelemetry-api-1.46.2 packaging-26.4 pillow-13.0.0 pydantic-2.14.4 pydantic-core-2.50.5 pyparsing-3.3.4 python-dateutil-4.0.0 scipy-1.18.1 starlette-1.11.2 torchfdtd-1.11.1 tqdm-4.70.2 typing-inspection-0.4.5 tzdata-2026.6 uvicorn-0.58.0\n"
     },
     {
       "name": "cuda_package_list",
       "status": "passed",
-      "seconds": 0.42,
+      "seconds": 0.37,
       "detail": {
         "torch": "2.9.1+cu126",
         "numpy": "2.5.5",
@@ -703,7 +703,7 @@
     {
       "name": "cuda_fused_forward_run",
       "status": "passed",
-      "seconds": 37.73,
+      "seconds": 7.28,
       "detail": {
         "package": "<workdir>/clean/venvs/g8-cuda/lib/python3.12/site-packages/torchfdtd/__init__.py",
         "backend": "cuda",
@@ -712,13 +712,13 @@
         "steps": 20,
         "cupy": "13.6.0",
         "torch": "2.9.1+cu126",
-        "seconds": 9.99
+        "seconds": 3.6
       }
     },
     {
       "name": "cuda_doctor",
       "status": "passed",
-      "seconds": 7.58,
+      "seconds": 5.77,
       "detail": {
         "exit_code": 0,
         "backend": {
@@ -738,7 +738,7 @@
     {
       "name": "readme_examples",
       "status": "passed",
-      "seconds": 58.16,
+      "seconds": 26.0,
       "detail": {
         "interpreters": {
           "cpu": {
@@ -785,7 +785,7 @@
             "status": "passed",
             "interpreter": "<workdir>/clean/venvs/g8-cuda/bin/python",
             "exit_code": 0,
-            "seconds": 27.42,
+            "seconds": 5.82,
             "stdout_tail": "",
             "stderr_tail": ""
           },
@@ -799,7 +799,7 @@
             "status": "passed",
             "interpreter": "<workdir>/clean/venvs/g8-cpu/bin/python",
             "exit_code": 0,
-            "seconds": 13.18,
+            "seconds": 3.9,
             "stdout_tail": "cpu\n",
             "stderr_tail": ""
           },

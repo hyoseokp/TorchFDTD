@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 import torch
 from torchfdtd import Project, Simulation, Source, Structure, RunControl, FDTD, run_tensor_batch
-from torchfdtd.injection import oneway_tables
+from torchfdtd.injection import oneway_plan, oneway_tables, validate_oneway_materials
 from torchfdtd.source_preview import preview_source
 from torchfdtd.run_control import source_end_time
 from benchmarks.oneway_sources import plane_project, long_line_reference
@@ -18,6 +18,26 @@ def test_oneway_fields_against_independent_light_cone_reference(axis,direction):
         for actual,expected in zip((result.electric,result.magnetic),reference):
             assert np.linalg.norm(expected)>.01
             assert np.linalg.norm(actual-expected)/np.linalg.norm(expected)<5e-6
+
+
+@pytest.mark.parametrize('device', ['cpu', 'cuda'])
+@pytest.mark.parametrize('axis', [0, 1, 2])
+def test_tensor_injection_checks_only_the_three_planes(axis, device):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    p = plane_project(axis, (axis+1) % 3, index=1.5)
+    _, k, _ = oneway_plan(p.sources[0], p.region)
+    for dtype in (torch.float32, torch.float64):
+        epsilon = torch.full((*p.region.shape, 3), 2.25, device=device, dtype=dtype)
+        # Test all Yee components, both ends of the accepted interval, and nonfinite samples.
+        epsilon.select(axis, k+2).fill_(3.)
+        validate_oneway_materials(p, epsilon.requires_grad_(), None)
+        for offset, value in ((-1, 2.), (0, float('nan')), (1, 2.5)):
+            sample = epsilon.detach().select(axis, k+offset)[-1, -1, offset+1]
+            sample.fill_(value)
+            with pytest.raises(ValueError, match='homogeneous background'):
+                validate_oneway_materials(p, epsilon, None)
+            sample.fill_(2.25)
 
 
 @pytest.mark.parametrize('direction',['+','-'])

@@ -43,7 +43,8 @@ On CPU, `resident_budget_bytes` limits the solver's host reservation, including
 workspace and host checkpoints. On CUDA, it limits the device reservation.
 The existing GPU, host-checkpoint and disk budgets also apply. Available RAM,
 free CUDA memory and free disk capacity retain their independent admission
-checks. CUDA one-way-source validation reserves its temporary CPU material copy.
+checks. For each one-way source, CUDA reduces the three injection planes to their minimum and maximum permittivity.
+Only these two values pass to the CPU for comparison with the background.
 Caller-owned inputs, geometry and optimizer graphs, CUDA context and OS file
 cache are outside the estimate. The estimate is conservative, not an exclusive
 resource reservation or a prediction of peak allocator usage.

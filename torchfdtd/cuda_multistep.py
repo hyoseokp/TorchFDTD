@@ -2058,6 +2058,30 @@ def _check_support(grid, monitors):
             raise Unsupported(reason)
 
 
+def _select_pass(grid, counts, *, boxes=(), soft=False, **options):
+    """Choose the usual layout first. If none fits, try the smaller 3D tiles before giving up."""
+    cells, flat = math.prod(grid.E.shape[:3]), grid.E.shape[2] == 1
+    if flat:
+        layouts = ((None,),)
+    elif cells < TINY and grid.E.real.dtype == torch.float32:
+        layouts = (TILES,)                                   # compare both sizes by effort on small FP32 grids
+    else:
+        layouts = (TILES[:1], TILES[1:])
+    kernels = []
+    for tiles in layouts:
+        for count, interior in itertools.product(counts, tiles):
+            try:
+                recorded = [group for group in boxes if not soft or group.every % count]
+                kernels.append(YeePass(grid, count, interior=interior, boxes=recorded, **options))
+            except Unsupported as exc:
+                reason = str(exc)                             # not the exception, which would keep the grid alive
+            if kernels and (cells >= SMALL or flat):
+                break
+        if kernels:
+            return min(kernels, key=YeePass.effort)
+    raise Unsupported(reason)
+
+
 def prepare_run(grid, request, steps, sources, points, monitors, counter, traces, *, barriers=(), graph=True, soft=False):
     """The MultistepRun of a resident run, or None where the per-step kernels stay.
 
@@ -2091,20 +2115,8 @@ def prepare_run(grid, request, steps, sources, points, monitors, counter, traces
             groups.setdefault((m.monitor.time_downsample, m.value.dtype), []).append(m)
         spectra = [PlaneSpectra(group) for group in groups.values()]
         counts = (request,) if request != 'auto' else range(_best_steps(grid), 1, -1)
-        tiles = (None,) if shape[2] == 1 else TILES if cells < TINY and grid.E.real.dtype == torch.float32 else TILES[:1]
-        kernels = []
-        for count, interior in itertools.product(counts, tiles):
-            try:
-                kernels.append(YeePass(grid, count, sources=terms, points=places, polarizations=polarizations, interior=interior,
-                                       boxes=[group for group in spectra if not soft or group.every % count]))
-            except Unsupported as exc:
-                reason = str(exc)                             # not the exception, which would keep the grid alive
-            if kernels and (cells >= SMALL or shape[2] == 1):
-                break
-        if not kernels:
-            raise Unsupported(reason)
-        kernel = min(kernels, key=YeePass.effort)
-        count, kernels = kernel.T, None
+        kernel = _select_pass(grid, counts, sources=terms, points=places, polarizations=polarizations, boxes=spectra, soft=soft)
+        count = kernel.T
         for group in spectra:
             group.last = soft and group.every % count == 0
         codes = material_codes(grid.inverse_permittivity)

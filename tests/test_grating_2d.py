@@ -37,7 +37,7 @@ def line_plane(normal, order, period=2., wavelength=.9, n=1.4, bloch=.3, count=3
 @pytest.mark.parametrize('normal', ['x', 'y'])
 def test_a_plane_wave_goes_into_its_order_with_its_full_flux(normal, period):
     plane = line_plane(normal, -1, period=period)
-    result = diffraction_orders(plane, [-1, 0, 1], period_um=period, refractive_index=1.4, bloch_wavevector_per_um=.3)
+    result = diffraction_orders(plane, [-1, 0, 1], period_um=period, refractive_index=1.4, bloch_wavevector_per_um=np.float64(.3))
     assert result.orders.tolist() == [-1, 0, 1]
     power = result.forward_power[0]/plane.flux()[0]
     np.testing.assert_allclose(power, [1, 0, 0], atol=1e-12)

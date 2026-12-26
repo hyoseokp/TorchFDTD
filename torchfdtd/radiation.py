@@ -203,7 +203,7 @@ def diffraction_orders(plane, orders, *, period_um, refractive_index=1.,
         given = torch.as_tensor(orders)
         pair = lambda value, z: (z, value) if b == 2 else (value, z)
         numbers = [torch.as_tensor(v, dtype=torch.float64) for v in (period_um, bloch_wavevector_per_um)]
-        if bloch_wavevector_per_um == (0., 0.):
+        if isinstance(bloch_wavevector_per_um, tuple) and bloch_wavevector_per_um == (0., 0.):
             numbers[1] = torch.zeros((), dtype=torch.float64)
         if a == 2 or given.ndim != 1 or any(v.numel() != 1 for v in numbers):
             raise ValueError('In 2D pass orders as a list of integers, such as [-1, 0, 1], and one number each for '

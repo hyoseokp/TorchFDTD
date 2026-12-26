@@ -65,7 +65,8 @@ samples over its peak. Above 20% a warning is issued. More steps reduce the erro
   An explicit stride must fit the forward run and keep all frequencies below `1/(2*sample_every*dt)`.
   The solver warns if the forward drive could still alias and refuses a stride that the backward pulse cannot resolve.
 - `gpu_budget_bytes`: limit of the estimated memory, besides 80% of the free GPU memory. `report["gpu_reservation_bytes"]`
-  holds the estimate.
+  holds the estimate, with several devices that of the largest slab.
+- `devices`: number of CUDA devices, or their indices, that share both runs ([MULTI_GPU.md](MULTI_GPU.md)). The spectra are divided among them.
 
 The spectra of the design cells take 24 bytes × cells × frequencies in FP32 and twice that in FP64.
 The backward pass reuses these spectra and counts them once against the total budget. Calls under

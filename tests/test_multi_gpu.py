@@ -5,6 +5,9 @@ import pytest
 import torch
 
 from torchfdtd import FieldMonitor, Material, RunState, Simulation, Source, SpectrumSettings, Structure
+from torchfdtd.cuda_multistep import Unsupported
+from torchfdtd.models import Region
+from torchfdtd.multi_gpu import cut
 from torchfdtd.tuning import _result_digest
 import test_spectral_adjoint as spectral
 from test_bloch_multistep import assert_close, bloch_scene, whole
@@ -124,6 +127,24 @@ def test_a_run_ends_by_decay_and_continues_from_a_state():
 def test_one_device_is_an_ordinary_run():
     p = scene()
     assert _result_digest(Simulation(p, devices=[torch.cuda.device_count()-1]).run()) == _result_digest(Simulation(p).run())
+
+
+def test_slabs_cover_the_grid_and_refuse_a_thin_one():
+    periodic, closed = scene(walls='ooo').region, scene(walls='ppp').region
+    names = [torch.device('cuda', k) for k in range(3)]
+    for region, first in ((periodic, 35), (closed, 0)):
+        slabs = cut(region, names, 4)
+        assert [(slab.begin, slab.end) for slab in slabs] == [(0, 13), (13, 26), (26, 40)]
+        assert slabs[0].places[0] == first and slabs[1].places.tolist() == list(range(8, 31))
+    assert cut(periodic, names, 4)[2].local(0, 3) == [(19, 22, 1)]                 # the ghosts beyond the seam
+    with pytest.raises(Unsupported, match='40 cells on 8 devices'):
+        cut(closed, names[:1]*8, 4)
+
+
+def test_size_limit_counts_the_cells_of_a_slab():
+    region = Region(size=(160, 80, 80), mesh=.05, dimension='3d', backend='cuda', cuda_kernel='fused')
+    assert region.resident_refusal(several_steps=True) is not None
+    assert region.resident_refusal(several_steps=True, devices=4) is None
 
 
 @gpu

@@ -1,5 +1,8 @@
 # Distributed slab execution
 
+To run one `Simulation` or a spectral gradient on several GPUs of a computer, use `devices=N` ([MULTI_GPU.md](MULTI_GPU.md)). This page
+describes the slabs in processes of their own, for the recorded and the checkpointed gradients. They take one step per launch.
+
 `torchfdtd.domain_decomposition.SlabDecomposition` splits one `Region` into
 contiguous slabs along one axis, one slab per rank (process or GPU). Each rank
 stores its owned rows plus one halo row toward every neighbour. The solvers run

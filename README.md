@@ -334,15 +334,14 @@ The workbench's FDTD panel has a **GPU** switch and a **Memory** selector; `/api
 ## Compared with FDTDX
 
 Ahead: browser CAD, same-GPU structure batches, beyond-VRAM streaming with restart, GDS export and browser import, shape derivatives on top of density parameterization.
-Equal: nonuniform meshes, dispersive materials, anisotropic materials, boundaries, mode sources and ports, far-field projection, differentiable physics with fixed eigenmodes.
-Behind: single-problem multi-GPU (experimental slab decomposition, verified bit for bit with CPU, Gloo and single-GPU thread ranks; not yet timed on several GPUs).
+Equal: one problem on several GPUs, nonuniform meshes, dispersive materials, anisotropic materials, boundaries, mode sources and ports, far-field projection, differentiable physics with fixed eigenmodes.
 
 </details>
 
 ## Documentation
 
 - [Guides](https://hyoseokp.github.io/TorchFDTD/#guides): metalens inverse design, metasurface spectra, training optics with a neural network, S-parameters from GDS, ring resonators, moving from Meep to a GPU
-- [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [spectral adjoint](docs/SPECTRAL_ADJOINT.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
+- [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [one simulation on several GPUs](docs/MULTI_GPU.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [spectral adjoint](docs/SPECTRAL_ADJOINT.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
 - [Photonic integrated circuits](docs/PIC.md), [mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)
 - [Measurements and feature record](docs/MEASUREMENTS.md), [cross-solver comparison with Meep, FDTDX and BeamZ](docs/CROSS_SOLVER_COMPARISON.md), [worked comparisons with Meep](docs/MEEP_COMPARISON.md)

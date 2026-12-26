@@ -366,10 +366,10 @@ class _Interior:
 
 # ---------------- 3. fused Yee and adjoint kernels: launch bounds + block size ----------------
 def _yee_init(self, grid, *, direct_views=False, bindings_cache=None,
-              cells_per_thread=1, block_size=None, report=None):
+              cells_per_thread=1, block_size=None, report=None, deferred=False):
     _ORIG["yee_init"](self, grid, direct_views=direct_views, bindings_cache=bindings_cache,
-                      cells_per_thread=cells_per_thread, block_size=block_size, report=report)
-    if (type(self) is not _ck.FusedYeeCUDA or grid.E.dtype != torch.float32 or not CFG.get("hygiene")
+                      cells_per_thread=cells_per_thread, block_size=block_size, report=report, deferred=deferred)
+    if (deferred or type(self) is not _ck.FusedYeeCUDA or grid.E.dtype != torch.float32 or not CFG.get("hygiene")
             or cells_per_thread != 1 or block_size is not None or bindings_cache is not None
             or self.interface_update is not None or grid.material_states
             or getattr(grid, 'pmc_lower', None) or getattr(grid, 'pmc_upper', None)):

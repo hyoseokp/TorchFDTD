@@ -14,9 +14,9 @@ from .models import effective_limit
 def plane_plan(region,monitor,quadrature_counts=None):
     if quadrature_counts is not None:
         if region.dimension!='3d' or monitor.spatial_interpolation=='nearest':
-            raise ValueError('Explicit quadrature counts require a 3D interpolated plane.')
+            raise ValueError('Explicit quadrature counts require a 3D interpolated plane. In 2D leave them out: the plane has one sample per cell.')
         if len(quadrature_counts)!=2 or any(isinstance(n,bool) or not isinstance(n,int) or n<1 for n in quadrature_counts):
-            raise ValueError('Quadrature counts must be two positive integers in transverse axis order.')
+            raise ValueError('Quadrature counts must be two positive integers in x, y, z order without the normal axis: (y,z), (x,z) or (x,y).')
         counts=iter(quadrature_counts)
     axes=[];widths=[];normal='xyz'.index(monitor.normal)
     for a,nodes in enumerate(region.mesh_nodes):

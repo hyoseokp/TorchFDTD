@@ -13,11 +13,11 @@ G1 low-x/high-y and B high-x/high-y. Split coordinates are explicit physical
 coordinates. An origin translation must also translate the split.
 
 ```python
-from torchfdtd import DifferentiablePlaneSimulation, quadrant_intensity_allocation
+from torchfdtd import DifferentiableSimulation, quadrant_intensity_allocation
 
 # project contains a z-normal monitor named detector, spanning the periodic cell.
-model = DifferentiablePlaneSimulation(
-    project, quadrature_counts={"detector": (24, 24)}
+model = DifferentiableSimulation(
+    project, observation="plane", quadrature_counts={"detector": (24, 24)}
 )
 sample = model(epsilon, frequencies)["detector"]
 # reference must use the same source, grid, duration and detector sampling.

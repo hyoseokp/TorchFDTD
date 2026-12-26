@@ -1,6 +1,6 @@
 # Differentiable spectral detector planes
 
-`DifferentiablePlaneSimulation` connects real nondispersive Yee/CPML fields to
+`DifferentiableSimulation(..., observation="plane")` connects real nondispersive Yee/CPML fields to
 collocated E/H spectra, signed Poynting quadrature and matched-reference power
 ratios. It uses the bounded online spectral adjoint and supports resident,
 streamed DRAM and streamed file-backed execution. It is a Python API. UI
@@ -12,7 +12,7 @@ decay within the run.
 import torch
 from torchfdtd import (
     Project, Region, Source, FieldMonitor, AdjointOptions,
-    DifferentiablePlaneSimulation,
+    DifferentiableSimulation,
 )
 
 project = Project(
@@ -22,7 +22,7 @@ project = Project(
     monitors=[FieldMonitor(id='detector', center=(.45, 0, 0),
                            normal='x', size=(0, .8, 1))],
 )
-model = DifferentiablePlaneSimulation(project, AdjointOptions(checkpoints=4))
+model = DifferentiableSimulation(project, AdjointOptions(checkpoints=4), observation='plane')
 epsilon = torch.full(project.region.shape, 1.7, dtype=torch.float64,
                      device='cuda', requires_grad=True)
 planes = model(epsilon, [2.0e14, 2.2e14])

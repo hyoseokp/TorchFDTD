@@ -643,7 +643,7 @@ class SpectrumSettings(Model):
     chebyshev_wavelength: bool = False
     chebyshev_nodes: Literal['roots','lobatto'] = 'roots'
     use_source_limits: bool = False
-    custom_frequencies_hz: list[float] = Field(default_factory=list)
+    custom_frequencies_hz: list[float] = Field(default_factory=list)  # increasing, used with sampling='custom' only
     wavelength_start: float = Field(default=1.3, gt=0)
     wavelength_stop: float = Field(default=1.8, gt=0)
     frequency_points: int = Field(default=101, ge=1)

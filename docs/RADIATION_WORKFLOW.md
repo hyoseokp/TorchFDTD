@@ -53,8 +53,8 @@ print(orders.forward_power, orders.propagating)
 
 `python -m examples.native_diffraction result.npz MONITOR_ID --index 1.0`
 provides a zero-order example using periods/Bloch phases from the saved project.
-`native_radiation_plane(result.frequency_fields[i])` adapts an in-memory native
-result. These are CPU postprocessing adapters, with no reconstruction or
+`torchfdtd.native_radiation_plane(result.field_monitor(name))` adapts an in-memory native
+result, of a 2D run too ([RADIATION.md](RADIATION.md#2d-gratings)). These are CPU postprocessing adapters, with no reconstruction or
 simulation autograd graph. The existing differentiable radiation APIs continue
 to preserve graphs when used directly with differentiable planes.
 

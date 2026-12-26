@@ -30,7 +30,7 @@ If you use TorchFDTD in research, please [cite the paper](#citing-torchfdtd). If
 
 ### Install and open the workbench
 
-Install from [PyPI](https://pypi.org/project/torchfdtd/) with Python 3.10 or 3.12 and start the workbench:
+Install from [PyPI](https://pypi.org/project/torchfdtd/) with Python 3.10 or newer and start the workbench:
 
 ```sh
 pip install torchfdtd

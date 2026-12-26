@@ -7,6 +7,20 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Added
+
+- `diffraction_orders`, `diffraction_efficiency` and `native_radiation_plane` take the line planes of 2D runs, with a list of integer orders and one period ([RADIATION.md](RADIATION.md#2d-gratings)). `examples/grating_orders.py` computes all orders of a dielectric grating and agrees with RCWA (0c86dcd).
+- `inspect_gds` lists the extent of every layer, the text labels with their positions and the referenced cells. `device_s_parameters` of the MCP server returns the complex S matrix, and its NPZ file also holds neff, the mesh, the step count and the port positions (0c86dcd).
+- `estimate` and the workbench warn when `material_sampling="yee"` makes a box one cell thicker because two opposite faces lie on grid nodes, and when `custom_frequencies_hz` is ignored because `sampling` is not `"custom"` (0c86dcd).
+
+### Fixed
+
+- The MCP server tells the client why a tool failed. With version 2 of the `mcp` package the client saw only "Error executing tool" and the tool name (0c86dcd).
+- `device_s_parameters` names the port and the missing room when a port is too close to the PML (0c86dcd).
+- The analytic check of `examples/flux_slab.py` holds for any index and thickness, not only for an index of 1.5 (0c86dcd).
+
 ## 1.11.0 (2026-12-27)
 
 ### Added

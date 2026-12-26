@@ -71,9 +71,12 @@ result.channels          # (("o1", 0), ("o2", 0), ("o3", 0))
 - Each port launches and measures the guided mode of its own window, `aperture_um=(2.0, 1.5)` in-plane and along z. The
   mode must decay inside the window, otherwise the call stops and asks for a larger one. Windows of two ports may not
   overlap, so bring the output guides at least one window apart before the ports.
+- The mode is launched four cells outside the port and needs two more cells before the PML, so keep a port at least six
+  cells from it. `pml_cells` counts cells: raise it on a finer mesh to keep the PML as thick.
 - `num_modes=2` adds the second mode of every port as its own channel.
 - `s[f, i, j]` is the outgoing amplitude in channel i for unit power into channel j. `column_power` is the guided power
-  leaving for each input; what is missing went into radiation or into modes that were not selected.
+  leaving for each input. Reflection is measured against a matched straight guide, so a straight guide gives exactly 0.
+  What is missing from the column power went into radiation or into modes that were not selected.
 - The run length covers the pulse and one pass through the device. A ring needs its ring-down as well: set
   `region.steps` and repeat with twice the steps until S stops changing.
 - The cost is two field simulations per channel and wavelength.
@@ -135,4 +138,5 @@ read from GDS.
 ## From an AI agent
 
 The MCP server covers the same route: `inspect_gds` → `project_from_gds` → `waveguide_modes` → `device_s_parameters`. The
-last one saves the matrix as NPZ (`wavelength_um`, `s`, `port`, `mode`).
+last one saves the matrix as NPZ (`wavelength_um`, `s`, `port`, `mode`, `neff`, `mesh_um`, `steps`, `port_name`,
+`port_center_um`).

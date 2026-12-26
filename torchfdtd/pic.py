@@ -85,6 +85,12 @@ def _mode_port(region, port, aperture_um, num_modes, source_cells):
     for a in range(3):
         low, high = region.interior_bounds(a)
         middle = placed.source_coordinate_um if a == axis else center[a]
+        if a == axis:
+            margin = 2*region.axis_steps[a]     # the launch needs two interior cells beside its plane
+            if middle-margin < low-1e-7 or middle+margin > high+1e-7:
+                raise ValueError(f"Port {name} launches at {'xyz'[a]} = {middle:.3f} um, {source_cells} cells outside the port, and needs "
+                                 f'two more cells before the PML, but the region without PML is {low:.3f} to {high:.3f}. Move the port '
+                                 f'inwards or enlarge the region.')
         if middle-size[a]/2 < low-1e-7 or middle+size[a]/2 > high+1e-7:
             raise ValueError(f"Port {name} needs {middle-size[a]/2:.3f} to {middle+size[a]/2:.3f} um along {'xyz'[a]}, but the "
                              f'region without PML is {low:.3f} to {high:.3f}. Enlarge the region or reduce aperture_um.')
@@ -169,4 +175,4 @@ def device_s_parameters(project, ports, *, wavelengths_um=(1.55,), num_modes=1, 
     s = np.array(matrices)
     return SimpleNamespace(wavelength_um=np.array(wavelengths), channels=network.channels, s=s, neff=np.array(neff),
                            column_power=np.array(power), reciprocity_error=float(abs(s-s.transpose(0, 2, 1)).max()),
-                           ports=placed, shape=region.shape, steps=region.steps, device=device)
+                           ports=placed, shape=region.shape, mesh_um=list(region.axis_steps), steps=region.steps, device=device)

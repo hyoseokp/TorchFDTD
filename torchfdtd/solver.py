@@ -338,6 +338,22 @@ def resident_host_bytes(p, cells, terms):
     return base+max(cells*peak, cells*kept+absorber, cells*(kept+6*field)+max(3*field*cells, post))
 
 
+def faces_on_nodes(project):
+    """Names of enabled unrotated boxes with two opposite faces on nodes inside the region."""
+    names, r = [], project.region
+    axes = range(2 if r.dimension == '2d' else 3)
+    for s in project.structures:
+        if not s.enabled or s.kind != 'rectangle' or s.rotation or any(s.rotation_angles):
+            continue
+        for a in axes:
+            nodes = r.mesh_nodes[a]
+            faces = [s.center[a]+sign*s.size[a]/2 for sign in (-1, 1)]
+            if all(nodes[0] < f < nodes[-1] and np.abs(nodes-f).min() < 1e-9 for f in faces):
+                names.append(s.name)
+                break
+    return names
+
+
 def estimate(p: Project, *, endpoint_dispatch=True):
     """Native resident estimate. PMC projects describe the endpoint dispatch unless
     endpoint_dispatch is False, which describes the volume-plus-face Yee grid."""
@@ -389,7 +405,7 @@ def estimate(p: Project, *, endpoint_dispatch=True):
         if s.enabled and s.pulse == 'sampled' and r.steps*dt < s.signal.time_s[-1]:
             warnings.append(f'{s.name}: simulation ends before the supplied source time table. Increase simulation time to include the complete signal.')
     if not any(s.enabled for s in p.sources):
-        warnings.append('No enabled sources: the fields will remain zero.')
+        warnings.append('No enabled sources: the fields will remain zero. (device_s_parameters launches its own port modes and needs none.)')
     dispersive = [m for m in active_materials if m.oscillators]
     max_poles = max((len(m.oscillators) for m in dispersive), default=0)
     if dispersive:
@@ -408,6 +424,15 @@ def estimate(p: Project, *, endpoint_dispatch=True):
             warnings.append(f'{m.name}: apodized fields are not source-normalized power or absolute intensity.')
             if m.spectrum.apodization == 'start' and m.spectrum.apodization_center > r.steps*dt:
                 warnings.append(f'{m.name}: start-apodization center is beyond the simulation end.')
+    if r.material_sampling == 'yee' and r.interface_method == 'staircase':
+        named = faces_on_nodes(p)
+        if named:
+            warnings.append(f'{", ".join(named[:5])}{" and others" if len(named) > 5 else ""}: opposite faces lie on grid nodes. With '
+                            'material_sampling="yee" the field samples on both faces count as inside, so the structure acts up to one cell thicker. '
+                            'Move it by half a cell, or use material_sampling="cell" or interface_method="subpixel".')
+    for m in p.monitors:
+        if m.enabled and m.spectrum.custom_frequencies_hz and m.spectrum.sampling != 'custom':
+            warnings.append(f'{m.name}: custom_frequencies_hz is ignored because sampling is "{m.spectrum.sampling}". Set sampling="custom" to use it.')
     if r.mesh_type == 'graded':
         warnings.append('Graded rectilinear mesh coarsens background gaps and retains the fine timestep. Refinement boxes project across each coordinate axis. Check convergence against a uniform Yee mesh, especially near resonances and thin features.')
     interface_bytes=0

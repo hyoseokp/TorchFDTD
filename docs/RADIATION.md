@@ -49,8 +49,10 @@ power. Their interference contribution to total near-field flux is not
 represented as independent propagating power.
 
 The quadrature must cover one complete rectangular unit cell with uniform
-midpoint samples and SI area weights. Supply `quadrature_counts` when
-constructing `DifferentiablePlaneSimulation`. Cropped planes, duplicate points,
+midpoint samples and SI area weights. For a 3D plane supply
+`quadrature_counts` when constructing `DifferentiableSimulation(..., observation="plane")`: the two
+counts follow x, y, z order without the normal axis, so (x,z) for a y-normal plane, while `period_um`
+is (z,x) there. Cropped planes, duplicate points,
 incorrect areas and aliased orders are rejected. Grazing cutoff makes E/H
 separation singular and is rejected using both an explicit tolerance and a
 dtype-dependent roundoff bound. Do not request every order through Nyquist
@@ -63,6 +65,24 @@ power, not a standing wave with nearly cancelling net flux.
 `subtract_incident=True` subtracts matched complex incident fields before
 decomposition. Sample and reference gradients are retained. Common detached
 scales prevent FP32 underflow/overflow at optical DFT and SI-area scales.
+
+The fields on a plane are interpolated from the Yee nodes to the sample points. With one sample per cell this
+lowers the power of order m by the factor cos²(π m dx / period), so the efficiencies of a lossless grating sum to
+slightly less than one: 0.4% less in the ±1 orders of a 2 µm period on a 40 nm mesh. The error falls with the square
+of the mesh. On a uniform mesh with default sampling, divide by the factor to remove it.
+
+### 2D gratings
+
+The plane of a 2D run is a line. Pass the orders as a list of integers and one number for the period. No
+`quadrature_counts` are needed:
+
+```python
+efficiency = diffraction_efficiency(transmitted_plane, reference_plane, [-1, 0, 1], period_um=2.)
+```
+
+[examples/grating_orders.py](../examples/grating_orders.py) computes all orders of a dielectric grating this way. With
+planes from `DifferentiableSimulation(..., observation="plane")` the same call carries the gradient. That simulation needs `interface_method="staircase"`, while the example uses
+subpixel interfaces.
 
 ## Closed-surface vector far field
 

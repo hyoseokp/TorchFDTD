@@ -11,7 +11,8 @@ def test_browser_conversion_matches_python_native_geometry(tmp_path):
     path=rectangle_file(tmp_path)
     response=client.post('/api/gds/inspect',content=path.read_bytes(),headers={'x-filename':'layout.gds'})
     assert response.status_code==200,response.text
-    upload=response.json();assert upload['cells']==[{'name':'TOP','geometry_pairs':[[1,2]],'text_pairs':[]}]
+    upload=response.json();cell=upload['cells'][0]
+    assert len(upload['cells'])==1 and (cell['name'],cell['geometry_pairs'],cell['text_pairs'])==('TOP',[[1,2]],[])
     project=demo_project();material=project.materials[0].name
     body={'project':project.model_dump(),'cell':'TOP','layers':[{'layer':1,'datatype':2,'z_min':-.1,'z_max':.1,'material':material}]}
     response=client.post('/api/gds/'+upload['id']+'/convert',json=body)

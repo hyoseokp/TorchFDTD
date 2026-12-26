@@ -17,6 +17,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 - `examples/metalens_inverse_design.py` optimizes a 2D silicon metalens and checks the binary lens on half the mesh. `examples/metasurface_with_network.py` trains a metasurface and a neural network with one loss (fc735ed).
 - `server.json` describes the MCP server for the MCP registry, where releases list it from the next one on (fc735ed).
 
+### Results change
+
+- Streamed runs with `tile_transfers="async"` could compute wrong fields and gradients, or stop with an error, in every version up to 1.10.0. The first upload into a newly allocated tile buffer did not wait for the kernels that had used this memory before, so either could overwrite the other. It happened at random, more often on a busy GPU: in repeated runs of the G5-01 validation scenes on a shared GH200, a gradient was wrong by up to 8% of its largest value. `tile_transfers="sync"` is the default and was right, but `tune_streamed`, `tune_adjoint_execution`, `PeriodicLayerResponse.auto` and `run_periodic_design` can choose `"async"`. Earlier result files stay readable. Run gradients from asynchronous tiles again (6549dc6).
+
 ## 1.10.0 (2026-12-24)
 
 ### Added

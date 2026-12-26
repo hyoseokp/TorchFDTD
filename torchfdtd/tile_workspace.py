@@ -104,6 +104,9 @@ class TileWorkspace:
             del value
             value = torch.empty(count, dtype=dtype, device=self.device)
             self.buffers[name] = value
+            # The pool may hand out a block whose last compute use is still
+            # queued, which orders it for this stream but not for the uploads.
+            if self.asynchronous:self.h2d.wait_stream(torch.cuda.current_stream(self.device))
             self.allocations += 1
         if value.is_cuda:value.record_stream(torch.cuda.current_stream(self.device))
         return value[:count].view(shape)

@@ -25,6 +25,7 @@ Commits that only record validation evidence or documentation ("Record ...",
 - The spectral adjoint skips design records under `torch.no_grad()`, counts saved spectra once against the GPU budget and reuses the forward material codes (910a779).
 - One-way source validation in differentiable runs transfers just the minimum and maximum permittivity of the injection planes from CUDA to the host (b326826).
 - `torchfdtd doctor` reads the driver and CUDA versions from the KMD and CUDA UMD headers of `nvidia-smi` (fe62504).
+- CUDA kernels for staggered planes, mirror faces and Bloch profiles compile in memory when the Windows temporary directory has a non-ASCII path. NVRTC could fail to open the temporary source file on these systems (746657d).
 
 ### Results change
 

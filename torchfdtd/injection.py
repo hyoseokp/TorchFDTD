@@ -6,6 +6,7 @@ impedance guess. All work here occurs before the captured simulation loop.
 from functools import lru_cache
 import math
 import numpy as np
+import torch
 
 from .waveforms import source_time_signal
 from .mesh import local_uniform_step
@@ -46,8 +47,14 @@ def validate_oneway_materials(project, epsilon, ownership):
         sl[axis] = slice(k-1, k+2)
         sl = tuple(sl)
         expected = project.region.background_index**2
-        if not np.allclose(epsilon[sl], expected, rtol=1e-7 if epsilon.dtype == np.float32 else 1e-13, atol=0):
+        samples = epsilon[sl]
+        if torch.is_tensor(samples):
+            # All samples must lie in the same interval. Transfer only its extrema, even for a strided sheet.
+            samples = torch.stack(torch.aminmax(samples.detach())).cpu().numpy()
+        if not np.allclose(samples, expected, rtol=1e-7 if samples.dtype == np.float32 else 1e-13, atol=0):
             raise ValueError(f'{s.name}: the injection neighborhood must match the homogeneous background index.')
+        if ownership is None:                               # explicit epsilon has no geometry ownership map
+            continue
         occupied = set(np.unique(ownership[sl]))
         if any(i in occupied and m.oscillators for i, m in enumerate(project.materials)):
             raise ValueError(f'{s.name}: dispersive materials cannot intersect the injection neighborhood.')

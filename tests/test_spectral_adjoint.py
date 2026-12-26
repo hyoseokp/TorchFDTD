@@ -1,12 +1,13 @@
 """gradient="spectral": derivatives from two runs of the kernels with several steps per launch."""
 import math
+from types import SimpleNamespace
 
 import pytest
 import torch
 
 from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Source,
                        SpectralAdjointOptions)
-from torchfdtd.spectral_adjoint import _pulses
+from torchfdtd.spectral_adjoint import _Spectra, _SpectralPlaneSimulation, _pulses
 
 gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
 SHAPE = 24, 20, 48
@@ -84,7 +85,7 @@ def inside(value, choice):
 
 
 def relative(a, b):
-    return float((a-b).norm()/b.norm())
+    return float(((a-b).norm()/b.norm()).detach())
 
 
 @gpu
@@ -121,6 +122,45 @@ def test_matches_finite_differences_in_double_precision():
         slopes.append(float((up-down)/(2*h)))
     slope = (4*slopes[1]-slopes[0])/3
     assert float((value*change).sum()) == pytest.approx(slope, rel=2e-3)
+
+
+@gpu
+def test_short_adjoint_pulse_does_not_alias_on_a_decayed_slab():
+    """The forward pulse permits stride 16. Even below its Nyquist limit the shorter adjoint pulse does not."""
+    project = scene('oo', 'float64', steps=2000)
+    r, source, plane = project.region, project.sources[0], project.monitors[0]
+    dt = r.time_step
+    f = [.029/dt]
+    source.wavelength = 299792458/(f[0]*1e-6)
+    source.pulse_length = 2*math.sqrt(math.log(2))*180*dt
+    source.pulse_offset = 900*dt
+    plane.size = (*r.size[:2], 0)
+    plane.center = (0, 0, 10.7*r.mesh)
+    choice = options(project)
+    model = DifferentiableSimulation(project, choice)
+    slab = torch.zeros(r.shape, dtype=torch.float64, device='cuda')
+    inside(slab, choice).fill_(1.)
+
+    def loss(epsilon):
+        out = model(epsilon, f)['out']
+        return (out.fields[..., 0]/dt).mean().abs().square(), out.report
+
+    epsilon = 1+slab*.6
+    value, report = loss(epsilon.requires_grad_())
+    grad, = torch.autograd.grad(value, epsilon)
+    assert max(report['forward_residual'], report['last_backward']['residual']) < 1e-5
+    assert report['last_backward']['sample_every'] == report['sample_every'] == 16
+    h = 1e-5
+    up, down = (loss(epsilon.detach()+sign*h*slab)[0] for sign in (1, -1))
+    assert float((grad*slab).sum()) == pytest.approx(float((up-down)/(2*h)), rel=2e-3)
+
+
+@gpu
+def test_zero_drive_has_zero_fields_and_gradient():
+    project = scene(steps=100)
+    project.sources[0].pulse_offset = 1e-12
+    _, value, planes = gradient(project, medium(project), options(project), frequencies(project))
+    assert not value.any() and not planes['out'].fields.any()
 
 
 @gpu
@@ -164,6 +204,34 @@ def test_memory_estimate_covers_the_peak():
 
 
 @gpu
+def test_spectral_memory_under_no_grad_and_backward(monkeypatch):
+    project = scene(steps=1000)
+    leaf, f = medium(project).requires_grad_(), frequencies(project)
+    model = DifferentiableSimulation(project, options(project))
+    out = model(leaf, f)['out']
+    peak, saved = (out.report[key] for key in ('gpu_reservation_bytes', 'design_spectra_bytes'))
+    with torch.no_grad():
+        plain = model(leaf, f)['out']
+    assert not plain.fields.requires_grad and 'forward_residual' not in plain.report
+    assert plain.report['design_spectra_bytes'] == 0 and plain.report['gpu_reservation_bytes'] < peak-saved
+    torch.testing.assert_close(plain.fields, out.fields, atol=0, rtol=1e-5)
+    # The free memory reported at backward excludes the saved forward spectra.
+    monkeypatch.setattr('torchfdtd.cuda_memory.cuda_budget_limit', lambda device, required, budget: peak-saved)
+    grad, = torch.autograd.grad(loss_of({'out': out}, project.region.time_step), leaf)
+    assert torch.isfinite(grad).all() and grad.any()
+
+
+@gpu
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), -float('inf'), .9])
+def test_refuses_bad_permittivity(value):
+    project = scene()
+    epsilon = medium(project)
+    epsilon[7, 11, 23, 1] = value
+    with pytest.raises(ValueError, match='finite epsilon'):
+        DifferentiableSimulation(project, options(project))(epsilon, frequencies(project))
+
+
+@gpu
 def test_memory_estimate_covers_planes_with_few_points():
     """The driven cells fill the box around the points, however few they are."""
     project = scene('oo', steps=600)
@@ -194,6 +262,8 @@ def test_refuses_what_it_does_not_support():
             DifferentiableSimulation(project, options(project, **more))
     with pytest.raises(ValueError, match='positive integer'):
         SpectralAdjointOptions(sample_every=0)
+    with pytest.raises(ValueError, match='sample_every'):
+        DifferentiableSimulation(project, options(project, sample_every=project.region.steps+1))
     for change in (dict(material_sampling='cell'), dict(mesh_type='graded'), dict(backend='cpu')):
         other = project.model_copy(deep=True)
         for name, value in change.items():
@@ -212,12 +282,55 @@ def test_refuses_what_it_does_not_support():
         model(torch.ones(project.region.shape), [5e14], fixed_epsilon=torch.ones(project.region.shape))
 
 
-def test_pulses_have_the_wanted_transform():
+def test_frequency_precision_and_design_nyquist():
+    project = scene('oo', 'float64')
+    model = _SpectralPlaneSimulation(project, options(project, sample_every=4))
+    f = frequencies(project)
+    assert torch.equal(model._theta(f), model._theta(torch.tensor(f, dtype=torch.float64)))
+    with pytest.raises(ValueError, match='real'):
+        model._theta([f[0]+1j])
+    with pytest.raises(ValueError, match='Nyquist.*sample_every'):
+        model._theta([.13/project.region.time_step])
+
+
+@pytest.mark.parametrize('first,end', [(2, 7), (15, 19), (0, 16), (16, 64), (2, 64), (0, 63), (7, 61)])
+def test_design_samples_across_strip_boundaries(first, end):
+    # The CUDA field layout is [strip, x, component, y, z within strip].
+    banks = torch.arange(2*4*7*3*5*16, dtype=torch.float64).view(2, 4, 7, 3, 5, 16)
+    kernel = SimpleNamespace(strip=16, view=lambda name, bank: banks[bank],
+                             _zeros=lambda *shape: banks.new_zeros(shape))
+    design = _Spectra(kernel, ((1, 5), (2, 5), (first, end)), torch.tensor([.3]), 4)
+    for i, kernel.parity in enumerate((1, 0, 1)):
+        design.sample((i+1)*4)
+        expected = torch.cat(list(banks[kernel.parity]), dim=-1)[1:5, :, 2:5, first:end]
+        assert torch.equal(design.buffer[i], expected)
+
+
+def test_explicit_stride_warns_for_a_broad_forward_drive():
+    project = scene('oo', 'float64', steps=2000)
+    manual = _SpectralPlaneSimulation(project, options(project, sample_every=16))
+    theta = manual._theta([.029/project.region.time_step])
+    impulse = torch.zeros(2000)
+    impulse[0] = 1
+    with pytest.warns(UserWarning, match='alias the forward drive'):
+        assert manual._sampling([impulse], theta, len(impulse), 2) == 16
+
+
+@pytest.mark.parametrize('every', [1, 5, 16])
+def test_pulses_have_the_wanted_transform_and_zero_aliases(every):
     theta = 2*math.pi*torch.tensor([.0171, .0203, .0225], dtype=torch.float64)
-    basis, matrix = _pulses(theta, 1200, None)
+    basis, stride = _pulses(theta, 1200, None, every)
+    assert stride == every
     wanted = torch.tensor([.3-1j, 2+.5j, -.7j], dtype=torch.complex128)
-    series = (matrix @ torch.cat([wanted.real, wanted.imag])) @ basis
-    z = torch.exp(1j*theta[:, None]*(torch.arange(len(series))+1))
-    assert torch.allclose((z*series).sum(dim=1), wanted, rtol=0, atol=1e-10)
+    series = torch.cat([wanted.real, wanted.imag]) @ basis
+    for j in range(every):
+        z = torch.exp(1j*(theta[:, None]+2*math.pi*j/every)*(torch.arange(len(series))+1))
+        torch.testing.assert_close((z*series).sum(dim=1), wanted if j == 0 else torch.zeros_like(wanted), rtol=0, atol=1e-10)
+
+
+def test_short_pulse_reduces_the_stride_or_refuses_unresolved_frequencies():
+    theta = 2*math.pi*torch.tensor([.0171, .0203, .0225], dtype=torch.float64)
+    _, stride = _pulses(theta[:1], 1200, 16, 16)
+    assert 1 <= stride < 16
     with pytest.raises(ValueError, match='too close'):
         _pulses(theta*torch.tensor([1, 1, .9001]), 400, None)

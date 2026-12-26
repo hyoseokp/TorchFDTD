@@ -34,8 +34,17 @@ Use the others for resonators, for structures with modes at a cutoff inside the 
 
 The forward run records the transforms of E in the design cells. The backward run drives the cells of the planes with pulses
 whose spectra at the requested frequencies are the derivatives of the loss, and the gradient is the product of both transforms.
-The discrete Yee update with its CPML is reciprocal, so this product is the exact discrete derivative once the fields of both
-runs have decayed.
+For decayed fields sampled at every step, reciprocity of the discrete Yee update with its CPML gives the discrete derivative.
+
+Sampling the design cells every `d` steps can fold other frequencies into the gradient even when both fields have decayed.
+The output planes always sample every step. The automatic stride for the forward run uses the source spectrum down to
+1e-5 of its weakest requested amplitude. If the structure amplifies a weak frequency, check the gradient with `sample_every=1`.
+
+The backward pulse can have a much wider spectrum than the forward source. For a requested transform `B` at frequency
+`f`, the solver sets the contribution from each of the `d` groups of steps with the same remainder modulo `d` to `B/d`.
+At `f + j/(d*dt)` the contributions have equally spaced phases and sum to zero for `j = 1, ..., d-1`. This cancels the
+aliases of the drive. The solver shortens the automatic stride if a group cannot resolve the requested frequencies.
+The two strides are in `report["sample_every"]` and `report["last_backward"]["sample_every"]`.
 
 In the tests with decayed fields the gradient agrees with the checkpointed adjoint to better than 0.2%, and in FP64 with finite
 differences to 0.2%. Runs that end earlier have a larger error. On a periodic metalens tile of 20 nm cells with nine wavelengths from 420
@@ -52,11 +61,15 @@ samples over its peak. Above 20% a warning is issued. More steps reduce the erro
 - `adjoint_steps`: steps of the backward run, by default those of the project, rounded up to a multiple of the sampling stride.
 - `source_steps`: length of the pulses of the backward run, at most its steps. By default the shortest that separates the frequencies well.
   Frequencies that are too close to each other for the length of the run are refused.
-- `sample_every`: steps between two samples of the design cells. By default chosen from the spectrum of the sources, at most 16.
+- `sample_every` sets one stride for both runs. The automatic choice takes at most 16 steps between samples.
+  An explicit stride must fit the forward run and keep all frequencies below `1/(2*sample_every*dt)`.
+  The solver warns if the forward drive could still alias and refuses a stride that the backward pulse cannot resolve.
 - `gpu_budget_bytes`: limit of the estimated memory, besides 80% of the free GPU memory. `report["gpu_reservation_bytes"]`
   holds the estimate.
 
 The spectra of the design cells take 24 bytes × cells × frequencies in FP32 and twice that in FP64.
+The backward pass reuses these spectra and counts them once against the total budget. Calls under
+`torch.no_grad()` or with a fixed permittivity skip the design samples and spectra.
 
 ## Supported runs
 
@@ -67,6 +80,8 @@ symmetric and Bloch faces, dispersive and tensor materials, point observations a
 not apply: pass the whole permittivity and choose the design box.
 
 ## Speed
+
+These timings and errors are from the original 1.11.0 sampling rule. Choosing a shorter stride can increase the time and change the error.
 
 One gradient of a periodic metalens tile on a GH200, FP32, nine wavelengths, forward and backward together. Both take a time
 proportional to the steps, and the memory of the spectral adjoint does not depend on them.

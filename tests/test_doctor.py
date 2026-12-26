@@ -19,6 +19,17 @@ def _no_probe():
     raise AssertionError('the fused kernel probe must not run without a CUDA device')
 
 
+@pytest.mark.parametrize('header, expected', [
+    ('NVIDIA-SMI 580.00    Driver Version: 580.00    CUDA Version: 13.0', ('580.00', '13.0')),
+    ('NVIDIA-SMI 610.88    KMD Version: 610.88       CUDA UMD Version: 13.3', ('610.88', '13.3')),
+    ('NVIDIA-SMI 610.88    KMD Version: 610.88       CUDA UMD Version: N/A', ('610.88', None)),
+])
+def test_nvidia_smi_headers(monkeypatch, header, expected):
+    completed = doctor.subprocess.CompletedProcess(['nvidia-smi'], 0, stdout=header)
+    monkeypatch.setattr(doctor.subprocess, 'run', lambda *args, **kwargs: completed)
+    assert doctor._nvidia_smi() == expected
+
+
 def test_no_cuda_device_reports_cpu_execution_and_skips_the_kernel_probe(monkeypatch):
     monkeypatch.setattr(torch.cuda, 'is_available', lambda: False)
     monkeypatch.setattr(doctor, '_nvidia_smi', lambda: (None, None))

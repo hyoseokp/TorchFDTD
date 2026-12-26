@@ -10,7 +10,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ..cuda_bootstrap import prepare_cuda_kernels
+from ._kernels import _raw_module
 from . import cuda as cu
 from ._transpose import plane_vjp
 from .strips import GH
@@ -39,7 +39,6 @@ extern "C" __global__ void ghost(int axis, int B, int P, int n, const int* sourc
     }
 }
 """
-_MOD = {}
 
 
 def _ghost_plan(n, theta, dtype):
@@ -50,16 +49,6 @@ def _ghost_plan(n, theta, dtype):
     phase = theta.T[..., None] * theta.new_tensor(turns)
     rotation = torch.stack((phase.cos(), phase.sin()), -1).to(dtype).contiguous()
     return source, rotation
-
-
-def _ghost_kernel(dtype):
-    cp = prepare_cuda_kernels()
-    if dtype not in _MOD:
-        _MOD[dtype] = cp.RawModule(
-            code=_GHOST.replace("REAL", "double" if dtype == torch.float64 else "float"),
-            options=("--std=c++14",),
-        )
-    return _MOD[dtype].get_function("ghost")
 
 
 class ProfiledCUDA(cu.CudaYee):
@@ -85,7 +74,7 @@ class ProfiledCUDA(cu.CudaYee):
         self.nx = self.ny = self.n + (2 * GH if theta is not None else 0)
         if theta is not None:
             self._ghost_source, self._rot = _ghost_plan(self.n, self.theta, self.dtype)
-            self._ghost = _ghost_kernel(self.dtype)
+            self._ghost = _raw_module(_GHOST, self.dtype).get_function("ghost")
 
     def refresh(self, arrays):
         """Rotate the x ghosts first, then rotate y including the x ghosts at corners."""

@@ -34,6 +34,7 @@ CONDITION = 300                    # of the equations for the pulses at most: ne
 NAME = 'DifferentiableSimulation(gradient="spectral")'
 SAMPLES = 8                        # of the design cells that wait for one matrix product
 RESIDUAL = .2                      # part of the peak field at the end of a run from which on it warns
+ALIAS_LEVEL = 1e-5                 # amplitude relative to the weakest requested component of the drive spectrum
 
 
 @dataclass(frozen=True)
@@ -44,7 +45,7 @@ class SpectralAdjointOptions:
         None for the whole axis. Outside of it the gradient is zero whatever the derivative is. It holds no source and no CPML cell.
     adjoint_steps: time steps of the second run, by default those of the project. Rounded up to whole strides of sample_every.
     source_steps: length of the pulses that drive it, by default as short as the spacing of the frequencies allows.
-    sample_every: steps between two samples of the design cells, by default from the spectrum of the sources.
+    sample_every: steps between samples of the design cells, by default from the source spectrum.
     gpu_budget_bytes: upper bound of the memory estimate, besides 80% of the free GPU memory.
     """
     design_cells: tuple = (None, None, None)
@@ -78,7 +79,6 @@ def _design_box(project, options):
 
 
 def _validate(project):
-    from .cuda_kernels import resolve_cuda_kernel
     r = project.region
     reject_pmc_faces(r, NAME)
     if (r.dimension != '3d' or r.mesh_type != 'uniform' or r.mesh_steps is not None or r.material_sampling != 'yee'
@@ -98,20 +98,30 @@ class _Spectra:
 
     def __init__(self, kernel, box, theta, every, *, forward=None):
         self.kernel, self.every, self.theta, self.forward = kernel, every, theta, forward
-        self.x, self.y, (first, end) = slice(*box[0]), slice(*box[1]), box[2]
-        size = kernel.strip
-        self.parts = [(a, slice(max(first-a*size, 0), min(end-a*size, size)), slice(max(a*size-first, 0), min(a*size+size, end)-first))
-                      for a in range(first//size, (end-1)//size+1)]
+        x, y, (first, end) = slice(*box[0]), slice(*box[1]), box[2]
         shape = box[0][1]-box[0][0], 3, box[1][1]-box[1][0], end-first
         self.cells, self.shape = math.prod(shape), shape
         self.buffer, self.times, self.peaks = kernel._zeros(SAMPLES, *shape), [], []
         self.total = kernel._zeros(2*len(theta), self.cells) if forward is None else kernel._zeros(self.cells)
+        # Copy all complete z strips in one operation. Only the two ends can need separate copies.
+        size = kernel.strip
+        cuts = sorted({first, min(end, -(-first//size)*size), max(first, end//size*size), end})
+        self.parts = [[], []]
+        for bank, parts in enumerate(self.parts):
+            field = kernel.view('E', bank)[:, x, :, y].movedim(0, -2)
+            for a, b in zip(cuts, cuts[1:]):
+                target = self.buffer[..., a-first:b-first]
+                if a % size or b % size:
+                    source = field[..., a//size, a % size:(b-1) % size+1]
+                else:
+                    source = field[..., a//size:b//size, :]
+                    target = target.unflatten(-1, (-1, size))
+                parts.append((target, source))
 
     def sample(self, step):
         """Take the state after `step` steps."""
-        field, target = self.kernel.view('E'), self.buffer[len(self.times)]
-        for strip, cells, place in self.parts:
-            target[..., place].copy_(field[strip][self.x, :, self.y, cells])
+        for target, source in self.parts[self.kernel.parity]:
+            target[len(self.times)].copy_(source)
         self.times.append(step)
         if len(self.times) == SAMPLES:
             self.flush()
@@ -125,13 +135,13 @@ class _Spectra:
         phase = torch.outer(torch.tensor(self.times, dtype=torch.float64), self.theta)
         if self.forward is None:
             weight = torch.cat([phase.cos(), phase.sin()], dim=1).T*self.every
-            self.total.addmm_(weight.to(samples), samples)
+            self.total.addmm_(weight.to(samples, non_blocking=True), samples)
         else:                                                 # -Re (1-z) z^n E for every sample n of the other field
             z = torch.exp(1j*phase)*(1-torch.exp(1j*self.theta))*-self.every
-            weight = torch.cat([z.real, -z.imag], dim=1).to(samples)
+            weight = torch.cat([z.real, -z.imag], dim=1).to(samples, non_blocking=True)
             for a in range(0, self.cells, 2**22):
                 b = min(a+2**22, self.cells)
-                self.total[a:b] += ((weight @ self.forward[:, a:b])*samples[:, a:b]).sum(dim=0)
+                self.total[a:b] += (weight @ self.forward[:, a:b]).mul_(samples[:, a:b]).sum(dim=0)
         self.times = []
 
     def residual(self):
@@ -140,13 +150,17 @@ class _Spectra:
         return float(peaks[-4:].max()/peaks.max().clamp_min(torch.finfo(peaks.dtype).tiny))
 
 
-def _pulses(theta, steps, length):
-    """(pulses [2K][length], their number of steps, matrix from (Re B, Im B) to the amplitudes of the pulses).
+def _pulses(theta, steps, length, every=1):
+    """Pulses [2K, length] for unit real and imaginary seeds, and their sampling stride.
 
-    The pulses are cos and sin of every frequency under a sin^2 window. The matrix makes the sum of s[n] z^(n+1) over the
-    steps equal to B at all frequencies together."""
+    With stride d the sampled transform at theta also sees the transforms at theta + 2 pi j/d.
+    Make the sum of s[n] z^(n+1) on each residue class of n modulo d equal to B/d. Then the d
+    contributions add to B at theta and cancel at every alias by the sum of the roots of unity.
+    """
     best = None
     for pulse in [length] if length else [steps*eighths//8 for eighths in range(1, 8) if steps*eighths >= 64]:
+        if pulse < 2*len(theta):
+            continue
         at = torch.arange(pulse, dtype=torch.float64)
         phase = torch.outer(theta, at+1)
         window = torch.sin(math.pi*(at+.5)/pulse)**2
@@ -155,13 +169,28 @@ def _pulses(theta, steps, length):
         matrix = waves @ basis.T
         condition = float(torch.linalg.cond(matrix))
         if condition <= CONDITION:
-            best = basis, matrix
+            best = waves, basis, matrix
         if condition <= 4:                                    # longer pulses only shorten the time for the decay
             break
     if best is None:
         raise ValueError(f'The {len(theta)} frequencies are too close to each other for a run of this length. Raise steps or adjoint_steps'
                          f'{", or source_steps" if length else ""}, or use gradient="reverse" or "checkpoint".')
-    return best[0], torch.linalg.inv(best[1])
+    waves, basis, full = best
+    # Each phase needs at least 2K samples and must separate the frequencies on its own.
+    # Stride one is known to fit from the choice of pulse length above.
+    while every > 1:
+        if basis.shape[1]//every >= len(waves):
+            pulses = torch.empty_like(basis)
+            for offset in range(every):
+                part = slice(offset, None, every)
+                matrix = (waves[:, part] @ basis[:, part].T)*every
+                if float(torch.linalg.cond(matrix)) > CONDITION:
+                    break
+                pulses[:, part] = torch.linalg.solve(matrix.T, basis[:, part])
+            else:
+                return pulses, every
+        every //= 2
+    return torch.linalg.solve(full.T, basis), 1
 
 
 class _SpectralPlaneSimulation:
@@ -175,6 +204,8 @@ class _SpectralPlaneSimulation:
         if (self.options.source_steps or 0) > (self.options.adjoint_steps or self.project.region.steps):
             raise ValueError('source_steps must not exceed the steps of the backward run.')
         r = self.project.region
+        if (self.options.sample_every or 1) > r.steps:
+            raise ValueError('sample_every must not exceed the number of forward steps.')
         active = [m for m in self.project.monitors if m.enabled]
         if not active or any(m.kind != 'field' for m in active):
             raise ValueError('gradient="spectral" requires enabled field monitors only.')
@@ -211,9 +242,14 @@ class _SpectralPlaneSimulation:
         return resolve_plan(self.project)
 
     def _theta(self, frequency_hz):
-        f = torch.as_tensor(frequency_hz).detach().reshape(-1).to('cpu', torch.float64)
+        if torch.as_tensor(frequency_hz).is_complex():
+            raise ValueError('Frequencies must be real.')
+        # Give Python sequences the requested precision on the first conversion, as in SpectralObservation.
+        f = torch.as_tensor(frequency_hz, dtype=torch.float64, device='cpu').detach().reshape(-1)
         if not len(f) or not bool(torch.isfinite(f).all()) or bool((f <= 0).any()) or bool((f*self.project.region.time_step >= .5).any()):
             raise ValueError('Frequencies must be nonempty, finite, positive and below temporal Nyquist.')
+        if self.options.sample_every and bool((f*self.project.region.time_step*self.options.sample_every >= .5).any()):
+            raise ValueError('Frequencies must be below the Nyquist limit of the design samples. Reduce sample_every.')
         return 2*math.pi*f*self.project.region.time_step
 
     @staticmethod
@@ -223,13 +259,16 @@ class _SpectralPlaneSimulation:
 
     def reservation(self, frequency_count, *, material_components=3):
         """Estimated peak GPU bytes of a forward or backward call besides the tensors of the caller."""
+        return self._reservation(frequency_count, record=True)
+
+    def _reservation(self, frequency_count, *, record):
         r = self.project.region
         real = 8 if r.precision == 'float64' else 4
         nx, ny, nz = r.shape
         cells = nx*ny*(-(-nz//16)*16)
         layers = [sum(r.pml_layers(a, s)+1 for s in (0, 1) if r.boundaries.pair(a)[s].kind == 'pml') for a in range(3)]
         psi = 16*real*(layers[0]*ny*nz+layers[1]*nx*nz+layers[2]*nx*ny)
-        design = 3*math.prod(end-first for first, end in self.box)
+        design = 3*math.prod(end-first for first, end in self.box) if record else 0
         points = sum(len(plan['weights']) for _, plan, _ in self.planes)
         spectra = 2*frequency_count*design*real
         # Fields in two banks, inverse permittivity with the gains of the kernel or its codes, samples and transforms.
@@ -240,38 +279,47 @@ class _SpectralPlaneSimulation:
         total = max(run+feed, 3*real*cells+seeds)+spectra+points*6*(4*frequency_count*real+8*(8+2*real))+2**27
         return dict(gpu_reservation_bytes=total, design_spectra_bytes=spectra)
 
-    def _admit(self, frequencies, device):
+    def _admit(self, frequencies, device, *, record=True, saved=0):
         from .cuda_memory import cuda_budget_limit
-        needed = self.reservation(frequencies)
-        limit = cuda_budget_limit(device, needed['gpu_reservation_bytes'], self.options.gpu_budget_bytes)
+        needed = self._reservation(frequencies, record=record)
+        # Free memory already excludes the spectra held by autograd. Count them once against the total budget.
+        budget = self.options.gpu_budget_bytes
+        limit = saved+cuda_budget_limit(device, needed['gpu_reservation_bytes']-saved, None if budget is None else budget-saved)
         if needed['gpu_reservation_bytes'] > limit:
             raise ValueError(f'gradient="spectral" needs about {needed["gpu_reservation_bytes"]/2**30:.2f} GiB of GPU memory and '
                              f'{limit/2**30:.2f} GiB are available. {needed["design_spectra_bytes"]/2**30:.2f} GiB of it hold the spectra of the '
                              'design cells: use a smaller design_cells box, fewer frequencies or smaller planes.')
         return needed
 
-    def _sampling(self, sources, theta, steps, launch):
-        """Steps between samples, whole launches where possible, such that no field of the source spectrum aliases onto a frequency of the planes."""
-        if self.options.sample_every:
-            return self.options.sample_every
+    def _sampling(self, drives, theta, steps, launch):
+        """Keep the first spectral replica, at 1/stride - max(f dt), above the band of this run's drives."""
+        if self.options.sample_every == 1:
+            return 1
         high = float(theta.max())/(2*math.pi)
         edge = high+8/steps
         size = 8*steps
-        wave = sum(torch.fft.rfft(values.double().cpu(), size).abs()/values.abs().max().double().cpu().clamp_min(1e-300)
-                   for family in 'EH' for _, _, values, _ in sources[family])
-        if torch.is_tensor(wave):
-            at = torch.arange(len(wave), dtype=torch.float64)/size
-            level = 1e-3*wave[(theta/(2*math.pi)*size).round().long()].min()
-            strong = torch.nonzero(wave > level)
-            edge = max(edge, float(at[strong[-1, 0]]))
-        every = max(1, min(16, math.ceil(1/(high+edge))-1))
+        wave = torch.zeros(size//2+1, dtype=torch.float64)
+        for values in drives:
+            values = values.cpu().double()
+            wave += torch.fft.rfft(values, size).abs()/values.abs().max().clamp_min(1e-300)
+        level = ALIAS_LEVEL*wave[(theta/(2*math.pi)*size).round().long()].min()
+        strong = torch.nonzero(wave > level)
+        if len(strong):                                       # a pulse may lie entirely outside the run
+            edge = max(edge, (int(strong[-1, 0])+1)/size)
+        limit = max(1, math.ceil(1/(high+edge))-1)
+        if self.options.sample_every:
+            if self.options.sample_every > limit:
+                warnings.warn(f'sample_every={self.options.sample_every} can alias the forward drive into the spectral gradient. '
+                              f'Use automatic sampling or sample_every <= {limit}.', stacklevel=3)
+            return self.options.sample_every
+        every = min(16, limit)
         return every//launch*launch or every
 
     def _prepare(self, epsilon, *, planes=(), feeds=(), feed_steps=0, most=4, codes=None):
         """(system, YeePass of at most `most` steps, its material codes, PlaneSpectra) on empty fields."""
-        from .cuda_multistep import SMALL, TILES, TINY, PlaneSpectra, Unsupported, YeePass, _best_steps, material_codes
+        from .cuda_multistep import PlaneSpectra, Unsupported, _best_steps, _select_pass, material_codes
         with torch.no_grad():
-            system = _System(self._internal, epsilon.detach(), prepare_kernels=False)
+            system = _System(self._internal, epsilon.detach(), prepare_kernels=False, prepare_permittivity=codes is None)
         grid = system.grid
         grid.region = self._internal.region
         for segments in grid.cpml.values():
@@ -291,20 +339,12 @@ class _SpectralPlaneSimulation:
         for plane in planes:
             plane.grid = grid
         spectra = [PlaneSpectra(planes)] if planes else []
-        cells, kernels, reason = math.prod(system.shape), [], None
-        tiles = TILES if cells < TINY and epsilon.dtype == torch.float32 else TILES[:1]
-        for steps in range(min(most, _best_steps(grid)), 1, -1):
-            for interior in tiles:
-                try:
-                    kernels.append(YeePass(grid, steps, sources=sources, boxes=spectra, feeds=feeds, feed_steps=feed_steps, interior=interior))
-                except Unsupported as exc:
-                    reason = str(exc)
-            if kernels and cells >= SMALL:
-                break
-        if not kernels:
-            raise ValueError(f'gradient="spectral" does not support {reason}.')
-        kernel = min(kernels, key=YeePass.effort)
-        if codes is None:
+        counts = range(min(most, _best_steps(grid)), 1, -1)
+        try:
+            kernel = _select_pass(grid, counts, sources=sources, boxes=spectra, feeds=feeds, feed_steps=feed_steps)
+        except Unsupported as exc:
+            raise ValueError(f'gradient="spectral" does not support {exc}.') from None
+        if planes:                                           # the forward run already tried coding the same medium
             codes = material_codes(grid.inverse_permittivity)
         return system, kernel, codes, spectra
 
@@ -343,10 +383,14 @@ class _SpectralPlaneSimulation:
         for plane in planes:
             plane.maps = None
         self._tune(kernel, 'forward')
-        every = report['sample_every'] = self._sampling(system.sources, theta, r.steps, kernel.T)
-        design = _Spectra(kernel, self.box, theta, every) if record else None
-        for step in range(0, r.steps, every if record else r.steps):
-            count = min(every if record else r.steps, r.steps-step)
+        every = r.steps
+        if record:
+            drives = (values for family in 'EH' for _, _, values, _ in system.sources[family])
+            every = self._sampling(drives, theta, r.steps, kernel.T)
+            design = _Spectra(kernel, self.box, theta, every)
+        report['sample_every'] = every if record else None
+        for step in range(0, r.steps, every):
+            count = min(every, r.steps-step)
             for part in range(0, count, run.width):
                 run.advance(min(run.width, count-part))
             if record and count == every:
@@ -402,14 +446,15 @@ class _SpectralPlaneSimulation:
             return result
         if not math.isfinite(scale):
             raise RuntimeError('The derivative of the loss is nonfinite.')
-        every, steps = report['sample_every'], options.adjoint_steps or self.project.region.steps
-        basis, matrix = _pulses(theta, steps, options.source_steps)
-        steps = every*math.ceil(steps/every)                  # whole strides, which take in the end of the pulse
-        amplitudes = matrix.to(values) @ values
-        del values
+        steps = options.adjoint_steps or self.project.region.steps
+        basis, every = _pulses(theta, steps, options.source_steps, report['sample_every'])
+        if options.sample_every and every != options.sample_every:
+            raise ValueError(f'The adjoint pulse cannot separate the frequencies at sample_every={options.sample_every}. '
+                             f'Use sample_every={every}, raise source_steps or use automatic sampling.')
         pulse = basis.shape[1]
+        steps = every*math.ceil(steps/every)                  # whole strides, which take in the end of the pulse
         rows = self._rows(every)
-        basis = torch.nn.functional.pad(basis, (0, -pulse % rows)).to(amplitudes)
+        basis = torch.nn.functional.pad(basis, (0, -pulse % rows)).to(values)
         system, kernel, codes, _ = self._prepare(epsilon, feeds=feeds, feed_steps=rows, most=report['steps_per_launch'], codes=codes)
         system.grid.E = system.grid.H = None
         kernel.allocate(codes=codes)
@@ -419,7 +464,7 @@ class _SpectralPlaneSimulation:
         for step in range(0, steps, every):
             driven = step < basis.shape[1]
             if driven and step % rows == 0:
-                torch.matmul(basis[:, step:step+rows].T, amplitudes, out=kernel.feed)
+                torch.matmul(basis[:, step:step+rows].T, values, out=kernel.feed)
             for part in range(0, every, kernel.T):
                 kernel.launch(min(kernel.T, every-part), step % rows+part if driven else -1)
             design.sample(step+every)
@@ -431,7 +476,7 @@ class _SpectralPlaneSimulation:
         if not bool(torch.isfinite(target).all()):
             raise RuntimeError('The material gradient is nonfinite.')
         torch.cuda.synchronize(epsilon.device)
-        report['last_backward'] = dict(seconds=time.perf_counter()-started, residual=residual, source_steps=pulse,
+        report['last_backward'] = dict(seconds=time.perf_counter()-started, residual=residual, source_steps=pulse, sample_every=every,
                                        adjoint_steps=steps, steps_per_launch=kernel.T)
         for name, value in (('forward', report['forward_residual']), ('adjoint', residual)):
             if value > RESIDUAL:
@@ -450,13 +495,16 @@ class _SpectralPlaneSimulation:
         if (not isinstance(epsilon, torch.Tensor) or epsilon.dtype != dtype or not epsilon.is_cuda
                 or tuple(epsilon.shape) not in (tuple(r.shape), (*r.shape, 3))):
             raise ValueError('epsilon must be a CUDA tensor of the project precision with the grid shape, optionally with three Yee components.')
-        if not bool((torch.isfinite(epsilon) & (epsilon >= 1)).all()):
+        low, high = epsilon.detach().aminmax()
+        if not bool((low >= 1) & torch.isfinite(high)):
             raise ValueError('The CFL contract requires finite epsilon >= 1.')
         from .cuda_bootstrap import prepare_cuda_kernels
         prepare_cuda_kernels()
         theta = self._theta(frequency_hz)
+        if not torch.is_grad_enabled():                      # ctx.needs_input_grad follows the tensor even under no_grad()
+            epsilon = epsilon.detach()
         report = dict(experimental=True, adjoint='reciprocal run with spectra of the design cells', higher_order=False,
-                      design_cells=self.box, steps=r.steps, **self._admit(len(theta), epsilon.device))
+                      design_cells=self.box, steps=r.steps, **self._admit(len(theta), epsilon.device, record=epsilon.requires_grad))
         fields = _Spectral.apply(epsilon, self, theta, report)
         frequency = torch.as_tensor(frequency_hz, device=epsilon.device, dtype=dtype).detach().reshape(-1).clone()
         output, start = {}, 0
@@ -485,5 +533,5 @@ class _Spectral(torch.autograd.Function):
         if torch.is_grad_enabled():
             raise RuntimeError('gradient="spectral" supports first derivatives only.')
         epsilon, spectra = ctx.saved_tensors
-        ctx.model._admit(len(ctx.theta), epsilon.device)
+        ctx.model._admit(len(ctx.theta), epsilon.device, saved=spectra.numel()*spectra.element_size())
         return ctx.model._backward(epsilon, spectra, ctx.codes, ctx.theta, gradient, ctx.report), None, None, None

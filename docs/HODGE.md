@@ -214,6 +214,11 @@ corresponding incident-only calculation. The sign is exp(+iωt), starting at
 t = dt. Use `engine="cuda"` with FP32 or FP64 CUDA tensors and CuPy for the
 fused path. `engine="torch"` works on CPU and CUDA. Engine selection is explicit.
 
+On Windows, if the temporary directory has a non-ASCII path, the CUDA plane kernels
+compile in memory. The first run in each process can take longer. Later calls reuse
+the compiled modules on the same device. No change to the temporary directory or
+the CuPy cache settings is needed.
+
 A `HodgeGrid` and `wave` select staggered plane observations for all
 three operators. Yee sets both polynomial corrections to zero on the
 same grid. Alternatively pass `CUDAOptions()` to

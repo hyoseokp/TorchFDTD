@@ -207,10 +207,9 @@ def _resident_reservation(project, options, device, spectral=None, *, pole_count
     # is an engineering reserve, not a proof of a platform-independent peak.
     headroom=8*1024**2+(subtotal+19)//20 if workspace_model=='fused_cuda_allocations' else 0
     required=subtotal+headroom
-    # The resident one-way validator currently copies epsilon to CPU. Reserve
-    # the diagonal worst case plus its three-plane NumPy comparison temporaries.
+    # One-way validation compares two extrema on the host, one source at a time.
     oneway=any(s.enabled and s.injection=='oneway' for s in project.sources)
-    source_validation=(3*n+18*max(region.shape[0]*region.shape[1],region.shape[0]*region.shape[2],region.shape[1]*region.shape[2]))*real_item if oneway and device.type=='cuda' else 0
+    source_validation=4096 if oneway and device.type=='cuda' else 0
     host_required=host_checkpoint+(required if device.type=='cpu' else 0)+source_validation+observer_preparation
     if options.resident_budget_bytes is not None:
         active=host_required if device.type=='cpu' else required

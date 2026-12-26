@@ -200,6 +200,22 @@ def test_runs_agree_with_the_torch_kernels(steps, project):
 
 
 @gpu
+def test_fp64_bloch_planes_fit_a_smaller_tile(cuda_backend):  # noqa: F811
+    """Exercise both choices independently of the shared memory of the test GPU."""
+    from torchfdtd.field_monitors import FrequencyPlane
+    cuda_backend('float64')
+    project = whole(planes(bloch_scene(walls='pbb', normal='x')), 'x', time_downsample=3)
+    grid = YeeGrid(project.region)
+    monitors = [FrequencyPlane(grid, m) for m in project.monitors if m.kind == 'field']
+    boxes = [cuda_multistep.PlaneSpectra([m for m in monitors if m.monitor.time_downsample == every]) for every in (1, 3)]
+    for kib, interior in ((99, TILES[1]), (227, TILES[0])):
+        kernel = cuda_multistep._select_pass(grid, (2,), boxes=boxes, shared=kib*1024)
+        assert kernel.sizes['interior'] == interior and kernel.shared <= kib*1024
+    with pytest.raises(cuda_multistep.Unsupported, match='shared memory'):
+        YeePass(grid, 2, boxes=boxes, shared=99*1024, interior=TILES[0])
+
+
+@gpu
 def test_monitors_only_and_a_saved_state(tmp_path):
     pytest.importorskip('cupy')
     project = whole(bloch_scene(steps=404), 'z', time_downsample=2)

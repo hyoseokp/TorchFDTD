@@ -2,6 +2,7 @@
 """Optional mirror faces for a symmetry-reduced domain, compiled only on first use."""
 
 import torch
+from ._kernels import _raw_module
 
 
 def mirror_halo(cy, arrays, axis, kinds, ghost=2):
@@ -37,8 +38,7 @@ def mirror_halo(cy, arrays, axis, kinds, ghost=2):
                 "Mirror fields must match the solver staggering, dtype and device and be detached"
             )
     if "mfill" not in cy.k:
-        real = "double" if cy.dtype == torch.float64 else "float"
-        cy.k["mfill"] = cy.cp.RawKernel(_SRC.replace("REAL", real), "mfill", options=("--std=c++14",))
+        cy.k["mfill"] = _raw_module(_SRC, cy.dtype).get_function("mfill")
     cy._launch_ext(
         "mfill", (other, 2 * ghost + 3, b * p * 3), b, p, cy.nx, cy.ny, ghost, cells, axis, *kinds, *arrays
     )

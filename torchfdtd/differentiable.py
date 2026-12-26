@@ -187,7 +187,7 @@ class _System(FaceCurl):
         self.sources={'E':[],'H':[]}
         self.face_sources={'E':[],'H':[]}
         if any(s.enabled and s.injection=='oneway' for s in project.sources):
-            validate_oneway_materials(project,epsilon.detach().cpu().numpy(),np.broadcast_to(np.array(-1,dtype=np.int32),r.shape))
+            validate_oneway_materials(project,epsilon,None)
         for source,items in terms:
             for component,loc,waveform,profile in items:
                 family=component[0];comp='xyz'.index(component[1].lower())

@@ -15,6 +15,30 @@ from torchfdtd.hodge._transpose import _Adjoint
 from torchfdtd.hodge.cuda import CudaYee, _TiledFields, _StagedFields, _field_layout
 
 
+@pytest.mark.parametrize("platform, path, memory", [
+    ("win32", "C:/test/temp", False),
+    ("win32", "C:/test/실험/temp", True),
+    ("linux", "/tmp/실험", False),
+])
+def test_nvrtc_path_selection(monkeypatch, platform, path, memory):
+    from torchfdtd.hodge import _kernels
+    monkeypatch.setattr(_kernels, "sys", SimpleNamespace(platform=platform))
+    monkeypatch.setattr(_kernels, "tempfile", SimpleNamespace(gettempdir=lambda: path))
+    monkeypatch.setattr(torch.cuda, "current_device", lambda: 2)
+    monkeypatch.setattr(_kernels, "_compile_module", lambda source, dtype, options, device, mode: (device, mode))
+    assert _kernels._module(torch.float64) == (2, memory)
+
+
+@pytest.mark.cuda
+def test_hodge_compiles_in_memory_with_non_ascii_windows_temp(monkeypatch):
+    if not torch.cuda.is_available():
+        pytest.skip("CUDA required")
+    from torchfdtd.hodge import _kernels
+    monkeypatch.setattr(_kernels, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(_kernels, "tempfile", SimpleNamespace(gettempdir=lambda: "C:/test/실험/temp"))
+    test_tile_edges_and_batch_tail((2, 3, 10), "default", torch.float64)
+
+
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("cpml", [False, True])
 @pytest.mark.parametrize("nonlocal_fit", [False, True])

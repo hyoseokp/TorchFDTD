@@ -119,6 +119,11 @@ jobs:
         working-directory: ${{ runner.temp }}
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          # The index that pip reads lists a new version some minutes after the JSON API above.
+          for attempt in $(seq 20); do
+            python -m pip download --quiet --no-cache-dir --no-deps --dest index-probe "torchfdtd==$RELEASE_VERSION" && break
+            sleep 15
+          done
           python -m pip install --no-cache-dir "torchfdtd==$RELEASE_VERSION"
           python -m pip check
           torchfdtd --help

@@ -332,8 +332,7 @@ def run_part(part, spec, timing):
         mp.all_wait()
         setup = time.perf_counter() - t0
         t1 = time.perf_counter()
-        for _ in range(spec['steps']):
-            sim.fields.step()
+        sim.run(until=(spec['steps'] - .5) * sim.fields.dt)
         mp.all_wait()
         stepping = time.perf_counter() - t1
         full = time.perf_counter() - t0

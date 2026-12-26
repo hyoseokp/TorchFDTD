@@ -91,3 +91,19 @@ def test_flux_ratio_refuses_runs_with_different_sources(results):
         tools.flux_ratio(s['output'], 'transmission', a['output'], 'transmission')
     with pytest.raises(ValueError, match='saved TorchFDTD result'):
         tools.flux_ratio(str(results / 'missing.npz'), 'transmission', a['output'], 'transmission')
+
+
+def test_a_client_sees_why_a_tool_failed():
+    pytest.importorskip('mcp')
+    try:
+        from mcp.server.mcpserver.exceptions import ToolError, UnexpectedToolError
+    except ImportError:
+        from mcp.server.fastmcp.exceptions import ToolError
+        UnexpectedToolError = ()
+    server = tools.build_server()
+    for name, arguments, reason in (('example_project', dict(name='ring'), 'waveguide'),
+                                    ('validate_project', dict(project='missing.json'), 'not a saved project'),
+                                    ('validate_project', dict(project=dict(region=dict(mesh=-1))), 'mesh')):
+        with pytest.raises(ToolError, match=reason) as caught:
+            asyncio.run(server.call_tool(name, arguments))
+        assert not isinstance(caught.value, UnexpectedToolError)

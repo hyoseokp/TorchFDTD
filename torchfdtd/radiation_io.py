@@ -12,6 +12,7 @@ import torch
 
 from .adjoint_planes import COMPONENTS, DifferentiablePlaneResult
 from .models import Project
+from .radiation import FLUX_UNITS_2D, FLUX_UNITS_3D
 
 
 def native_radiation_plane(record, *, frequency_index=None, max_samples=2_000_000):
@@ -19,8 +20,8 @@ def native_radiation_plane(record, *, frequency_index=None, max_samples=2_000_00
     names=tuple(record.get('components',()))
     if len(names)!=6 or set(names)!=set(COMPONENTS):
         raise ValueError('Radiation needs stored Ex, Ey, Ez, Hx, Hy and Hz. Enable all six field outputs and rerun; flux alone is insufficient.')
-    if record.get('flux_units')!='reduced E*H * s^2 * m^2':
-        raise ValueError('Radiation requires a 3D plane with area weights, not a 2D invariant-length result.')
+    if record.get('flux_units') not in (FLUX_UNITS_3D,FLUX_UNITS_2D):
+        raise ValueError('Radiation requires a frequency plane with area weights, or with length weights from a 2D run.')
     settings=record.get('settings',{})
     if settings.get('spectrum',{}).get('apodization')!='none' or settings.get('time_downsample',1)!=1:
         raise ValueError('Use unapodized frequency monitors with time downsample 1 and rerun.')
@@ -43,7 +44,7 @@ def native_radiation_plane(record, *, frequency_index=None, max_samples=2_000_00
     return DifferentiablePlaneResult(value,torch.as_tensor(frequency,dtype=real),
         torch.as_tensor(record['points_um'],dtype=real),torch.as_tensor(record['weights'],dtype=real),
         tuple(record['shape']),record['normal_axis'],signature,
-        dict(source='native stored frequency plane',autograd=False),components=COMPONENTS)
+        dict(source='native stored frequency plane',autograd=False),components=COMPONENTS,flux_units=record['flux_units'])
 
 
 def load_native_radiation_plane(path, monitor_id, *, frequency_index=None, max_bytes=256*1024**2):

@@ -77,9 +77,14 @@ def test_mcp_tools_take_a_layout_to_s_parameters(tmp_path, monkeypatch):
     from test_gds import write
     monkeypatch.setenv('TORCHFDTD_RESULTS', str(tmp_path))
     library = gdstk.Library()
-    library.new_cell('guide').add(gdstk.rectangle((0, 9.675), (10, 10.325), layer=1), gdstk.rectangle((0, 0), (1, 1), layer=9))
+    library.new_cell('guide').add(gdstk.rectangle((0, 9.675), (10, 10.325), layer=1), gdstk.rectangle((0, 0), (1, 1), layer=9),
+                                 gdstk.Label('o1', (1, 10), layer=10))
     layout = write(tmp_path, library)
-    assert tools.inspect_gds(str(layout))['cells'] == [dict(name='guide', geometry_pairs=[[1, 0], [9, 0]], text_pairs=[])]
+    cell, = tools.inspect_gds(str(layout))['cells']
+    assert (cell['name'], cell['geometry_pairs'], cell['text_pairs'], cell['references']) == ('guide', [[1, 0], [9, 0]], [[10, 0]], [])
+    guide = cell['bounds_um'][0]
+    np.testing.assert_allclose([guide['min'], guide['max']], [[0, 9.675], [10, 10.325]], atol=1e-9)
+    assert cell['label_count'] == 1 and cell['labels'][0]['text'] == 'o1' and cell['labels'][0]['position_um'] == pytest.approx([1, 10])
     arguments = dict(layers=[dict(layer=1, datatype=0, z_min=-.5, z_max=.5, material='core')], center_um=(5, 10), name='a guide',
                      materials=[dict(name='core', index=2)], region=slab_guide().region.model_dump(mode='json'))
     with pytest.raises(ValueError, match='Unmapped'):
@@ -93,10 +98,21 @@ def test_mcp_tools_take_a_layout_to_s_parameters(tmp_path, monkeypatch):
     out = tools.device_s_parameters(made['project'], PORTS, [1.55], aperture_um=WINDOW, name='s')
     assert out['power'][0][1][0] == pytest.approx(1, abs=2e-3)
     saved = np.load(out['output'])
-    assert saved['s'].shape == (1, 2, 2) and list(saved['port']) == ['o1', 'o2']
+    assert saved['s'].shape == (1, 2, 2) and list(saved['port']) == ['o1', 'o2'] and list(saved['port_name']) == ['o1', 'o2']
+    np.testing.assert_allclose(np.array(out['s']) @ [1, 1j], saved['s'], atol=1e-7)
+    assert out['mesh_um'] == saved['mesh_um'].tolist() and saved['neff'].shape == (1, 2)
     tapered = {**arguments, 'layers': [{**arguments['layers'][0], 'z_min': -.2, 'z_max': .2, 'sidewall_angle_deg': 10}]}
     assert tools.project_from_gds(str(layout), 'guide', unmapped='report', **tapered)['structures'] > 1
     with pytest.raises(ValueError, match='not a GDS file'):
         tools.inspect_gds(made['project'])
     with pytest.raises(ValueError, match='not a saved project'):
         tools.validate_project(str(layout))
+
+
+def test_a_port_too_close_to_the_pml_names_itself_and_the_room_it_needs():
+    project = slab_guide()
+    low, _ = project.region.interior_bounds(0)
+    step = project.region.axis_steps[0]
+    near = [dict(PORTS[0], center_um=(low+5*step, 0, 0)), PORTS[1]]
+    with pytest.raises(ValueError, match='Port o1 launches .* two more cells before the PML'):
+        device_s_parameters(project, near, aperture_um=WINDOW)

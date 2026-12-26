@@ -205,7 +205,8 @@ def device_s_parameters(project: dict | str, ports: list[dict], wavelengths_um: 
     Keep every port at least 6 cells inside the PML along its guide: the mode is launched 4 cells outside the port.
     aperture_um is the (in-plane, z) window of a port and must hold its mode. power[f][i][j] is |S|^2 from channel j to
     channel i, phase_rad the phase, exp(+i beta L) for a straight guide, and s the complex value as [real, imaginary].
-    Reflection is measured against a matched straight guide, so a straight guide gives exactly 0. The cost is two field
+    neff is that of the launched mode with the grid's dispersion, so it differs from waveguide_modes on a coarse mesh.
+    Port centres move to the nearest grid lines; ports returns where they are. Reflection is measured against a matched straight guide, so a straight guide gives exactly 0. The cost is two field
     simulations per channel and wavelength: seconds to minutes on a GPU, often 10 minutes or more on a CPU, without
     progress messages. Start with one wavelength. The result depends on the mesh, the phase most of all: repeat on a
     finer mesh, and scale pml_cells with it to keep the PML as thick. The sources and monitors of the project are not used. A resonator needs region.steps

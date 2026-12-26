@@ -4,7 +4,7 @@ Bars of index 2, 0.8 um wide and 0.6 um high, repeat every 2 um along x in air. 
 +y with E along the bars. An air run with the same planes gives the incident power, so the values are efficiencies.
 
 For inverse design, pass the planes of DifferentiableSimulation(project, options, observation='plane') to the same
-diffraction_efficiency call: it keeps the gradient (docs/RADIATION.md).
+diffraction_efficiency call: it keeps the gradient (docs/RADIATION.md). Gradients need interface_method='staircase'.
 """
 import argparse
 import json
@@ -23,6 +23,7 @@ def make_project(mesh=.04, path_um=300., backend='auto'):
     # Each plane spans one full period in the air between the bar and the PML.
     planes = [FieldMonitor(id=name, name=name, normal='y', center=(0, y, 0), size=(PERIOD, 0, 1), record_fields=FIELDS,
                            spectrum=spectrum) for name, y in (('reflected', -.88), ('transmitted', .88))]
+    # At most 50 PML cells: below a mesh of 16 nm the layer gets thinner than 0.8 um.
     project = Project(
         name='Grating orders',
         region=Region(size=(PERIOD, 5.2, 1), mesh=mesh, pml_cells=min(50, round(.8/mesh)), backend=backend,

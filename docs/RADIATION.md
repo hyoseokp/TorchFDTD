@@ -81,7 +81,8 @@ efficiency = diffraction_efficiency(transmitted_plane, reference_plane, [-1, 0, 
 ```
 
 [examples/grating_orders.py](../examples/grating_orders.py) computes all orders of a dielectric grating this way. With
-planes from `DifferentiableSimulation(..., observation="plane")` the same call carries the gradient.
+planes from `DifferentiableSimulation(..., observation="plane")` the same call carries the gradient. That simulation needs `interface_method="staircase"`, while the example uses
+subpixel interfaces.
 
 ## Closed-surface vector far field
 

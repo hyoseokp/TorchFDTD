@@ -28,9 +28,10 @@ SCENES = {
     'unit-cell-every8': ((512, 192, 192), 'yz', 8, 2, 6000, 1000, (32,)),
     'lorentz-256': ((256, 256, 256), '', 8, 0, 1500, 1000, (32, 64)),
     'lorentz-256-fused-ade': ((256, 256, 256), '', 8, 0, 1500, 0, (32,)),
-    'bloch': ((512, 192, 192), 'yz', 8, 0, 1500, 600, (32, 64)),
+    'bloch': ((512, 192, 192), 'yz', 8, 0, 6000, 600, (32, 64)),
 }
 PHASE = (0, .3, .2)                # Bloch phase over the cell
+INDEX = 1.45                       # sphere or cylinder in the scenes without dispersion
 
 
 def torchfdtd_speeds(name, bits):
@@ -39,6 +40,8 @@ def torchfdtd_speeds(name, bits):
     shape, periodic, layers, planes, steps, _, _ = SCENES[name]
     throughput.SCENES[name] = (shape, periodic, layers, planes, f'float{bits}', steps)
     project = throughput.scene(name)
+    project.materials.append(Material(name='glass', index=INDEX))
+    project.structures[0].material = 'glass'
     if name.endswith('every8'):
         for monitor in project.monitors:
             if monitor.kind == 'field':
@@ -52,8 +55,8 @@ def torchfdtd_speeds(name, bits):
         for axis in periodic:
             for side in ('min', 'max'):
                 region['boundaries'][f'{axis}_{side}']['kind'] = 'bloch'
-        project.region = type(project.region)(**region | dict(bloch_phase=PHASE, cuda_kernel='torch', cuda_monitor_kernel='torch'))
-    if name.startswith('lorentz') or name == 'bloch':
+        project.region = type(project.region)(**region | dict(bloch_phase=PHASE))
+    if name.startswith('lorentz'):
         options = dict(fused_ade=name.endswith('fused-ade'))
     else:                          # the fastest number of steps per launch
         options = dict(steps_per_launch={'cpml-64': 3, 'flat-1024': 8, 'flat-4096': 8}.get(name, 4) if bits == 32 else 4 if shape[2] == 1 else 2)
@@ -76,7 +79,7 @@ def meep_speeds(name, backend):
         medium = mp.Medium(epsilon=2.1025, E_susceptibilities=[mp.LorentzianSusceptibility(frequency=1, gamma=.05, sigma=.5)])
         geometry = [mp.Block(mp.Vector3(size[0]/2, mp.inf, mp.inf), material=medium)]
     else:
-        medium = mp.Medium(index=1.45)
+        medium = mp.Medium(index=INDEX)
         geometry = [mp.Cylinder(.8, material=medium) if flat else mp.Sphere(.8, material=medium)]
     k = False if not periodic else mp.Vector3(*(p/(2*math.pi*s) for p, s in zip(PHASE, size))) if name == 'bloch' else mp.Vector3()
     absorbers = [mp.PML(layers*MESH, direction=d) for d, axis, n in zip((mp.X, mp.Y, mp.Z), 'xyz', shape) if axis not in periodic and n > 1]

@@ -540,19 +540,23 @@ class FedSlabs:
             part.grid.inverse_permittivity = None
             tuned(part.kernel, slab, 'adjoint', math.inf)
             part.ghosts = Ghosts(slab, part.kernel)
-            # Only the pass itself takes another argument at every launch. Of the copies there is a graph for each bank.
-            part.graphs, stream = [], torch.cuda.Stream()
-            stream.wait_stream(torch.cuda.current_stream())
-            for bank, work in itertools.product((0, 1), (part.ghosts.unpack, part.ghosts.pack)):
-                part.kernel.parity = bank
-                graph = torch.cuda.CUDAGraph()
-                with torch.cuda.stream(stream):
-                    graph.capture_begin()
-                    work()
-                    graph.capture_end()
-                part.graphs.append(graph)
-            part.kernel.parity = 0
         on_devices(slabs, start)
+        # Only the pass itself takes another argument at every launch. Of the copies there is a graph for each bank.
+        # The captures follow each other: one must not run while another thread uses the device.
+        for slab in slabs:
+            part = slab.part
+            with torch.cuda.device(slab.device):
+                part.graphs, stream = [], torch.cuda.Stream()
+                stream.wait_stream(torch.cuda.current_stream())
+                for bank, work in itertools.product((0, 1), (part.ghosts.unpack, part.ghosts.pack)):
+                    part.kernel.parity = bank
+                    graph = torch.cuda.CUDAGraph()
+                    with torch.cuda.stream(stream):
+                        graph.capture_begin()
+                        work()
+                        graph.capture_end()
+                    part.graphs.append(graph)
+                part.kernel.parity = 0
 
     def launch(self, steps, shift):
         for slab in self.slabs:

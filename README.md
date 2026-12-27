@@ -293,6 +293,18 @@ Meep's development version (1.37.0b0) can run on NVIDIA GPUs. The two solvers on
 
 In double precision TorchFDTD is 3 to 6 times as fast in the scenes without dispersion, and Meep 1.3 times with it. Bloch fields run at this speed from TorchFDTD 1.11.0 on; 1.10.0 reaches 2.1. In a new process TorchFDTD first compiles its kernels, so Meep finishes a single short 2D run sooner. Double precision, whole devices and conditions: [docs/MEEP_GPU_COMPARISON.md](docs/MEEP_GPU_COMPARISON.md).
 
+## Compared with BeamZ on the same GPU
+
+[BeamZ](https://github.com/beamzorg/beamz) 0.7.0 and TorchFDTD 1.11.1 on one GH200 with the same 256 × 256 × 256 box in single precision, in 10⁹ cell updates per second:
+
+| Solver | Speed | TorchFDTD against it |
+|---|---:|---:|
+| TorchFDTD | 116.5 | |
+| BeamZ, native CUDA kernels (built from source) | 19.4 | 6.0× |
+| BeamZ, JAX backend (`pip install beamz`) | 11.0 | 10.6× |
+
+This is a single scene; the point traces of the two solvers differ by 1.3e-4. Conditions and the other schedules of BeamZ: [docs/BEAMZ_GPU_COMPARISON.md](docs/BEAMZ_GPU_COMPARISON.md).
+
 <!-- meep-comparison:start -->
 ## Compared with Meep
 

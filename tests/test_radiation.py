@@ -82,10 +82,12 @@ def test_diffraction_grid_allows_permutations_but_not_a_missing_pair():
     shuffled = replace(p, points_um=p.points_um[order], fields=p.fields[:, order])
     result = diffraction_orders(shuffled, [(1, 0)], **options)
     torch.testing.assert_close(result.forward_power[:, 0], p.flux(), rtol=1e-12, atol=1e-25)
-    # Every coordinate still occurs, but one pair is repeated and another is absent.
-    shuffled.points_um[0] = shuffled.points_um[1]
+    # Preserve the mean and both coordinate histograms while duplicating two pairs.
+    # Otherwise the shifted centre fails the midpoint check before pair uniqueness is tested.
+    points = p.points_um.clone()
+    points[[0, 9]] = points[[1, 8]]
     with pytest.raises(ValueError, match='exactly once'):
-        diffraction_orders(shuffled, [(1, 0)], **options)
+        diffraction_orders(replace(p, points_um=points), [(1, 0)], **options)
 
 
 def test_fp32_efficiency_preserves_sample_and_reference_gradients_at_si_scales():

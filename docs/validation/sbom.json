@@ -1785,8 +1785,8 @@
       "docs/validation/sbom.json",
       "tests/test_provenance_inventory.py"
     ],
-    "files_scanned": 1718,
-    "tracked_files": 1788,
+    "files_scanned": 1719,
+    "tracked_files": 1789,
     "findings": []
   },
   "dependency_check": {

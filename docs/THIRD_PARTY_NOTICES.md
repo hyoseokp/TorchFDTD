@@ -112,7 +112,7 @@ These items have no settled distribution decision yet and stay listed until one 
 
 ## Credential and private-path scan
 
-1718 text files of 1788 tracked paths were scanned for: `credential_token`, `password_literal`, `private_driveless_user_path`, `private_key_block`, `private_linux_home_path`, `private_macos_user_path`, `private_unc_user_path`, `private_windows_user_path`, `ssh_public_key`.
+1719 text files of 1789 tracked paths were scanned for: `credential_token`, `password_literal`, `private_driveless_user_path`, `private_key_block`, `private_linux_home_path`, `private_macos_user_path`, `private_unc_user_path`, `private_windows_user_path`, `ssh_public_key`.
 Excluded because they name the patterns themselves: `scripts/provenance_inventory.py`, `docs/THIRD_PARTY_NOTICES.md`, `docs/validation/sbom.json`, `tests/test_provenance_inventory.py`.
 
 No finding in the tracked tree.

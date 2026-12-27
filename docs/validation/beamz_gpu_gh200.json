@@ -1,0 +1,188 @@
+{
+ "schema": "torchfdtd-beamz-gpu-v1",
+ "date": "2026-12-27",
+ "gpu": "NVIDIA GH200 120GB",
+ "note": "One GPU of a compute node, reserved for this job; nvidia-smi showed no memory in use and 0% utilization before the first run. The other GPUs of the node were allocated to other jobs. TorchFDTD ran before, between and after two passes of BeamZ. The version of the CUDA component was entered by hand, because the built module was copied into the environment.",
+ "scene": {
+  "shape": [
+   256,
+   256,
+   256
+  ],
+  "mesh_um": 0.05,
+  "pml_cells": 8,
+  "steps": 4000,
+  "sphere_index": 1.45,
+  "precision": "float32"
+ },
+ "solvers": {
+  "torchfdtd": {
+   "versions": {
+    "torchfdtd": "1.11.1",
+    "torch": "2.7.0a0+7c8ec84dab.nv25.03"
+   },
+   "loop_seconds": [
+    0.577467989991419,
+    0.5764486950356513,
+    0.5757773240329698,
+    0.5757334040245041,
+    0.5772729699965566,
+    0.5775636179605499,
+    0.5745263930875808,
+    0.5751749170012772,
+    0.576009355019778
+   ],
+   "wall_seconds": [
+    0.6072240319335833,
+    0.6053821060340852,
+    0.6044784559635445,
+    0.6033692919882014,
+    0.6038584269117564,
+    0.6038412769557908,
+    0.604049484943971,
+    0.6027090480783954,
+    0.6040276930434629
+   ],
+   "first_wall_seconds": [
+    4.579990342026576,
+    4.399140374967828,
+    4.369556928984821
+   ],
+   "cell_steps_per_second": 116506552220.312
+  },
+  "beamz cuda": {
+   "versions": {
+    "beamz": "0.7.0",
+    "jax": "0.9.0",
+    "beamz-cuda-component": "0.32.0"
+   },
+   "loop_seconds": [
+    3.4696353699546307,
+    3.4704004660015926,
+    3.4717701820190996,
+    3.4656983349705115,
+    3.47069140302483,
+    3.475138376932591
+   ],
+   "wall_seconds": [
+    3.4766932560596615,
+    3.4755087830126286,
+    3.476591115933843,
+    3.4724690950242803,
+    3.4776824770960957,
+    3.482306019985117
+   ],
+   "first_wall_seconds": [
+    4.565927654970437,
+    4.394036634010263
+   ],
+   "plan": {
+    "schedule": "ordinary",
+    "depth": 1,
+    "reason": "temporal cost model unvalidated for this device"
+   },
+   "cell_steps_per_second": 19336688021.509468,
+   "trace_relative_l2": 0.0001282454012367711
+  },
+  "beamz streamed": {
+   "versions": {
+    "beamz": "0.7.0",
+    "jax": "0.9.0",
+    "beamz-cuda-component": "0.32.0"
+   },
+   "loop_seconds": [
+    3.466886177076958,
+    3.4674958219984546,
+    3.466991837020032,
+    3.467191813979298,
+    3.46773806901183,
+    3.4677407239796594
+   ],
+   "wall_seconds": [
+    3.4729979569092393,
+    3.4734175599878654,
+    3.472210717969574,
+    3.474426207016222,
+    3.473344675032422,
+    3.472903343033977
+   ],
+   "first_wall_seconds": [
+    3.641791513073258,
+    3.6428766740718856
+   ],
+   "plan": {
+    "schedule": "ordinary",
+    "depth": 1,
+    "reason": "ordinary explicitly requested"
+   },
+   "cell_steps_per_second": 19354545589.57594,
+   "trace_relative_l2": 0.0001282454012367711
+  },
+  "beamz mstep": {
+   "versions": {
+    "beamz": "0.7.0",
+    "jax": "0.9.0",
+    "beamz-cuda-component": "0.32.0"
+   },
+   "loop_seconds": [
+    4.339357737917453,
+    4.351610244018957,
+    4.340081491973251,
+    4.339865964022465,
+    4.33950363995973,
+    4.339278527069837
+   ],
+   "wall_seconds": [
+    4.345844155992381,
+    4.358180720941164,
+    4.346364618977532,
+    4.346437881933525,
+    4.344691538019106,
+    4.34384097403381
+   ],
+   "first_wall_seconds": [
+    4.663815957028419,
+    4.609978565014899
+   ],
+   "plan": {
+    "schedule": "temporal",
+    "depth": 16,
+    "reason": "explicit temporal request"
+   },
+   "cell_steps_per_second": 15463994981.665415,
+   "trace_relative_l2": 0.0001282454012367711
+  },
+  "beamz jax": {
+   "versions": {
+    "beamz": "0.7.0",
+    "jax": "0.12.2"
+   },
+   "loop_seconds": [
+    6.117703476920724,
+    6.117767026997171,
+    6.12496987299528,
+    6.106221930938773,
+    6.105954805039801,
+    6.105962419998832
+   ],
+   "wall_seconds": [
+    6.141055095009506,
+    6.13946167298127,
+    6.274681975017302,
+    6.128012340981513,
+    6.1269009850220755,
+    6.125823962967843
+   ],
+   "first_wall_seconds": [
+    7.310290796100162,
+    7.152718454017304
+   ],
+   "plan": {
+    "schedule": "jax",
+    "reason": "explicit CPU/JAX policy"
+   },
+   "cell_steps_per_second": 10979920403.776627,
+   "trace_relative_l2": 0.00012828616522920277
+  }
+ }
+}

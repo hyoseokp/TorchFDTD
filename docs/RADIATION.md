@@ -39,6 +39,11 @@ x-normal plane, z,x for y-normal, and x,y for z-normal. Bloch wavevectors
 are radians per micrometre. Order amplitudes use the plane centre as phase
 origin and the spatial Fourier mean, not an unnormalized FFT sum.
 
+The Fourier sum weights each order's phase before multiplying by the fields.
+This avoids storing a copy of every frequency and field component for every order.
+On CUDA, single-precision fields are summed one order at a time so that the
+projection and its field gradient do not require a TF32 matrix product.
+
 For tangential electric field `e` and `q = -normal cross H`, the two outgoing
 branches are `e_plus/minus = (e +/- Y^-1 q)/2`, where
 `Y = (k_normal I + k_transverse k_transverse^T/k_normal)/k0`.
@@ -115,6 +120,8 @@ quadrature and outward signs. It integrates equivalent currents
 `J = outward_normal cross H` and `M = -outward_normal cross E`, with the
 outgoing phase `exp(-i k direction dot (point-origin))`.
 Direction and point chunks bound temporary projection arrays.
+In CUDA single precision, the phase dot products and the current integrals use
+FP32 reductions even when the application enables TF32 for matrix products.
 
 The returned amplitude satisfies
 `E(r) = electric_amplitude * exp(i k r)/r` to leading order, with metres for

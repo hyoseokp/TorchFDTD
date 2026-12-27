@@ -90,6 +90,49 @@ def test_diffraction_grid_allows_permutations_but_not_a_missing_pair():
         diffraction_orders(replace(p, points_um=points), [(1, 0)], **options)
 
 
+def allow_tf32(request):
+    matmul = torch.backends.cuda.matmul
+    if hasattr(matmul, 'fp32_precision'):
+        previous = matmul.fp32_precision
+        request.addfinalizer(lambda: setattr(matmul, 'fp32_precision', previous))
+        matmul.fp32_precision = 'tf32'
+    else:
+        previous = torch.get_float32_matmul_precision()
+        request.addfinalizer(lambda: torch.set_float32_matmul_precision(previous))
+        torch.set_float32_matmul_precision('high')
+
+
+@pytest.mark.parametrize('device,dtype', [('cpu', torch.float64), ('cuda', torch.float64), ('cuda', torch.float32)])
+def test_many_orders_and_frequencies_do_not_expand_every_field_for_each_order(device, dtype, request):
+    if device == 'cuda' and not torch.cuda.is_available():
+        pytest.skip('CUDA unavailable')
+    if device == 'cuda' and dtype == torch.float32:
+        allow_tf32(request)
+    p = plane(count=128 if device == 'cuda' else 16, dtype=dtype)
+    frequencies = p.frequency_hz * torch.tensor([.95, 1., 1.05, 1.1], dtype=dtype)
+    waves = [rayleigh(replace(p, frequency_hz=f[None]), (1, 0), bloch=(0., 0.)) for f in frequencies]
+    p = replace(p, fields=torch.cat([wave for wave, _ in waves]).to(device), frequency_hz=frequencies.to(device),
+                points_um=p.points_um.to(device), weights=p.weights.to(device))
+    amplitude = torch.tensor([.3, 1., -.4, .8], dtype=dtype, device=device, requires_grad=True)
+    sample = replace(p, fields=p.fields*amplitude[:, None, None])
+    orders = [(m, n) for m in range(-2, 3) for n in range(-1, 2)]
+    if device == 'cuda':
+        before = torch.cuda.memory_allocated()
+        torch.cuda.reset_peak_memory_stats()
+    result = diffraction_orders(sample, orders, period_um=(2, 2), refractive_index=1.4)
+    if device == 'cuda':
+        full_product = len(orders)*p.fields.numel()*p.fields.element_size()
+        assert torch.cuda.max_memory_allocated() - before < full_product
+    expected = torch.zeros_like(result.forward_fields)
+    expected[:, orders.index((1, 0))] = amplitude[:, None]*torch.stack([field for _, field in waves]).to(device)
+    tolerance = 1e-12 if dtype == torch.float64 else 1e-5
+    torch.testing.assert_close(result.forward_fields, expected, rtol=tolerance, atol=tolerance)
+    ratio = result.forward_power.sum(1)/p.flux()
+    torch.testing.assert_close(ratio, amplitude.square(), rtol=tolerance, atol=tolerance)
+    gradient, = torch.autograd.grad(ratio.sum(), amplitude)
+    torch.testing.assert_close(gradient, 2*amplitude, rtol=tolerance, atol=tolerance)
+
+
 def test_fp32_efficiency_preserves_sample_and_reference_gradients_at_si_scales():
     base = plane(dtype=torch.float32)
     base.fields, _ = rayleigh(base, (0, 0), bloch=(0., 0.))
@@ -288,9 +331,12 @@ def test_nearzone_dipole_fields_converge_with_radial_component():
     assert float((single.fields - expected.to(torch.complex64)).norm()/expected.norm()) < 2e-3
 
 
-def test_nearzone_cuda_matches_cpu():
+@pytest.mark.parametrize('tf32', [False, True])
+def test_nearzone_cuda_matches_cpu(tf32, request):
     if not torch.cuda.is_available():
         pytest.skip('CUDA unavailable')
+    if tf32:
+        allow_tf32(request)
     faces, bounds, _ = dipole_faces(12, dtype=torch.float32)
     points = torch.tensor([[1.5, .2, .1], [0., 0., -2.]], dtype=torch.float32)
     host = project_nearzone(faces, points, bounds_um=bounds, refractive_index=1.3)
@@ -299,8 +345,16 @@ def test_nearzone_cuda_matches_cpu():
     device = project_nearzone(moved, points.cuda(), bounds_um=bounds, refractive_index=1.3, observation_chunk=1)
     assert device.fields.device.type == 'cuda' and device.fields.dtype == torch.complex64
     torch.testing.assert_close(device.fields.cpu(), host.fields, rtol=1e-5, atol=0)
-    far = farfield_at_points(moved, points.cuda(), bounds_um=bounds, refractive_index=1.3)
-    torch.testing.assert_close(far.cpu(), farfield_at_points(faces, points, bounds_um=bounds, refractive_index=1.3), rtol=1e-5, atol=0)
+    def far_and_gradient(surface, positions):
+        field = surface['x_min'].fields.requires_grad_()
+        far = farfield_at_points(surface, positions, bounds_um=bounds, refractive_index=1.3)
+        gradient, = torch.autograd.grad(far.real.sum(), field)
+        return far.detach().cpu(), gradient.cpu()
+
+    far, gradient = far_and_gradient(moved, points.cuda())
+    expected, expected_gradient = far_and_gradient(faces, points)
+    torch.testing.assert_close(far, expected, rtol=1e-5, atol=0)
+    assert (gradient - expected_gradient).norm() < 1e-5*expected_gradient.norm()
 
 
 def test_nearzone_converges_to_farfield_model_at_large_radius():

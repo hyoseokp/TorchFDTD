@@ -186,6 +186,24 @@ class DiffractionResult:
     phase_origin_um: torch.Tensor
 
 
+def _phase_dot(vectors, offsets):
+    """Pairwise two- or three-coordinate dot products without TF32 rounding."""
+    if vectors.is_cuda and vectors.dtype == torch.float32:
+        return (vectors[:, None] * offsets).sum(-1)
+    return vectors @ offsets.T
+
+
+def _fourier_sum(factor, fields):
+    """Sum over points for each frequency and direction (or diffraction order)."""
+    if fields.is_cuda and fields.dtype == torch.complex64:
+        # A matrix product and its adjoint can use TF32. Limit the FP32
+        # product to one order, or one component of a chunk of directions.
+        if factor.ndim == 2:
+            return torch.stack([(fields * row[:, None]).sum(1) for row in factor], dim=1)
+        return torch.stack([(factor * component[:, None]).sum(-1) for component in fields.unbind(-1)], dim=-1)
+    return torch.einsum('dp,fpc->fdc' if factor.ndim == 2 else 'fdp,fpc->fdc', factor, fields)
+
+
 def diffraction_orders(plane, orders, *, period_um, refractive_index=1.,
                        bloch_wavevector_per_um=(0., 0.), cutoff_tolerance=1e-5):
     """Rayleigh orders, separated using both E and H, not E intensity alone.
@@ -253,8 +271,11 @@ def diffraction_orders(plane, orders, *, period_um, refractive_index=1.,
     if bool((kz2.abs() <= cutoff_squared * k2).any()):
         raise ValueError('A requested diffraction order is at grazing cutoff.')
     kz = kz2.to(plane.fields.dtype).sqrt()
-    phase = torch.exp(-1j * (transverse @ (plane.points_um[:, (b, c)] - origin[(b, c),]).T))
-    coefficients = torch.einsum('on,fnc,n->foc', phase, plane.fields, (plane.weights / area).to(plane.fields.dtype))
+    phase = torch.exp(-1j * _phase_dot(transverse, plane.points_um[:, (b, c)] - origin[(b, c),]))
+    # Weight the fixed phases first. A left-to-right three-input einsum expands
+    # every field to (orders, frequencies, points, 6) before summing over points.
+    phase.mul_(plane.weights / area)
+    coefficients = _fourier_sum(phase, plane.fields)
     e = coefficients[..., (b, c)]
     q = torch.stack((coefficients[..., 3 + c], -coefficients[..., 3 + b]), dim=-1)
     kt = transverse.to(plane.fields.dtype)[None, :, :]
@@ -687,10 +708,11 @@ def project_farfield(faces, directions, *, bounds_um, refractive_index=1., relat
                 outward = normal.to(fields.dtype).expand_as(fields[..., :3])
                 j = torch.linalg.cross(outward, fields[..., 3:])
                 m = -torch.linalg.cross(outward, fields[..., :3])
-                phase = torch.exp(-1j * k[:, None, None] * (s @ ((face.points_um[section] - origin) * 1e-6).T)[None])
+                distance = _phase_dot(s, (face.points_um[section] - origin) * 1e-6)
+                phase = torch.exp(-1j * k[:, None, None] * distance[None])
                 factor = phase * weights[section]
-                ji = torch.einsum('fdp,fpc->fdc', factor, j)
-                mi = torch.einsum('fdp,fpc->fdc', factor, m)
+                ji = _fourier_sum(factor, j)
+                mi = _fourier_sum(factor, m)
                 sc = s.to(fields.dtype)[None].expand_as(ji)
                 integral = integral + (ji - sc * (sc * ji).sum(-1, keepdim=True)) / admittance - torch.linalg.cross(sc, mi)
         output.append(1j * k[:, None, None] / (4 * math.pi) * integral)

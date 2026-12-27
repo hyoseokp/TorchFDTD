@@ -1,188 +1,540 @@
 {
- "schema": "torchfdtd-beamz-gpu-v1",
+ "schema": "torchfdtd-beamz-gpu-v2",
  "date": "2026-12-27",
  "gpu": "NVIDIA GH200 120GB",
- "note": "One GPU of a compute node, reserved for this job; nvidia-smi showed no memory in use and 0% utilization before the first run. The other GPUs of the node were allocated to other jobs. TorchFDTD ran before, between and after two passes of BeamZ. The version of the CUDA component was entered by hand, because the built module was copied into the environment.",
- "scene": {
-  "shape": [
-   256,
-   256,
-   256
-  ],
-  "mesh_um": 0.05,
-  "pml_cells": 8,
-  "steps": 4000,
-  "sphere_index": 1.45,
-  "precision": "float32"
- },
- "solvers": {
-  "torchfdtd": {
-   "versions": {
-    "torchfdtd": "1.11.1",
-    "torch": "2.7.0a0+7c8ec84dab.nv25.03"
-   },
-   "loop_seconds": [
-    0.577467989991419,
-    0.5764486950356513,
-    0.5757773240329698,
-    0.5757334040245041,
-    0.5772729699965566,
-    0.5775636179605499,
-    0.5745263930875808,
-    0.5751749170012772,
-    0.576009355019778
+ "note": "One GPU of a compute node, reserved for each of two jobs; nvidia-smi showed no other process on it and 0% utilization before the first run. In the job with 8 absorber cells the other GPUs of the node were allocated to other jobs. TorchFDTD ran before and after BeamZ in every scene. \"beamz h100\" is the CUDA component with the GPU reported to BeamZ as an H100 80GB HBM3; the entry \"speed\" adds BEAMZ_CUDA_MEMORY_POLICY=speed. The version of the CUDA component was entered by hand.",
+ "mesh_um": 0.05,
+ "sphere_index": 1.45,
+ "precision": "float32",
+ "scenes": {
+  "512-cpml-12": {
+   "shape": [
+    512,
+    512,
+    512
    ],
-   "wall_seconds": [
-    0.6072240319335833,
-    0.6053821060340852,
-    0.6044784559635445,
-    0.6033692919882014,
-    0.6038584269117564,
-    0.6038412769557908,
-    0.604049484943971,
-    0.6027090480783954,
-    0.6040276930434629
-   ],
-   "first_wall_seconds": [
-    4.579990342026576,
-    4.399140374967828,
-    4.369556928984821
-   ],
-   "cell_steps_per_second": 116506552220.312
+   "pml_cells": 12,
+   "steps": 1000,
+   "solvers": {
+    "torchfdtd": {
+     "versions": {
+      "torchfdtd": "1.11.1",
+      "torch": "2.7.0a0+7c8ec84dab.nv25.03"
+     },
+     "loop_seconds": [
+      0.9861307420069352,
+      0.9876462490065023,
+      0.9867232691030949,
+      0.9864293779246509,
+      0.9882263169856742,
+      0.9885560990078375
+     ],
+     "wall_seconds": [
+      1.0766048170626163,
+      1.0787371069891378,
+      1.0753121189773083,
+      1.0812630859436467,
+      1.0795092179905623,
+      1.0787029050989076
+     ],
+     "first_wall_seconds": [
+      5.52847801707685,
+      5.059159786091186
+     ],
+     "cell_steps_per_second": 135960089303.35358
+    },
+    "beamz h100": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      2.9647542289458215,
+      2.9650961389997974,
+      2.964763412019238
+     ],
+     "wall_seconds": [
+      2.981707589002326,
+      2.9797545900801197,
+      2.9820929219713435
+     ],
+     "first_wall_seconds": [
+      9.567785299033858
+     ],
+     "cell_steps_per_second": 45270974222.050026,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 128,
+      "raw_slots": 6,
+      "reason": "four-step rolling tiles fit the measured workload and memory envelope"
+     },
+     "trace_relative_l2": 2.319935633170925e-06
+    },
+    "beamz h100 speed": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      2.963743186905049,
+      2.96396439592354,
+      2.9639643960399553
+     ],
+     "wall_seconds": [
+      2.980120660038665,
+      2.9812912170309573,
+      2.9789498769678175
+     ],
+     "first_wall_seconds": [
+      3.6567658350104466
+     ],
+     "cell_steps_per_second": 45283178227.30768,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 128,
+      "raw_slots": 12,
+      "reason": "four-step rolling tiles fit the measured workload and memory envelope"
+     },
+     "trace_relative_l2": 2.319935633170925e-06
+    },
+    "beamz cuda": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      5.0893735269783065,
+      5.090541685000062,
+      5.090193790965714
+     ],
+     "wall_seconds": [
+      5.106986739905551,
+      5.105863444041461,
+      5.10737959202379
+     ],
+     "first_wall_seconds": [
+      11.459615458035842
+     ],
+     "cell_steps_per_second": 26367901402.53897,
+     "plan": {
+      "schedule": "ordinary",
+      "depth": 1,
+      "rolling_band": 0,
+      "raw_slots": 0,
+      "reason": "temporal cost model unvalidated for this device"
+     },
+     "trace_relative_l2": 2.319935633170925e-06
+    },
+    "beamz mstep": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      3.3778341460274532,
+      3.377792772022076,
+      3.377326864982024
+     ],
+     "wall_seconds": [
+      3.3944245090242475,
+      3.395647353027016,
+      3.392968936008401
+     ],
+     "first_wall_seconds": [
+      4.4468046359252185
+     ],
+     "cell_steps_per_second": 39735335190.39776,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 0,
+      "raw_slots": 4,
+      "reason": "explicit temporal request"
+     },
+     "trace_relative_l2": 2.319935633170925e-06
+    },
+    "beamz jax": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.12.2"
+     },
+     "loop_seconds": [
+      11.961305706063285,
+      11.961205068975687,
+      11.960738394991495
+     ],
+     "wall_seconds": [
+      12.01557288703043,
+      12.012853445950896,
+      12.01610528700985
+     ],
+     "first_wall_seconds": [
+      13.090807616943493
+     ],
+     "cell_steps_per_second": 11221087442.780037,
+     "trace_relative_l2": 2.3199492202498356e-06
+    }
+   }
   },
-  "beamz cuda": {
-   "versions": {
-    "beamz": "0.7.0",
-    "jax": "0.9.0",
-    "beamz-cuda-component": "0.32.0"
-   },
-   "loop_seconds": [
-    3.4696353699546307,
-    3.4704004660015926,
-    3.4717701820190996,
-    3.4656983349705115,
-    3.47069140302483,
-    3.475138376932591
+  "256-cpml-12": {
+   "shape": [
+    256,
+    256,
+    256
    ],
-   "wall_seconds": [
-    3.4766932560596615,
-    3.4755087830126286,
-    3.476591115933843,
-    3.4724690950242803,
-    3.4776824770960957,
-    3.482306019985117
-   ],
-   "first_wall_seconds": [
-    4.565927654970437,
-    4.394036634010263
-   ],
-   "plan": {
-    "schedule": "ordinary",
-    "depth": 1,
-    "reason": "temporal cost model unvalidated for this device"
-   },
-   "cell_steps_per_second": 19336688021.509468,
-   "trace_relative_l2": 0.0001282454012367711
+   "pml_cells": 12,
+   "steps": 4000,
+   "solvers": {
+    "torchfdtd": {
+     "versions": {
+      "torchfdtd": "1.11.1",
+      "torch": "2.7.0a0+7c8ec84dab.nv25.03"
+     },
+     "loop_seconds": [
+      0.6591372159309685,
+      0.6592135650571436,
+      0.6597794370027259,
+      0.6602918020216748,
+      0.6614333050092682,
+      0.6621244520647451
+     ],
+     "wall_seconds": [
+      0.6871698360191658,
+      0.6850559459999204,
+      0.6836369480006397,
+      0.689450436970219,
+      0.6886265259236097,
+      0.6884199070045725
+     ],
+     "first_wall_seconds": [
+      4.380859321914613,
+      4.407210081000812
+     ],
+     "cell_steps_per_second": 101674609696.96884
+    },
+    "beamz cuda": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      3.181033749016933,
+      3.1829936919966713,
+      3.182437292067334
+     ],
+     "wall_seconds": [
+      3.1874529540073127,
+      3.187862701015547,
+      3.1873028780100867
+     ],
+     "first_wall_seconds": [
+      4.109896393027157
+     ],
+     "cell_steps_per_second": 21087254151.80313,
+     "plan": {
+      "schedule": "ordinary",
+      "depth": 1,
+      "rolling_band": 0,
+      "raw_slots": 0,
+      "reason": "temporal cost model unvalidated for this device"
+     },
+     "trace_relative_l2": 3.477378003308907e-05
+    },
+    "beamz mstep": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      2.742706381017342,
+      2.7431114569772035,
+      2.74288269598037
+     ],
+     "wall_seconds": [
+      2.7486991670448333,
+      2.7485617629718035,
+      2.747759800986387
+     ],
+     "first_wall_seconds": [
+      3.062169925076887
+     ],
+     "cell_steps_per_second": 24466545397.05488,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 0,
+      "raw_slots": 4,
+      "reason": "explicit temporal request"
+     },
+     "trace_relative_l2": 3.477378003308907e-05
+    },
+    "beamz h100": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      2.601682175998576,
+      2.6012167170410976,
+      2.6008300409885123
+     ],
+     "wall_seconds": [
+      2.6082249600440264,
+      2.6063399279955775,
+      2.605638892040588
+     ],
+     "first_wall_seconds": [
+      3.5824959920719266
+     ],
+     "cell_steps_per_second": 25799028416.33926,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 0,
+      "raw_slots": 6,
+      "reason": "modeled temporal startup, tiles and tails improve first-solve cost within budget"
+     },
+     "trace_relative_l2": 3.477378003308907e-05
+    },
+    "beamz h100 speed": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      2.3841865049907938,
+      2.3840129419695586,
+      2.384351907996461
+     ],
+     "wall_seconds": [
+      2.390210874029435,
+      2.3895025099627674,
+      2.389278708025813
+     ],
+     "first_wall_seconds": [
+      2.5939426249824464
+     ],
+     "cell_steps_per_second": 28147489241.937107,
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "rolling_band": 0,
+      "raw_slots": 12,
+      "reason": "modeled temporal startup, tiles and tails improve first-solve cost within budget"
+     },
+     "trace_relative_l2": 3.477378003308907e-05
+    },
+    "beamz jax": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.12.2"
+     },
+     "loop_seconds": [
+      6.260692741954699,
+      6.26070637407247,
+      6.260228690924123
+     ],
+     "wall_seconds": [
+      6.283598987036385,
+      6.282689254032448,
+      6.280375431990251
+     ],
+     "first_wall_seconds": [
+      7.282044037012383
+     ],
+     "cell_steps_per_second": 10719079623.61485,
+     "trace_relative_l2": 3.523148386589559e-05
+    }
+   }
   },
-  "beamz streamed": {
-   "versions": {
-    "beamz": "0.7.0",
-    "jax": "0.9.0",
-    "beamz-cuda-component": "0.32.0"
-   },
-   "loop_seconds": [
-    3.466886177076958,
-    3.4674958219984546,
-    3.466991837020032,
-    3.467191813979298,
-    3.46773806901183,
-    3.4677407239796594
+  "256-cpml-8": {
+   "shape": [
+    256,
+    256,
+    256
    ],
-   "wall_seconds": [
-    3.4729979569092393,
-    3.4734175599878654,
-    3.472210717969574,
-    3.474426207016222,
-    3.473344675032422,
-    3.472903343033977
-   ],
-   "first_wall_seconds": [
-    3.641791513073258,
-    3.6428766740718856
-   ],
-   "plan": {
-    "schedule": "ordinary",
-    "depth": 1,
-    "reason": "ordinary explicitly requested"
-   },
-   "cell_steps_per_second": 19354545589.57594,
-   "trace_relative_l2": 0.0001282454012367711
-  },
-  "beamz mstep": {
-   "versions": {
-    "beamz": "0.7.0",
-    "jax": "0.9.0",
-    "beamz-cuda-component": "0.32.0"
-   },
-   "loop_seconds": [
-    4.339357737917453,
-    4.351610244018957,
-    4.340081491973251,
-    4.339865964022465,
-    4.33950363995973,
-    4.339278527069837
-   ],
-   "wall_seconds": [
-    4.345844155992381,
-    4.358180720941164,
-    4.346364618977532,
-    4.346437881933525,
-    4.344691538019106,
-    4.34384097403381
-   ],
-   "first_wall_seconds": [
-    4.663815957028419,
-    4.609978565014899
-   ],
-   "plan": {
-    "schedule": "temporal",
-    "depth": 16,
-    "reason": "explicit temporal request"
-   },
-   "cell_steps_per_second": 15463994981.665415,
-   "trace_relative_l2": 0.0001282454012367711
-  },
-  "beamz jax": {
-   "versions": {
-    "beamz": "0.7.0",
-    "jax": "0.12.2"
-   },
-   "loop_seconds": [
-    6.117703476920724,
-    6.117767026997171,
-    6.12496987299528,
-    6.106221930938773,
-    6.105954805039801,
-    6.105962419998832
-   ],
-   "wall_seconds": [
-    6.141055095009506,
-    6.13946167298127,
-    6.274681975017302,
-    6.128012340981513,
-    6.1269009850220755,
-    6.125823962967843
-   ],
-   "first_wall_seconds": [
-    7.310290796100162,
-    7.152718454017304
-   ],
-   "plan": {
-    "schedule": "jax",
-    "reason": "explicit CPU/JAX policy"
-   },
-   "cell_steps_per_second": 10979920403.776627,
-   "trace_relative_l2": 0.00012828616522920277
+   "pml_cells": 8,
+   "steps": 4000,
+   "solvers": {
+    "torchfdtd": {
+     "versions": {
+      "torchfdtd": "1.11.1",
+      "torch": "2.7.0a0+7c8ec84dab.nv25.03"
+     },
+     "loop_seconds": [
+      0.577467989991419,
+      0.5764486950356513,
+      0.5757773240329698,
+      0.5757334040245041,
+      0.5772729699965566,
+      0.5775636179605499,
+      0.5745263930875808,
+      0.5751749170012772,
+      0.576009355019778
+     ],
+     "wall_seconds": [
+      0.6072240319335833,
+      0.6053821060340852,
+      0.6044784559635445,
+      0.6033692919882014,
+      0.6038584269117564,
+      0.6038412769557908,
+      0.604049484943971,
+      0.6027090480783954,
+      0.6040276930434629
+     ],
+     "first_wall_seconds": [
+      4.579990342026576,
+      4.399140374967828,
+      4.369556928984821
+     ],
+     "cell_steps_per_second": 116506552220.312
+    },
+    "beamz cuda": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      3.4696353699546307,
+      3.4704004660015926,
+      3.4717701820190996,
+      3.4656983349705115,
+      3.47069140302483,
+      3.475138376932591
+     ],
+     "wall_seconds": [
+      3.4766932560596615,
+      3.4755087830126286,
+      3.476591115933843,
+      3.4724690950242803,
+      3.4776824770960957,
+      3.482306019985117
+     ],
+     "first_wall_seconds": [
+      4.565927654970437,
+      4.394036634010263
+     ],
+     "plan": {
+      "schedule": "ordinary",
+      "depth": 1,
+      "reason": "temporal cost model unvalidated for this device"
+     },
+     "cell_steps_per_second": 19336688021.509468,
+     "trace_relative_l2": 0.0001282454012367711
+    },
+    "beamz streamed": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      3.466886177076958,
+      3.4674958219984546,
+      3.466991837020032,
+      3.467191813979298,
+      3.46773806901183,
+      3.4677407239796594
+     ],
+     "wall_seconds": [
+      3.4729979569092393,
+      3.4734175599878654,
+      3.472210717969574,
+      3.474426207016222,
+      3.473344675032422,
+      3.472903343033977
+     ],
+     "first_wall_seconds": [
+      3.641791513073258,
+      3.6428766740718856
+     ],
+     "plan": {
+      "schedule": "ordinary",
+      "depth": 1,
+      "reason": "ordinary explicitly requested"
+     },
+     "cell_steps_per_second": 19354545589.57594,
+     "trace_relative_l2": 0.0001282454012367711
+    },
+    "beamz mstep": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.9.0",
+      "beamz-cuda-component": "0.32.0"
+     },
+     "loop_seconds": [
+      4.339357737917453,
+      4.351610244018957,
+      4.340081491973251,
+      4.339865964022465,
+      4.33950363995973,
+      4.339278527069837
+     ],
+     "wall_seconds": [
+      4.345844155992381,
+      4.358180720941164,
+      4.346364618977532,
+      4.346437881933525,
+      4.344691538019106,
+      4.34384097403381
+     ],
+     "first_wall_seconds": [
+      4.663815957028419,
+      4.609978565014899
+     ],
+     "plan": {
+      "schedule": "temporal",
+      "depth": 16,
+      "reason": "explicit temporal request"
+     },
+     "cell_steps_per_second": 15463994981.665415,
+     "trace_relative_l2": 0.0001282454012367711
+    },
+    "beamz jax": {
+     "versions": {
+      "beamz": "0.7.0",
+      "jax": "0.12.2"
+     },
+     "loop_seconds": [
+      6.117703476920724,
+      6.117767026997171,
+      6.12496987299528,
+      6.106221930938773,
+      6.105954805039801,
+      6.105962419998832
+     ],
+     "wall_seconds": [
+      6.141055095009506,
+      6.13946167298127,
+      6.274681975017302,
+      6.128012340981513,
+      6.1269009850220755,
+      6.125823962967843
+     ],
+     "first_wall_seconds": [
+      7.310290796100162,
+      7.152718454017304
+     ],
+     "plan": {
+      "schedule": "jax",
+      "reason": "explicit CPU/JAX policy"
+     },
+     "cell_steps_per_second": 10979920403.776627,
+     "trace_relative_l2": 0.00012828616522920277
+    }
+   }
   }
  }
 }

@@ -295,15 +295,16 @@ In double precision TorchFDTD is 3 to 6 times as fast in the scenes without disp
 
 ## Compared with BeamZ on the same GPU
 
-[BeamZ](https://github.com/beamzorg/beamz) 0.7.0 and TorchFDTD 1.11.1 on one GH200 with the same 256 × 256 × 256 box in single precision, in 10⁹ cell updates per second:
+[BeamZ](https://github.com/beamzorg/beamz) 0.7.0 and TorchFDTD 1.11.1 on one GH200 with the same 512 × 512 × 512 box and absorbers of 12 cells in single precision, in 10⁹ cell updates per second:
 
 | Solver | Speed | TorchFDTD against it |
 |---|---:|---:|
-| TorchFDTD | 116.5 | |
-| BeamZ, native CUDA kernels (built from source) | 19.4 | 6.0× |
-| BeamZ, JAX backend (`pip install beamz`) | 11.0 | 10.6× |
+| TorchFDTD | 136.0 | |
+| BeamZ, native CUDA kernels, rolling schedule | 45.3 | 3.0× |
+| BeamZ, native CUDA kernels, schedule chosen by BeamZ | 26.4 | 5.2× |
+| BeamZ, JAX backend (`pip install beamz`) | 11.2 | 12.1× |
 
-This is a single scene; the point traces of the two solvers differ by 1.3e-4. Conditions and the other schedules of BeamZ: [docs/BEAMZ_GPU_COMPARISON.md](docs/BEAMZ_GPU_COMPARISON.md).
+BeamZ's native kernels are built from its source. It has no tuning profile for the GH200, so the rolling schedule ran with the GPU reported to BeamZ as an H100. On a 256 × 256 × 256 box TorchFDTD is 3.6 times as fast as BeamZ's fastest schedule with absorbers of 12 cells and 6.0 times with 8, which suit BeamZ less. Conditions and all schedules: [docs/BEAMZ_GPU_COMPARISON.md](docs/BEAMZ_GPU_COMPARISON.md).
 
 <!-- meep-comparison:start -->
 ## Compared with Meep

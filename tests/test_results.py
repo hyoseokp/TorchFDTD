@@ -10,6 +10,7 @@ benchmarks/mode_injection.py gives the mode decomposition; the G3-08 grating
 geometry at a coarse mesh gives the diffraction orders; the analytic dipole
 faces of tests/test_radiation.py give the far-field and near-zone records.
 """
+import json
 import math
 
 import numpy as np
@@ -29,6 +30,16 @@ from test_mode_branches import (aperture_ports, branch_project, guide, straight_
                                 ybranch_sections)
 from test_physics_g3_b import grating_project, lift_line
 from test_radiation import dipole_faces, plane, rayleigh, spherical_directions, spherical_points
+
+
+def test_json_preserves_complex_pairs_and_validity_without_nonfinite_numbers():
+    values = np.array([1+2j, complex(np.inf, 3), complex(4, np.nan)])
+    record = ResultRecord('custom', np.arange(1, 4, dtype=float))
+    record.add('field', values, units='V/m', calibration='SI', definition='test field')
+    payload = json.loads(json.dumps(record.as_dict(), allow_nan=False))
+    assert payload['values']['field'] == [[1, 2], [None, 3], [4, None]]
+    assert payload['valid']['field'] == [True, False, False]
+    assert np.isinf(values[1].real) and np.isnan(values[2].imag)
 
 
 def box_monitors():
@@ -79,6 +90,7 @@ def test_slab_reflection_transmission_against_the_reference_run(slab_runs):
     assert np.isnan(record['A']).all() and 'not an absorption measurement' in record.definitions['balance']
     assert 'reference run flux is the denominator' in record.notes[0]
     payload = record.as_dict()
+    assert json.loads(json.dumps(payload, allow_nan=False))['values']['A'] == [None]*len(expected)
     assert payload['reasons']['A'][0].startswith('not measured') and payload['units']['T'] == 'dimensionless'
     # The same record from the raw monitor mappings.
     mapping = reflection_transmission({m['id']: m for m in sample.frequency_fields}, {m['id']: m for m in reference.frequency_fields},
@@ -235,6 +247,7 @@ def test_synthetic_orders_refuse_cutoff_and_name_evanescent_orders():
     p.fields, _ = rayleigh(p, (2, 0), n=1., bloch=(0., 0.))
     reference.fields, _ = rayleigh(reference, (0, 0), n=1., bloch=(0., 0.))
     record = diffraction_record(p, reference, [(2, 0), (0, 0)], period_um=(2, 2))
+    assert record.units['orders'] == 'integer pair'
     assert not record.valid['efficiency'][0, 0] and 'evanescent' in record.reason('efficiency', 0, 0)
     assert np.isnan(record['efficiency'][0, 0]) and record.valid['efficiency'][0, 1]
     with pytest.raises(ValueError, match='grazing cutoff'):

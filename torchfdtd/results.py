@@ -74,15 +74,17 @@ class ResultRecord:
         return self.reasons[name][index] if index else self.reasons[name]
 
     def as_dict(self):
-        """JSON-ready copy: complex values as [real, imag], NaN kept as null through the valid masks."""
+        """JSON-ready copy with complex values as [real, imag] and nonfinite numbers as null."""
         def plain(value):
             value = np.asarray(value)
             if value.dtype.kind == 'c':
-                return np.stack((value.real, value.imag), -1).tolist()
-            if value.dtype == object:
-                return value.tolist()
+                value = np.stack((value.real, value.imag), -1)
+            if value.dtype.kind == 'f':
+                finite = np.isfinite(value)
+                if not finite.all():
+                    return np.where(finite, value, None).tolist()
             return value.tolist()
-        return dict(kind=self.kind, frequency_hz=np.asarray(self.frequency_hz).tolist(),
+        return dict(kind=self.kind, frequency_hz=plain(self.frequency_hz),
                     values={k: plain(v) for k, v in self.values.items()}, units=dict(self.units),
                     calibration=dict(self.calibration), valid={k: v.tolist() for k, v in self.valid.items()},
                     reasons={k: v.tolist() for k, v in self.reasons.items()}, definitions=dict(self.definitions),
@@ -381,15 +383,10 @@ def diffraction_record(plane, reference, orders, *, period_um, refractive_index=
     supports no efficiency at that frequency.
     """
     from dataclasses import replace
-    from .radiation import diffraction_orders
+    from .radiation import _check_diffraction_reference, diffraction_orders
     if direction not in ('forward', 'backward'):
         raise ValueError('Direction must be forward or backward.')
-    if plane.run_signature != reference.run_signature or plane.normal != reference.normal:
-        raise ValueError('Reference mesh, source, duration and normal must match.')
-    for name in ('frequency_hz', 'points_um', 'weights'):
-        x, y = getattr(plane, name), getattr(reference, name)
-        if x.device != y.device or x.dtype != y.dtype or not torch.equal(x, y):
-            raise ValueError(f'Reference {name} must match exactly.')
+    _check_diffraction_reference(plane, reference)
     scale = reference.fields.detach().abs().amax()
     if not bool(torch.isfinite(scale)) or not bool(scale > 0):
         raise ValueError('Reference fields are zero or non-finite: no incident power to normalize by.')
@@ -407,10 +404,13 @@ def diffraction_record(plane, reference, orders, *, period_um, refractive_index=
     reasons = np.where(valid & ~propagating, 'evanescent order: k_normal^2 < 0, no real power (amplitude available in the fields)', reasons)
     valid = valid & propagating
     ratio = np.where(valid, ratio, np.nan)
+    indices = result.orders.detach().cpu().numpy()
     record = ResultRecord('diffraction', frequency,
-                          notes=(f'{direction} orders {np.asarray(orders).tolist()} of a {plane.normal}-normal plane; efficiency = order power / |incident plane flux| '
+                          notes=(f'{direction} orders {indices.tolist()} of a {plane.normal}-normal plane; efficiency = order power / |incident plane flux| '
                                  'of the matched reference run; the exterior index is real and lossless',))
-    record.add('orders', np.asarray(orders), units='integer pair', calibration='dimensionless', definition='requested (m, n) Rayleigh orders')
+    label = 'm' if indices.ndim == 1 else '(m, n)'
+    record.add('orders', indices, units='integer' if indices.ndim == 1 else 'integer pair', calibration='dimensionless',
+               definition=f'requested {label} Rayleigh orders')
     record.add('efficiency', ratio, units='dimensionless', calibration=RATIO, valid=valid, reasons=reasons,
                definition=f'{direction} real power of the order / |flux of the reference plane|')
     record.add('propagating', propagating, units='boolean', calibration='dimensionless', definition='k_normal^2 > 0 for the order at this frequency')

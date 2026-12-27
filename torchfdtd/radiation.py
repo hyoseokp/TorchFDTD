@@ -16,7 +16,7 @@ FLUX_UNITS_2D = 'reduced E*H * s^2 * m per invariant length'
 
 
 def _real_metadata(value, like, name):
-    raw = torch.as_tensor(value, device=like.device)
+    raw = torch.as_tensor(value)
     if raw.is_complex():
         raise ValueError(f'{name} must be real for the lossless radiation contract.')
     # Preserve Python/NumPy double precision before casting to the requested
@@ -44,14 +44,16 @@ def _plane(plane, planar=False):
         raise ValueError('Plane metadata dtype/device must match the real field dtype/device.')
     if any(x.requires_grad for x in (f, p, w)):
         raise ValueError('Frequency and quadrature geometry are fixed in radiation transforms.')
-    if not all(bool(torch.isfinite(x).all()) for x in (f, p, w, e)) or bool((f <= 0).any()) or bool((w <= 0).any()):
+    valid = (torch.isfinite(f).all() & (f > 0).all() & torch.isfinite(w).all() & (w > 0).all()
+             & torch.isfinite(p).all() & torch.isfinite(e).all())
+    if not bool(valid):
         raise ValueError('Plane data must be finite with positive frequencies and area weights.')
     return 'xyz'.index(plane.normal)
 
 
-def _rectangle(plane, bounds_um):
-    """Validate full midpoint tensor-product quadrature, independent of order."""
-    a = _plane(plane, planar=True)
+def _rectangle(plane, bounds_um, *, checked_axis=None):
+    """Validate midpoint quadrature and return axis counts and the integrated area or length."""
+    a = _plane(plane, planar=True) if checked_axis is None else checked_axis
     invariant = 2 if plane.flux_units == FLUX_UNITS_2D else None
     bounds = _real_metadata(bounds_um, plane.points_um, 'Bounds')
     if bounds.requires_grad or bounds.shape != (3, 2) or not bool(torch.isfinite(bounds).all()):
@@ -60,27 +62,31 @@ def _rectangle(plane, bounds_um):
     tolerance = 32 * torch.finfo(p.dtype).eps * max(1., float(bounds.abs().max()))
     if float((p[:, a] - p[0, a]).abs().max()) > tolerance:
         raise ValueError('All quadrature points must lie in one plane.')
-    lengths, counts = [], []
+    if invariant is not None and float((p[:, invariant] - p[0, invariant]).abs().max()) > tolerance:
+        raise ValueError('A 2D monitor must lie on a line at constant z.')
+    lengths, counts, positions = [], [1, 1, 1], None
     for d in range(3):
         if d == a or d == invariant:
             continue
         lo, hi = bounds[d]
         length = float(hi - lo)
-        values = torch.unique(p[:, d], sorted=True)
+        values, index = torch.unique(p[:, d], sorted=True, return_inverse=True)
         if length <= 0 or len(values) < 2:
             raise ValueError('A radiation face needs positive transverse spans and at least two samples per axis.')
         expected = lo + (torch.arange(len(values), device=p.device, dtype=p.dtype) + .5) * (hi - lo) / len(values)
         if not torch.allclose(values, expected, rtol=0, atol=tolerance):
             raise ValueError('Quadrature must cover the full declared rectangle at uniform cell midpoints.')
         lengths.append(length)
-        counts.append(len(values))
-    if math.prod(counts) != len(p) or len(torch.unique(p, dim=0)) != len(p):
+        counts[d] = len(values)
+        # Check pairs of integer positions instead of sorting rows of three floating-point coordinates.
+        positions = index if positions is None else positions*len(values) + index
+    if math.prod(counts) != len(p) or (invariant is None and len(torch.unique(positions)) != len(p)):
         raise ValueError('Quadrature must contain each tensor-product point exactly once.')
     area = math.prod(lengths) * (1e-12 if invariant is None else 1e-6)
     expected_weights = torch.full_like(plane.weights, area / len(p))
     if not torch.allclose(plane.weights, expected_weights, rtol=2e-5, atol=0):
         raise ValueError('Quadrature weights must be the full rectangle area in square metres, or the full length in metres in 2D.')
-    return bounds, area
+    return counts, area
 
 
 _GROWING = ('has a negative imaginary part: with exp(-i omega t) phasors that is a growing '
@@ -174,7 +180,7 @@ class DiffractionResult:
     wavevector_per_um: torch.Tensor  # F, order, xyz (positive normal branch)
     forward_fields: torch.Tensor  # F, order, 6, Fourier mean amplitudes
     backward_fields: torch.Tensor
-    forward_power: torch.Tensor  # unsigned directional reduced power * s^2 * m^2
+    forward_power: torch.Tensor  # unsigned directional power in the plane's flux units
     backward_power: torch.Tensor
     propagating: torch.Tensor
     phase_origin_um: torch.Tensor
@@ -198,45 +204,45 @@ def diffraction_orders(plane, orders, *, period_um, refractive_index=1.,
     a = _plane(plane, planar=True)
     b, c = (a + 1) % 3, (a + 2) % 3
     line = plane.flux_units == FLUX_UNITS_2D
+    period = _real_metadata(period_um, plane.points_um, 'Period')
+    bloch = _real_metadata(bloch_wavevector_per_um, period, 'Bloch wavevector')
+    raw_orders = torch.as_tensor(orders)
+    if raw_orders.is_complex() or raw_orders.dtype == torch.bool or raw_orders.requires_grad:
+        raise ValueError('Orders must be fixed real integers.')
+    # Preserve fractional Python inputs until validation. Check the sampling limit before any
+    # conversion to int64 so that abs(INT64_MIN) and twice a large order cannot wrap around.
+    raw_orders = torch.as_tensor(orders, dtype=torch.float64)
     if line:
         # The invariant z axis gets order 0 and a unit period that cancels everywhere.
-        given = torch.as_tensor(orders)
         pair = lambda value, z: (z, value) if b == 2 else (value, z)
-        numbers = [torch.as_tensor(v, dtype=torch.float64) for v in (period_um, bloch_wavevector_per_um)]
         if isinstance(bloch_wavevector_per_um, tuple) and bloch_wavevector_per_um == (0., 0.):
-            numbers[1] = torch.zeros((), dtype=torch.float64)
-        if a == 2 or given.ndim != 1 or any(v.numel() != 1 for v in numbers):
+            bloch = bloch.new_zeros(())
+        if a == 2 or raw_orders.ndim != 1 or period.numel() != 1 or bloch.numel() != 1:
             raise ValueError('In 2D pass orders as a list of integers, such as [-1, 0, 1], and one number each for '
                              'period_um and bloch_wavevector_per_um.')
-        if any(v.requires_grad for v in (given, *numbers)):
-            raise ValueError('Orders, period and Bloch wavevector are fixed metadata.')
-        orders = torch.stack(pair(given, torch.zeros_like(given)), -1)
-        period_um, bloch_wavevector_per_um = pair(float(numbers[0]), 1.), pair(float(numbers[1]), 0.)
+        raw_orders = torch.stack(pair(raw_orders, torch.zeros_like(raw_orders)), -1)
+        period = torch.stack(pair(period.reshape(()), period.new_ones(())))
+        bloch = torch.stack(pair(bloch.reshape(()), bloch.new_zeros(())))
     n = _index(refractive_index)
     if isinstance(n, complex):
         raise ValueError('Diffraction orders require a real lossless exterior index.')
-    period = _real_metadata(period_um, plane.points_um, 'Period')
-    bloch = _real_metadata(bloch_wavevector_per_um, period, 'Bloch wavevector')
-    raw_orders = torch.as_tensor(orders, device=period.device)
     if (period.shape != (2,) or bloch.shape != (2,) or period.requires_grad or bloch.requires_grad or
             not bool(torch.isfinite(period).all()) or not bool(torch.isfinite(bloch).all()) or bool((period <= 0).any())):
         raise ValueError('Period and Bloch wavevector must be fixed finite pairs, with positive periods.')
-    if (raw_orders.ndim != 2 or raw_orders.shape[1] != 2 or not len(raw_orders) or raw_orders.is_complex() or raw_orders.dtype == torch.bool or
-            raw_orders.requires_grad or not bool(torch.isfinite(raw_orders).all()) or
+    if (raw_orders.ndim != 2 or raw_orders.shape[1] != 2 or not len(raw_orders) or not bool(torch.isfinite(raw_orders).all()) or
             not torch.equal(raw_orders, raw_orders.round()) or len(torch.unique(raw_orders, dim=0)) != len(raw_orders)):
-        raise ValueError('Orders must be distinct integer pairs.')
+        raise ValueError('Orders must be distinct integers.' if line else 'Orders must be distinct integer pairs.')
     if not 0 < cutoff_tolerance < .01:
         raise ValueError('Cutoff tolerance must be between zero and .01.')
-    orders = raw_orders.to(torch.int64)
     origin = plane.points_um.mean(0)
     bounds = torch.stack((origin.clone(), origin.clone()), dim=1)
     for d, length in zip((b, c), period):
         bounds[d, 0] -= length / 2
         bounds[d, 1] += length / 2
-    _, area = _rectangle(plane, bounds)
-    counts = torch.tensor([len(torch.unique(plane.points_um[:, d])) for d in (b, c)], device=period.device)
-    if bool((2 * orders.abs() >= counts).any()):
+    counts, area = _rectangle(plane, bounds, checked_axis=a)
+    if bool((2 * raw_orders.abs() >= raw_orders.new_tensor([counts[b], counts[c]])).any()):
         raise ValueError('Requested orders must lie strictly inside quadrature Nyquist limits.')
+    orders = raw_orders.to(device=period.device, dtype=torch.int64)
     transverse = bloch[None, :] + 2 * math.pi * orders.to(period.dtype) / period
     k0 = 2 * math.pi * plane.frequency_hz / C0 * 1e-6
     k2 = (n * k0).square()[:, None]
@@ -276,14 +282,7 @@ def diffraction_orders(plane, orders, *, period_um, refractive_index=1.,
     return DiffractionResult(orders[:, 1 if b == 2 else 0] if line else orders, k, forward, backward, pf, pb, propagating, origin)
 
 
-def diffraction_efficiency(plane, reference, orders, *, direction='forward',
-                           subtract_incident=False, min_reference_fraction=.01, **kwargs):
-    """Order power / matched incident plane power, preserving both field graphs.
-
-    Takes the ``period_um`` and further arguments of ``diffraction_orders``.
-    """
-    if direction not in ('forward', 'backward'):
-        raise ValueError('Direction must be forward or backward.')
+def _check_diffraction_reference(plane, reference):
     if plane.run_signature != reference.run_signature or plane.normal != reference.normal:
         raise ValueError('Reference mesh, source, duration and normal must match.')
     for name in ('frequency_hz', 'points_um', 'weights'):
@@ -292,6 +291,17 @@ def diffraction_efficiency(plane, reference, orders, *, direction='forward',
             raise ValueError(f'Reference {name} must match exactly.')
     if plane.flux_units != reference.flux_units:
         raise ValueError('Reference and sample planes must both be 2D or both 3D.')
+
+
+def diffraction_efficiency(plane, reference, orders, *, direction='forward',
+                           subtract_incident=False, min_reference_fraction=.01, **kwargs):
+    """Order power / matched incident plane power, preserving both field graphs.
+
+    Takes the ``period_um`` and further arguments of ``diffraction_orders``.
+    """
+    if direction not in ('forward', 'backward'):
+        raise ValueError('Direction must be forward or backward.')
+    _check_diffraction_reference(plane, reference)
     scale, denominator = _reference_scale(reference, min_reference_fraction, planar=True)
     field = plane.fields / scale
     if subtract_incident:
@@ -374,7 +384,7 @@ def _closed_box(faces, bounds_um, refractive_index, relative_permeability=1., op
             raise ValueError('Surface face normal or run signature does not match.')
         if face.fields.dtype != first.fields.dtype or face.fields.device != device or not torch.equal(face.frequency_hz, first.frequency_hz):
             raise ValueError('All surface frequencies, dtypes and devices must match.')
-        _rectangle(face, bound)
+        _rectangle(face, bound, checked_axis=a)
         side = 0 if name.endswith('min') else 1
         tolerance = 32 * torch.finfo(dtype).eps * max(1., float(bound.abs().max()))
         if not torch.allclose(face.points_um[:, a], bound[a, side].expand(len(face.points_um)), rtol=0, atol=tolerance):

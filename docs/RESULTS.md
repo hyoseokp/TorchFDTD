@@ -25,6 +25,10 @@ record.notes                # the bookkeeping of the whole record
 record.as_dict()            # JSON-ready (complex values as [real, imag])
 ```
 
+The NumPy arrays retain NaN for unsupported values. In the dictionary, nonfinite
+numbers become `None` (JSON `null`), including individual real or imaginary parts.
+The validity masks and reasons travel with the values.
+
 `ResultRecord.add(name, value, units=..., calibration=..., definition=...,
 valid=..., reasons=...)` is how the functions below fill a record; a custom
 post-processing step can use it for its own quantities.
@@ -97,6 +101,10 @@ plane of the empty run, whose fields `subtract_incident` removes on a
 reflection plane). Evanescent orders are NaN with the reason; an order at
 grazing cutoff refuses the call; the wavevectors, the reduced order powers and
 the reference flux are in the record.
+
+Use scalar integer orders and a single period for a 2D line, and integer pairs
+and two periods for a 3D plane. Sample and reference must have the same dimension.
+See [2D diffraction and interpolation](RADIATION.md#2d-gratings).
 
 ## Far field and near zone
 

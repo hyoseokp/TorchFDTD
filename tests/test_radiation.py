@@ -68,6 +68,26 @@ def test_evanescent_amplitudes_zero_power_and_cutoff_rejection():
         diffraction_orders(p, [(1, 0)], period_um=(2, 2))
 
 
+@pytest.mark.parametrize('order', [(1+1e-8, 0), (0, 2**62), (-(2**63), 1)])
+def test_order_pairs_cannot_round_or_wrap_into_the_sampling_band(order):
+    with pytest.raises(ValueError, match='integer|Nyquist'):
+        diffraction_orders(plane(), [order], period_um=(2, 2))
+
+
+def test_diffraction_grid_allows_permutations_but_not_a_missing_pair():
+    p = plane(count=8)
+    p.fields, _ = rayleigh(p, (1, 0), bloch=(0., 0.))
+    options = dict(period_um=(2, 2), refractive_index=1.4)
+    order = torch.randperm(len(p.weights), generator=torch.Generator().manual_seed(17))
+    shuffled = replace(p, points_um=p.points_um[order], fields=p.fields[:, order])
+    result = diffraction_orders(shuffled, [(1, 0)], **options)
+    torch.testing.assert_close(result.forward_power[:, 0], p.flux(), rtol=1e-12, atol=1e-25)
+    # Every coordinate still occurs, but one pair is repeated and another is absent.
+    shuffled.points_um[0] = shuffled.points_um[1]
+    with pytest.raises(ValueError, match='exactly once'):
+        diffraction_orders(shuffled, [(1, 0)], **options)
+
+
 def test_fp32_efficiency_preserves_sample_and_reference_gradients_at_si_scales():
     base = plane(dtype=torch.float32)
     base.fields, _ = rayleigh(base, (0, 0), bloch=(0., 0.))

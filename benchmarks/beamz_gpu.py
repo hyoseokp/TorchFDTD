@@ -92,7 +92,10 @@ def main():
         parser.error('h100 changes the later runs of the process, so name it last.')
     n, scene = args.cells, f'{args.cells}-cpml-{args.absorber}'
     record = json.loads(args.output.read_text(encoding='utf-8')) if args.output.exists() else dict(schema='torchfdtd-beamz-gpu-v2', mesh_um=MESH, sphere_index=INDEX, precision='float32', scenes={})
-    solvers = record['scenes'].setdefault(scene, dict(shape=[n]*3, pml_cells=args.absorber, steps=args.steps, solvers={}))['solvers']
+    entries = record['scenes'].setdefault(scene, dict(shape=[n]*3, pml_cells=args.absorber, steps=args.steps, solvers={}))
+    if entries['steps'] != args.steps:
+        parser.error(f'{args.output} holds runs of {entries["steps"]} steps for this scene; use another file for {args.steps}.')
+    solvers = entries['solvers']
     reference = args.output.with_suffix(f'.{scene}.npy')          # the trace of TorchFDTD
     for name in ['torchfdtd'] if args.solver == 'torchfdtd' else [f'beamz {backend}' for backend in args.backends]:
         loops, walls, trace, versions, extra = torchfdtd_runs(n, args.absorber, args.steps) if name == 'torchfdtd' else beamz_runs(name.split()[1], n, args.absorber, args.steps)

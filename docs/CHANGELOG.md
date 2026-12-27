@@ -16,6 +16,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 - `diffraction_record` reports scalar orders for 2D lines, accepts CUDA order tensors and rejects a reference of a different dimension. `ResultRecord.as_dict()` exports nonfinite numbers as JSON null while preserving the NumPy arrays and reasons (0b27cc4).
 - The spectral adjoint works with separate PyTorch CPU and CUDA precision settings. Overlapping calls keep their full FP32 products and ordered sums until the last call exits, then restore the caller's settings. A strict deterministic policy stays strict (588ba61).
 
+### Results change
+
+- In 0.15.0 through 1.12.0, `diffraction_record` and normalized `farfield_record` lost the sign and original precision of the reference flux before checking it. A reference flowing against its dominant direction gave a finite ratio. With `min_reference_fraction=1e-9`, a two-frequency FP32 test with a reference power of 1e-6 of the peak gave efficiencies up to 1.00e6 and intensities up to 6.03e7 per steradian. The affected entries are now NaN with a reason. A consistently negative reference remains valid. Earlier result files remain readable. Recompute these records from the stored fields if the reference changed sign or you lowered the threshold below the rounding floor. Also check that reference planes use matching dimensions and Fourier conventions, which the records now enforce (69e279e).
+
 ## 1.12.0 (2026-12-27)
 
 ### Added

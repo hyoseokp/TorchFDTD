@@ -13,6 +13,10 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - `Simulation(project, devices=N)`, `torchfdtd run --devices N` and `SpectralAdjointOptions(devices=N)` run one simulation or spectral gradient on several GPUs with several time steps per launch ([MULTI_GPU.md](MULTI_GPU.md)). The results are those of one GPU bit for bit, except with a Bloch phase along x, where they agree to rounding (34529e4).
 
+### Fixed
+
+- Repeated FP32 gradients of `gradient="spectral"` on CUDA are equal bit for bit. The GPU added the drive of points that share a cell in changing order, so that about 1 gradient in 25 of a test scene differed by 4e-6 of its norm. Earlier gradients stay valid (8a30438).
+
 ## 1.11.1 (2026-12-27)
 
 ### Added

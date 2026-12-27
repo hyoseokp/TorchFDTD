@@ -291,6 +291,9 @@ def _check_diffraction_reference(plane, reference):
             raise ValueError(f'Reference {name} must match exactly.')
     if plane.flux_units != reference.flux_units:
         raise ValueError('Reference and sample planes must both be 2D or both 3D.')
+    if (plane.fields.shape != reference.fields.shape or plane.fields.dtype != reference.fields.dtype or
+            plane.fields.device != reference.fields.device):
+        raise ValueError('Reference and sample fields must match in shape, dtype and device.')
 
 
 def diffraction_efficiency(plane, reference, orders, *, direction='forward',

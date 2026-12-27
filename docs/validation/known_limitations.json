@@ -33,10 +33,10 @@
     },
     {
       "id": "multi-gpu",
-      "statement": "Single-problem multi-GPU forward, adjoint and scaling (the HPC profile, stage H1) cannot be verified: no host with two or more NVIDIA GPUs is available to the program. The domain decomposition is verified with two and three Linux CPU Gloo ranks only, which do not count as CUDA verification. The slab decomposition of the differentiable and reversible solvers is verified bit for bit with two and four Gloo processes and with one, two and four thread ranks on one RTX 3060, not with NCCL across GPUs.",
+      "statement": "The gates of the HPC profile (stage H1), which concern DistributedYeeDomain and runs across nodes, have not been run on GPUs. Its domain decomposition is verified with two and three Linux CPU Gloo ranks only, which do not count as CUDA verification. Runs of one process on several GPUs (devices=N) and the slab decomposition of the differentiable and reversible solvers with NCCL are verified bit for bit on up to four GH200s of one node.",
       "status": "BLOCKED_EXTERNAL",
       "tasks": ["H1-02", "H1-03", "H1-04", "H1-05", "H1-06"],
-      "sources": ["docs/validation/completion_gates.json", "docs/RELEASE_SCOPE.md", "docs/DOMAIN_DECOMPOSITION.md", "docs/DISTRIBUTED.md"]
+      "sources": ["docs/validation/completion_gates.json", "docs/RELEASE_SCOPE.md", "docs/DOMAIN_DECOMPOSITION.md", "docs/DISTRIBUTED.md", "docs/MULTI_GPU.md", "docs/validation/multi_gpu_gh200.json"]
     }
   ]
 }

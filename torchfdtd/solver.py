@@ -4,6 +4,7 @@ import json
 import math
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass,field
 from functools import cached_property
 from os import PathLike
@@ -771,16 +772,28 @@ class Simulation:
     in host memory unless the region requests "streamed_disk", which
     requires a scratch directory. Explicit execution="tiled" runs the
     approximate overlapping tiles configured in region.tiling.
+    devices, a number of CUDA devices or their indices, divides a resident
+    run along x among several GPUs (docs/MULTI_GPU.md).
     """
     def __init__(self, project: Project, *, operator="yee", fit=None, metric=None, poles=None,
-                 execution="resident", scratch=None):
+                 execution="resident", scratch=None, devices=None):
         if execution not in ("resident", "streamed", "tiled"):
             raise ValueError('execution must be "resident", "streamed" or "tiled".')
         self.project = Project.model_validate(project.model_dump())
         self.execution = execution
         region = self.project.region
+        self._devices = self._device = None                   # the devices of a divided run, and the one that leads any run with `devices`
+        if devices is not None:
+            from .multi_gpu import check_project, device_list
+            if execution != "resident" or operator != "yee" or metric is not None or poles is not None:
+                raise ValueError('devices requires resident execution of the Yee operator.')
+            found = device_list(devices)
+            self._device = found[0]
+            if len(found) > 1:
+                check_project(self.project)
+                self._devices = found
         if execution == "resident" or region.memory_mode == "budgeted":
-            region.require_resident(several_steps=True)
+            region.require_resident(several_steps=True, devices=len(self._devices or (0,)))
         disk = execution == "streamed" and region.execution_mode == "streamed_disk"
         if disk:
             if not isinstance(scratch, (str, PathLike)) or not str(scratch).strip():
@@ -823,8 +836,11 @@ class Simulation:
             # Before the first plan a valid edit can change the active
             # material or geometry-dependent mesh. Bind both from that edit.
             project = Project.model_validate(project.model_dump())
+            if self._devices is not None:
+                from .multi_gpu import check_project
+                check_project(project)
             if self.execution == "resident" or project.region.memory_mode == "budgeted":
-                project.region.require_resident(several_steps=True)
+                project.region.require_resident(several_steps=True, devices=len(self._devices or (0,)))
         coefficients = id(self.metric), id(self.poles)
         if project is not self.project or self._coefficients != coefficients:
             self._material = _project_material(project, self.operator, self.fit, self.metric, self.poles,
@@ -935,8 +951,9 @@ class Simulation:
             self._bind_project()
             old_dtype = torch.get_default_dtype()
             try:
-                result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch,
-                                   checkpoint, checkpoint_interval, deadline)
+                with nullcontext() if self._device is None else torch.cuda.device(self._device):
+                    result = self._run(progress, cancel, cuda_graph, cuda_graph_steps, monitors_only, fused_ade, steps_per_launch,
+                                       checkpoint, checkpoint_interval, deadline)
                 if progress is not None:
                     self._check_project()
                 return result
@@ -963,11 +980,15 @@ class Simulation:
         p, r = self.project, self.project.region
         use_cuda = r.backend == 'cuda' or (r.backend == 'auto' and torch.cuda.is_available())
         from .cuda_multistep import supported
-        r.require_resident(several_steps=use_cuda and steps_per_launch != 1 and not fused_ade and not self._filtered and supported(p))
+        r.require_resident(several_steps=use_cuda and steps_per_launch != 1 and not fused_ade and not self._filtered and supported(p),
+                           devices=len(self._devices or (0,)))
         validate_graph_steps(cuda_graph_steps, use_cuda and cuda_graph)
         if use_cuda and not torch.cuda.is_available():
             raise RuntimeError('CUDA requested but unavailable. Install a CUDA-enabled PyTorch build or choose CPU.')
         from .cuda_kernels import configure_cuda_kernel, resolve_bloch_kernel, resolve_cuda_kernel
+        if self._devices is not None:
+            if fused_ade or not use_cuda:
+                raise ValueError('devices requires CUDA and does not support fused_ade.')
         bloch = use_cuda and r.complex_fields and not self._filtered
         cuda_kernel = resolve_bloch_kernel(p) if bloch else resolve_cuda_kernel(r)
         if use_cuda and r.complex_fields:
@@ -992,7 +1013,8 @@ class Simulation:
             settings = dict(sources=runtime_sources(), plan_hash=plan.plan_hash, device='cuda' if use_cuda else 'cpu', cuda_kernel=cuda_kernel,
                             cuda_monitor_kernel=resolve_cuda_kernel(r, 'cuda_monitor_kernel'),
                             **r.model_dump(include={'precision', 'field', 'slice_axis', 'slice_position', 'complex_display', 'snapshot_interval', 'run_control'}),
-                            monitors_only=monitors_only, fused_ade=fused_ade, steps_per_launch=steps_per_launch)
+                            monitors_only=monitors_only, fused_ade=fused_ade, steps_per_launch=steps_per_launch,
+                            **({} if self._devices is None else {'devices': len(self._devices)}))
             if saved.data:
                 saved.check(settings)
                 steps_per_launch = saved.data['settings']['steps_per_launch']
@@ -1000,7 +1022,7 @@ class Simulation:
         # available host memory for the run's host arrays, or 80% of the available host memory
         # on the CPU, the margins of the Auto policy.
         host_required = stats.get('host_estimated_mb' if use_cuda else 'estimated_memory_mb')
-        if use_cuda:
+        if use_cuda and self._devices is None:                # several devices: multi_gpu.admit
             from .cuda_memory import cuda_mem_info
             required = stats['estimated_memory_mb']*2**20
             if required > cuda_mem_info()[0]*.75:
@@ -1046,14 +1068,20 @@ class Simulation:
         faces = absorber_faces(p)
         if faces or r.pml_dispersion == 'absorber':
             stats['absorber_faces'] = ['xyz'[a]+('_max' if s else '_min') for a, s in faces]
-        g = YeeGrid(r, faces)
+        if self._devices is not None:
+            from .multi_gpu import WholeGrid
+            g = WholeGrid(r, faces, self._devices)
+        else:
+            g = YeeGrid(r, faces)
         if g.pmc_upper:
             from .boundaries import face_slices
             slices = face_slices(r.shape, g.pmc_blocks["E"])
             for dst, loc, (comp, _, _) in zip(g.face_inverse_permittivity, slices, g.pmc_blocks["E"]):
                 dst[:] = g._coefficient(1 / eps[loc + (comp,)])
             eps = eps[tuple(slice(n) for n in r.shape)]
-        if use_cuda:
+        if self._devices is not None:
+            pass                                              # every slab takes its part in prepare_slabs
+        elif use_cuda:
             for start in range(0, len(eps), 64):              # in parts: their double precision takes twice the memory of the array
                 part = eps[start:start+64]
                 g.inverse_permittivity[start:start+64] = torch.tensor(part if eps.ndim == 4 else part[..., None], device='cuda').reciprocal_()
@@ -1073,7 +1101,7 @@ class Simulation:
                 # The fused tile selects its CPML bank from the same counter
                 # used by the sources and monitors, even inside CUDA graphs.
                 g.step_counter = torch.zeros(1, device=g.E.device, dtype=torch.long)
-        if r.resident_refusal() is None:                      # else the grid is too large for them, see prepare_run
+        if r.resident_refusal() is None and self._devices is None:   # else the grid is too large for them, see prepare_run
             configure_cuda_kernel(g, cuda_kernel, fused_ade=fused_ade)
         from .tfsf import prepare_tfsf,TfsfInjection
         prepare_tfsf(g,p,eps,ownership)
@@ -1140,12 +1168,22 @@ class Simulation:
         if checkpoint_interval:
             barriers.update(range(checkpoint_interval, r.steps, checkpoint_interval))
         multistep = None
-        if use_cuda or steps_per_launch not in ('auto', 1):
+        if self._devices is not None:
+            from .multi_gpu import prepare_slabs
+            multistep = prepare_slabs(g, eps, steps_per_launch, r.steps, sources, points, frequency_monitors, traces,
+                                      barriers=barriers, graph=cuda_graph, soft=monitors_only and not control.auto_shutoff)
+        elif use_cuda or steps_per_launch not in ('auto', 1):
             from .cuda_multistep import prepare_run
             multistep = prepare_run(g, steps_per_launch, r.steps, sources, points, frequency_monitors, counter, traces,
                                     barriers=barriers, graph=cuda_graph, soft=monitors_only and not control.auto_shutoff)
         frequency_updates = FrequencyUpdates(frequency_monitors if multistep is None else ())
-        diagnostics = StateDiagnostics(g, stepper=multistep) if control.auto_shutoff or control.divergence_check else None
+        diagnostics = None
+        if control.auto_shutoff or control.divergence_check:
+            if self._devices is not None:
+                from .multi_gpu import SlabDiagnostics
+                diagnostics = SlabDiagnostics(multistep)
+            else:
+                diagnostics = StateDiagnostics(g, stepper=multistep)
         graph = None
         setup_warnings = []
         if use_cuda and cuda_graph and multistep is None:
@@ -1321,12 +1359,12 @@ class Simulation:
             stats['snapshot'] = dict(stats['snapshot'], frames=0, aliased=False)
             stats['diagnostic_readbacks'] = (deferred.readbacks if deferred is not None
                                              else len(decision.history) if use_cuda else 0)
-            peak = _checked_field_peak(g.E, g.H)
+            peak = _checked_field_peak(g.E, g.H) if self._devices is None else multistep.peak()
         else:
             on_device = use_cuda and not r.complex_fields
             if on_device:
-                peak = _checked_field_peak(g.E, g.H)
-            e, h = host(g.E), host(g.H)
+                peak = _checked_field_peak(g.E, g.H) if self._devices is None else multistep.peak()
+            e, h = (host(g.E), host(g.H)) if self._devices is None else multistep.fields()
             if not on_device:
                 if not np.isfinite(e).all() or not np.isfinite(h).all():
                     raise FloatingPointError('Non-finite fields detected.')
@@ -1354,6 +1392,8 @@ class Simulation:
                      epsilon_definition=interface_plan.metadata['epsilon_image'] if interface_plan is not None else 'instantaneous relative permittivity (epsilon-infinity for dispersive cells)',
                      boundaries=r.boundaries.model_dump(), bloch_phase=r.bloch_phase,
                      units='geometry: um; time: s; E/H: reduced fields; Bloch phase: rad', engine='TorchFDTD Yee/CPML on fdtd grid')
+        if self._devices is not None:
+            stats['devices'] = [device.index for device in self._devices]
         if self._filtered:
             stats["engine"] = f"TorchFDTD resident {self.operator}/CPML"
             stats["operator_kernel"] = g.constitutive.kernel

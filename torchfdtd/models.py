@@ -337,15 +337,18 @@ class Region(Model):
             return f'Resident execution is limited to resident_cell_limit={limit:,} cells, and the grid has {cells:,}'
         return None
 
-    def resident_refusal(self, several_steps=False):
+    def resident_refusal(self, several_steps=False, devices=1):
         """Why the resident path refuses this grid's size, or None when the size is admitted.
 
         Memory is admitted separately, by the estimate against the free memory.
-        several_steps: for a run that can advance several steps per launch."""
+        several_steps: for a run that can advance several steps per launch.
+        devices: the number of devices that share the x axis, each with up to five ghost planes on both sides."""
         refusal = self.cell_cap_refusal()
         if refusal:
             return refusal
         cells = math.prod(self.shape)
+        if devices > 1:
+            cells = (-(-self.shape[0]//devices)+10)*math.prod(self.shape[1:])
         count, nz = (6 if self.complex_fields else 3)*cells, self.shape[2]
         several_steps &= nz > 1 and self.backend != 'cpu' and self.cuda_kernel != 'torch' and self.interface_method == 'staircase' and not self.complex_fields
         if several_steps and count >= RESIDENT_INDEX_LIMIT:   # their kernel counts strips of 16 cells along z, and at least three
@@ -357,12 +360,12 @@ class Region(Model):
                     f'CUDA kernels), which {cells:,} {"complex " if self.complex_fields else ""}cells reach{f" with z filled up to {filled}" if several_steps else ""}')
         return None
 
-    def require_resident(self, several_steps=False):
+    def require_resident(self, several_steps=False, devices=1):
         if self.memory_mode == 'budgeted':
             raise ValueError('Budgeted scenes require the adjoint API and an explicit resident byte budget.')
         if self.memory_mode == 'streamed':
             raise ValueError('Streamed scenes require StreamedSimulation and explicit memory budgets.')
-        refusal = self.resident_refusal(several_steps)
+        refusal = self.resident_refusal(several_steps, devices)
         if refusal:
             raise ValueError(refusal+'. Use memory_mode="streamed" with StreamedSimulation.')
 

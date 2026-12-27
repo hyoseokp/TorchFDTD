@@ -276,6 +276,8 @@ Time stepping speed on one NVIDIA GH200 (96 GB HBM3), in 10⁹ cell updates per 
 
 TorchFDTD 1.9.0 and later [advance several time steps per kernel launch](docs/CUDA_MULTISTEP.md), with the same results bit for bit. These runs set `steps_per_launch=4` (2 in double precision, and 8 in 2D with 1.10.0); by default a run takes several steps per launch once it is long enough to repay compiling the kernel. Each speed is the median of three runs, with 1.9.0 and 1.10.0 of three on each of two GPUs, that follow a first run, which also compiles the kernels. The scenes are in [benchmarks/throughput.py](benchmarks/throughput.py) and the times in [docs/validation/throughput_gh200.json](docs/validation/throughput_gh200.json).
 
+**Several GPUs.** `Simulation(project, devices=4)` runs one simulation on four GPUs with the same results bit for bit. The 512³ box above runs 1.57 times as fast on two GH200s and 1.80 times on four, the film 1.45 and 1.59 times, and the spectral gradient of a metasurface layer 1.60 and 2.05 times. Four GH200s also run a film of 2560 × 1024 × 1024 cells, more than one device accepts, at 389 × 10⁹ cell updates per second ([docs/MULTI_GPU.md](docs/MULTI_GPU.md#speed)).
+
 [docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) compares TorchFDTD with Meep, FDTDX and BeamZ. [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) holds the measurements on other hardware, and [docs/BEYOND_VRAM_FP32.md](docs/BEYOND_VRAM_FP32.md) and [docs/BEYOND_VRAM_RESTART.md](docs/BEYOND_VRAM_RESTART.md) those of runs larger than the GPU memory.
 
 ## Compared with Meep on the same GPU
@@ -347,15 +349,14 @@ The workbench's FDTD panel has a **GPU** switch and a **Memory** selector; `/api
 ## Compared with FDTDX
 
 Ahead: browser CAD, same-GPU structure batches, beyond-VRAM streaming with restart, GDS export and browser import, shape derivatives on top of density parameterization.
-Equal: nonuniform meshes, dispersive materials, anisotropic materials, boundaries, mode sources and ports, far-field projection, differentiable physics with fixed eigenmodes.
-Behind: single-problem multi-GPU (experimental slab decomposition, verified bit for bit with CPU, Gloo and single-GPU thread ranks; not yet timed on several GPUs).
+Equal: one problem on several GPUs, nonuniform meshes, dispersive materials, anisotropic materials, boundaries, mode sources and ports, far-field projection, differentiable physics with fixed eigenmodes.
 
 </details>
 
 ## Documentation
 
 - [Guides](https://hyoseokp.github.io/TorchFDTD/#guides): metalens inverse design, metasurface spectra, training optics with a neural network, S-parameters from GDS, ring resonators, moving from Meep to a GPU
-- [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [spectral adjoint](docs/SPECTRAL_ADJOINT.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
+- [Python and batch API](docs/PYTHON_BATCH.md), [several time steps per CUDA launch](docs/CUDA_MULTISTEP.md), [one simulation on several GPUs](docs/MULTI_GPU.md), [tensor batches](docs/TENSOR_BATCH.md), [differentiable FDTD](docs/DIFFERENTIABLE_FDTD.md), [spectral adjoint](docs/SPECTRAL_ADJOINT.md), [shape gradients](docs/SHAPE_GRADIENTS.md)
 - [Streamed execution](docs/STREAMED_FDTD.md), [planner](docs/STREAMED_WORK_PLANNING.md), [restart journal](docs/STREAMED_RESTART.md), [beyond-VRAM records](docs/BEYOND_VRAM_RESTART.md), [propagated case](docs/BEYOND_VRAM_PROPAGATED.md)
 - [Photonic integrated circuits](docs/PIC.md), [mode ports](docs/OPEN_MODE_PORTS.md), [far field](docs/FARFIELD_WORKFLOW.md), [GDS](docs/GDS.md), [materials](docs/MATERIALS.md), [boundaries](docs/BOUNDARIES.md), [cylindrical coordinates](docs/CYLINDRICAL.md)
 - [Measurements and feature record](docs/MEASUREMENTS.md), [cross-solver comparison with Meep, FDTDX and BeamZ](docs/CROSS_SOLVER_COMPARISON.md), [worked comparisons with Meep](docs/MEEP_COMPARISON.md)

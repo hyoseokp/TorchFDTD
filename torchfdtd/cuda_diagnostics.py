@@ -26,6 +26,10 @@ class CudaStateDiagnostics:
         self.cp = cupy
         g = diagnostics.grid
         self.device = g.E.device.index
+        # The planes along x that the sums take: a slab of a run on several devices leaves out its ghosts.
+        first, end = getattr(g, 'owned', (0, g.E.shape[0]))
+        self.plane = math.prod(g.E.shape[1:3])
+        self.owned = first*self.plane, end*self.plane
         self.stepper = stepper
         self.arrays = []
         banks = []
@@ -129,7 +133,7 @@ extern "C" __global__ void diagnostic_partial(
 // E and H of a cell. desc: their descriptors.
 extern "C" __global__ void diagnostic_cells(const long long* desc, double* out) {
     const real *E=(const real*)desc[0], *H=(const real*)desc[5], *volume=(const real*)desc[3], *inverse=(const real*)desc[4];
-    const long long cells=desc[1]/3, start=(long long)blockIdx.x*CELLS;
+    const long long cells=desc[1]/3, start=(long long)blockIdx.x*CELLS+FROM;
     const unsigned char* codes=(const unsigned char*)desc[9]; // where set, `inverse` holds the values of each code
     double sum=0;
     float peak=0;
@@ -169,7 +173,7 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
     }
     reduce(sum,peak,bad,out);
 }
-'''.replace('FIRST', 'STRIDE*at' if stepper is None else 'at').replace('BESIDE', '1' if stepper is None else str(stepper.kernel.image_cells)).replace('REAL', real).replace('STRIDE', str(stride)).replace('PAIRED', str(int(self.paired))).replace('ROWS', str(self.rows)).replace('CELLS', str(CELLS))
+'''.replace('FIRST', 'STRIDE*at' if stepper is None else 'at').replace('BESIDE', '1' if stepper is None else str(stepper.kernel.image_cells)).replace('REAL', real).replace('STRIDE', str(stride)).replace('PAIRED', str(int(self.paired))).replace('ROWS', str(self.rows)).replace('CELLS', str(CELLS)).replace('FROM', str(self.owned[0]))
         source = source.replace('PLACE', self._place(stepper))
         with cupy.cuda.Device(self.device), self._stream():
             self.kernel, self.module = _compile(source, self.device,
@@ -211,8 +215,9 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
 
         volume = None if bool((diagnostics.volume == 1).all()) else diagnostics.volume
         codes, inverse = self.stepper.kernel.medium if diagnostics.inverse is None else (None, diagnostics.inverse)
-        add(e, 0, volume, inverse, count=g.E.numel())
-        add(h, 1, volume, codes, count=g.H.numel())
+        first, end = self.owned
+        add(e, 0, volume, inverse, count=3*end)
+        add(h, 1, volume, codes, count=3*end)
         for state, weight in zip(g.material_states, diagnostics.material_weights):
             if state.post_source:
                 add(state.P, 4)
@@ -236,8 +241,8 @@ extern "C" __global__ void diagnostic_final(const double* partial, double* out, 
         # Four to 64 elements per thread amortize the descriptor and reduction work of the blocks of a large grid.
         self.rows = min(16, max(1, sum(count for _, count, *_ in descriptors) >> 22))
         self.paired = g.E.dtype == torch.float32
-        self.cell_blocks = -(-g.E.numel()//(3*CELLS)) if self.paired else 0
-        starts = [np.arange(0, 0 if kind < 2 and self.paired else count, 1024*self.rows, dtype=np.int64) for _, count, kind, *_ in descriptors]
+        self.cell_blocks = -(-(end-first)//CELLS) if self.paired else 0
+        starts = [np.arange(3*first if kind < 2 else 0, 0 if kind < 2 and self.paired else count, 1024*self.rows, dtype=np.int64) for _, count, kind, *_ in descriptors]
         tasks = np.concatenate([np.stack((np.full_like(start, d), start), axis=1) for d, start in enumerate(starts)])
         return descriptors, factors, tasks
 

@@ -60,13 +60,15 @@ class SpectralAdjointOptions:
     adjoint_steps: time steps of the second run, by default those of the project. Rounded up to whole strides of sample_every.
     source_steps: length of the pulses that drive it, by default as short as the spacing of the frequencies allows.
     sample_every: steps between samples of the design cells, by default from the source spectrum.
-    gpu_budget_bytes: upper bound of the memory estimate, besides 80% of the free GPU memory.
+    gpu_budget_bytes: upper bound of the memory estimate, besides 80% of the free GPU memory. With several devices it holds for each.
+    devices: number of CUDA devices, or their indices, that share both runs (docs/MULTI_GPU.md). None or one: the device of epsilon.
     """
     design_cells: tuple = (None, None, None)
     adjoint_steps: int | None = None
     source_steps: int | None = None
     sample_every: int | None = None
     gpu_budget_bytes: int | None = None
+    devices: int | tuple | None = None
 
     def __post_init__(self):
         if type(self.design_cells) is not tuple or len(self.design_cells) != 3 or any(
@@ -164,6 +166,38 @@ class _Spectra:
         return float(peaks[-4:].max()/peaks.max().clamp_min(torch.finfo(peaks.dtype).tiny))
 
 
+class _SlabSpectra:
+    """The _Spectra of the design cells that each slab keeps."""
+
+    def __init__(self, slabs, box, theta, every, *, forward=None):
+        self.parts, self.forward = [], forward                # (planes of the box, _Spectra)
+        for slab in slabs:
+            first, end = max(box[0][0], slab.begin), min(box[0][1], slab.end)
+            if first < end:
+                with torch.cuda.device(slab.device):
+                    self.parts.append((slice(first-box[0][0], end-box[0][0]), _Spectra(
+                        slab.part.kernel, ((first-slab.start, end-slab.start), *box[1:]), theta, every, forward=None if forward is None else forward[len(self.parts)])))
+
+    def _each(self, method, *arguments):
+        for _, part in self.parts:
+            with torch.cuda.device(part.kernel.tensor_device):
+                getattr(part, method)(*arguments)
+
+    def sample(self, step):
+        self._each('sample', step)
+
+    def flush(self):
+        self._each('flush')
+
+    @property
+    def totals(self):
+        return [part.total for _, part in self.parts]
+
+    def residual(self):
+        peaks = torch.stack([torch.cat(part.peaks).cpu() for _, part in self.parts]).amax(dim=0)
+        return float(peaks[-4:].max()/peaks.max().clamp_min(torch.finfo(peaks.dtype).tiny))
+
+
 def _pulses(theta, steps, length, every=1):
     """Pulses [2K, length] for unit real and imaginary seeds, and their sampling stride.
 
@@ -215,6 +249,11 @@ class _SpectralPlaneSimulation:
         self.project = Project.model_validate(project.model_dump())
         _validate(self.project)
         self.box = _design_box(self.project, self.options)
+        self.devices = None
+        if self.options.devices is not None:
+            from .multi_gpu import device_list
+            found = device_list(self.options.devices)
+            self.devices = found if len(found) > 1 else None
         if (self.options.source_steps or 0) > (self.options.adjoint_steps or self.project.region.steps):
             raise ValueError('source_steps must not exceed the steps of the backward run.')
         r = self.project.region
@@ -279,10 +318,15 @@ class _SpectralPlaneSimulation:
         r = self.project.region
         real = 8 if r.precision == 'float64' else 4
         nx, ny, nz = r.shape
+        box = self.box
+        if self.devices is not None:                          # the largest slab with its ghosts
+            nx = -(-nx//len(self.devices))
+            box = ((0, min(nx, box[0][1]-box[0][0])), *box[1:])
+            nx += 10
         cells = nx*ny*(-(-nz//16)*16)
         layers = [sum(r.pml_layers(a, s)+1 for s in (0, 1) if r.boundaries.pair(a)[s].kind == 'pml') for a in range(3)]
         psi = 16*real*(layers[0]*ny*nz+layers[1]*nx*nz+layers[2]*nx*ny)
-        design = 3*math.prod(end-first for first, end in self.box) if record else 0
+        design = 3*math.prod(end-first for first, end in box) if record else 0
         points = sum(len(plan['weights']) for _, plan, _ in self.planes)
         spectra = 2*frequency_count*design*real
         # Fields in two banks, inverse permittivity with the gains of the kernel or its codes, samples and transforms.
@@ -298,7 +342,8 @@ class _SpectralPlaneSimulation:
         needed = self._reservation(frequencies, record=record)
         # Free memory already excludes the spectra held by autograd. Count them once against the total budget.
         budget = self.options.gpu_budget_bytes
-        limit = saved+cuda_budget_limit(device, needed['gpu_reservation_bytes']-saved, None if budget is None else budget-saved)
+        limit = saved+min(cuda_budget_limit(d, needed['gpu_reservation_bytes']-saved, None if budget is None else budget-saved)
+                          for d in self.devices or (device,))
         if needed['gpu_reservation_bytes'] > limit:
             raise ValueError(f'gradient="spectral" needs about {needed["gpu_reservation_bytes"]/2**30:.2f} GiB of GPU memory and '
                              f'{limit/2**30:.2f} GiB are available. {needed["design_spectra_bytes"]/2**30:.2f} GiB of it hold the spectra of the '
@@ -340,16 +385,7 @@ class _SpectralPlaneSimulation:
             for segment in segments:
                 segment['psi'] = None                         # the kernel has CPML memory of its own
         system.segments = []
-        sources = {family: [] for family in 'EH'}
-        if planes:
-            for family in 'EH':
-                for loc, component, values, profile in system.sources[family]:
-                    if profile is not None:
-                        raise ValueError('gradient="spectral" does not support sources with a spatial profile.')
-                    box = tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, system.shape))
-                    if all(a < d and c < b for (a, b), (c, d) in zip(box, self.box)):
-                        raise ValueError('design_cells must not hold cells of a source.')
-                    sources[family].append((component, box, values))
+        sources = self._driven(system.sources) if planes else {family: [] for family in 'EH'}
         for plane in planes:
             plane.grid = grid
         spectra = [PlaneSpectra(planes)] if planes else []
@@ -361,6 +397,19 @@ class _SpectralPlaneSimulation:
         if planes:                                           # the forward run already tried coding the same medium
             codes = material_codes(grid.inverse_permittivity)
         return system, kernel, codes, spectra
+
+    def _driven(self, terms):
+        """The sources (component, box, values) of YeePass from {'E': [(location, component, values, profile)], 'H': [...]}."""
+        sources = {family: [] for family in 'EH'}
+        for family in 'EH':
+            for loc, component, values, profile in terms[family]:
+                if profile is not None:
+                    raise ValueError('gradient="spectral" does not support sources with a spatial profile.')
+                box = tuple(i.indices(n)[:2] if isinstance(i, slice) else (int(i), int(i)+1) for i, n in zip(loc, self.project.region.shape))
+                if all(a < d and c < b for (a, b), (c, d) in zip(box, self.box)):
+                    raise ValueError('design_cells must not hold cells of a source.')
+                sources[family].append((component, box, values))
+        return sources
 
     def _tune(self, kernel, kind):
         """The block length of the fastest trial passes, which later calls on such a grid take over."""
@@ -420,6 +469,45 @@ class _SpectralPlaneSimulation:
         report.update(forward_seconds=time.perf_counter()-started, steps_per_launch=kernel.T)
         return fields, design.total if record else None, codes
 
+    def _forward_slabs(self, epsilon, theta, report, record):
+        """_forward on several devices. The spectra of the design cells and the material codes stay on them, one entry per slab."""
+        from .cuda_multistep import _best_steps
+        from .injection import source_terms, validate_oneway_materials
+        from .multi_gpu import WholeGrid, lay_out, start_slabs
+        started, r = time.perf_counter(), self._internal.region
+        whole, planes = WholeGrid(r, (), self.devices), self._observers(epsilon, theta)
+        if any(s.enabled and s.injection == 'oneway' for s in self._internal.sources):
+            validate_oneway_materials(self._internal, epsilon, None)
+        terms = {family: [] for family in 'EH'}
+        for source in self._internal.sources:
+            for component, loc, values, profile in source_terms(self._internal, source):
+                terms[component[0]].append((loc, 'xyz'.index(component[1].lower()), torch.as_tensor(values, device=epsilon.device, dtype=epsilon.dtype), profile))
+        for plane in planes:
+            plane.grid = whole
+        slabs = lay_out(whole, range(min(4, _best_steps(whole)), 1, -1), self._driven(terms), planes)
+        run = start_slabs(whole, slabs, epsilon, r.steps, planes, kind='forward')
+        every = r.steps
+        if record:
+            every = self._sampling((values for family in 'EH' for _, _, values, _ in terms[family]), theta, r.steps, run.T)
+            design = _SlabSpectra(slabs, self.box, theta, every)
+        report['sample_every'] = every if record else None
+        for step in range(0, r.steps, every):
+            count = min(every, r.steps-step)
+            for part in range(0, count, run.width):
+                run.advance(min(run.width, count-part))
+            if record and count == every:
+                design.sample(step+every)
+        run.collect()
+        fields = torch.cat([plane.value for plane in planes], dim=1)
+        if not bool(torch.isfinite(torch.view_as_real(fields)).all()):
+            raise RuntimeError('The spectra of the planes became nonfinite.')
+        if record:
+            design.flush()
+            report['forward_residual'] = design.residual()
+        run.synchronize()
+        report.update(forward_seconds=time.perf_counter()-started, steps_per_launch=run.T, devices=[device.index for device in self.devices])
+        return fields, design.totals if record else None, [slab.part.codes for slab in slabs]
+
     def _seeds(self, epsilon, theta, gradient):
         """Boxes of driven cells and the transforms [2K][cell] of their increments, over a common scale."""
         r, C = self.project.region, self.project.region.rectangular_courant
@@ -469,24 +557,36 @@ class _SpectralPlaneSimulation:
         steps = every*math.ceil(steps/every)                  # whole strides, which take in the end of the pulse
         rows = self._rows(every)
         basis = torch.nn.functional.pad(basis, (0, -pulse % rows)).to(values)
-        system, kernel, codes, _ = self._prepare(epsilon, feeds=feeds, feed_steps=rows, most=report['steps_per_launch'], codes=codes)
-        system.grid.E = system.grid.H = None
-        kernel.allocate(codes=codes)
-        system.grid.inverse_permittivity = None
-        self._tune(kernel, 'adjoint')
-        design = _Spectra(kernel, self.box, theta, every, forward=spectra)
+        if self.devices is None:
+            system, kernel, codes, _ = self._prepare(epsilon, feeds=feeds, feed_steps=rows, most=report['steps_per_launch'], codes=codes)
+            system.grid.E = system.grid.H = None
+            kernel.allocate(codes=codes)
+            system.grid.inverse_permittivity = None
+            self._tune(kernel, 'adjoint')
+            design = _Spectra(kernel, self.box, theta, every, forward=spectra)
+            fed = [(kernel, basis, values)]
+        else:
+            from .multi_gpu import FedSlabs, WholeGrid, lay_out
+            slabs = lay_out(WholeGrid(self._internal.region, (), self.devices), range(report['steps_per_launch'], 1, -1), {'E': [], 'H': []},
+                            feeds=feeds, feed_steps=rows)
+            kernel = FedSlabs(slabs, epsilon, codes if slabs[0].part.kernel.T == report['steps_per_launch'] else [None]*len(slabs))
+            design = _SlabSpectra(slabs, self.box, theta, every, forward=spectra)
+            fed = [(slab.part.kernel, basis.to(slab.device), torch.cat([values[:, cells] for cells in slab.part.fed], dim=1).to(slab.device))
+                   for slab in slabs if slab.part.fed]
         for step in range(0, steps, every):
             driven = step < basis.shape[1]
             if driven and step % rows == 0:
-                torch.matmul(basis[:, step:step+rows].T, values, out=kernel.feed)
+                for part, waves, amplitudes in fed:
+                    torch.matmul(waves[:, step:step+rows].T, amplitudes, out=part.feed)
             for part in range(0, every, kernel.T):
                 kernel.launch(min(kernel.T, every-part), step % rows+part if driven else -1)
             design.sample(step+every)
         design.flush()
         residual = design.residual()
-        total = design.total.view(design.shape).permute(0, 2, 3, 1)*(scale/self.project.region.rectangular_courant)
         target = result[tuple(slice(*edges) for edges in self.box)]
-        target.copy_(total if epsilon.ndim == 4 else total.sum(dim=-1))
+        for x, part in [(slice(None), design)] if self.devices is None else design.parts:
+            total = part.total.view(part.shape).permute(0, 2, 3, 1)*(scale/self.project.region.rectangular_courant)
+            target[x].copy_(total if epsilon.ndim == 4 else total.sum(dim=-1))
         if not bool(torch.isfinite(target).all()):
             raise RuntimeError('The material gradient is nonfinite.')
         torch.cuda.synchronize(epsilon.device)
@@ -536,10 +636,11 @@ class _Spectral(torch.autograd.Function):
     @staticmethod
     def forward(ctx, epsilon, model, theta, report):
         record = ctx.needs_input_grad[0]
+        run = model._forward if model.devices is None else model._forward_slabs
         with _full_products():
-            fields, spectra, codes = model._forward(epsilon, theta, report, record)
+            fields, spectra, codes = run(epsilon, theta, report, record)
         if record:
-            ctx.save_for_backward(epsilon, spectra)
+            ctx.save_for_backward(epsilon, *([spectra] if model.devices is None else spectra))
             ctx.model, ctx.theta, ctx.report, ctx.codes = model, theta, report, codes
         return fields
 
@@ -547,8 +648,8 @@ class _Spectral(torch.autograd.Function):
     def backward(ctx, gradient):
         if torch.is_grad_enabled():
             raise RuntimeError('gradient="spectral" supports first derivatives only.')
-        epsilon, spectra = ctx.saved_tensors
-        ctx.model._admit(len(ctx.theta), epsilon.device, saved=spectra.numel()*spectra.element_size())
+        epsilon, *spectra = ctx.saved_tensors
+        ctx.model._admit(len(ctx.theta), epsilon.device, saved=max(s.numel()*s.element_size() for s in spectra))
         with _full_products():
-            result = ctx.model._backward(epsilon, spectra, ctx.codes, ctx.theta, gradient, ctx.report)
+            result = ctx.model._backward(epsilon, spectra[0] if ctx.model.devices is None else spectra, ctx.codes, ctx.theta, gradient, ctx.report)
         return result, None, None, None

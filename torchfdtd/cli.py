@@ -26,6 +26,7 @@ def main(argv=None):
     run = sub.add_parser('run', help='Run a saved JSON project')
     run.add_argument('project')
     run.add_argument('--output', default='results/simulation.npz')
+    run.add_argument('--devices', type=int, help='Number of CUDA devices that share the run (docs/MULTI_GPU.md)')
     batch = sub.add_parser('batch', help='Run a JSON case list concurrently without the UI')
     batch.add_argument('manifest', help='JSON list of {id, project: path or Project object, parameters: {}}')
     batch.add_argument('--output', required=True, help='Directory for per-case NPZ and resumable metadata')
@@ -80,7 +81,7 @@ def main(argv=None):
         uvicorn.run(create_app(memory_admission=args.memory_admission), host=args.host, port=args.port)
     elif args.command == 'run':
         project = Project.load(args.project)
-        result = Simulation(project).run()
+        result = Simulation(project, devices=args.devices).run()
         result.summary['warnings'] = list(result.summary['warnings'])+stability_warnings(project)
         result.save(args.output)
         print(json.dumps(result.summary, indent=2))

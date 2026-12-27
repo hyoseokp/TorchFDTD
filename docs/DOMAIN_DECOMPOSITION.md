@@ -7,7 +7,8 @@ There is no replicated global field/material allocation and no gather API.
 This is an experimental foundation, not a complete distributed `Simulation`
 or `PeriodicLayerResponse` execution route. Slabs with CPML, walls, sources,
 observations and the differentiable and reversible solvers use
-`SlabDecomposition` instead; see [DISTRIBUTED.md](DISTRIBUTED.md).
+`SlabDecomposition` instead; see [DISTRIBUTED.md](DISTRIBUTED.md). A whole
+`Simulation` runs on several GPUs with `devices=N`; see [MULTI_GPU.md](MULTI_GPU.md).
 
 ## Supported contract
 

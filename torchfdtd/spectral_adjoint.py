@@ -51,6 +51,17 @@ def _full_products():
             torch.set_float32_matmul_precision(precision)
 
 
+@contextmanager
+def _ordered_sums():
+    """index_add_ on CUDA adds in one order, so that repeated gradients are equal bit for bit."""
+    enabled, warn = torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+    torch.use_deterministic_algorithms(True, warn_only=True)
+    try:
+        yield
+    finally:
+        torch.use_deterministic_algorithms(enabled, warn_only=warn)
+
+
 @dataclass(frozen=True)
 class SpectralAdjointOptions:
     """Settings of gradient="spectral".
@@ -523,8 +534,9 @@ class _SpectralPlaneSimulation:
                 sizes = [end-first for first, end in box]
                 place = ((at[0]-box[0][0])*sizes[1]+at[1]-box[1][0])*sizes[2]+at[2]-box[2][0]
                 q = torch.zeros((len(theta), math.prod(sizes)), dtype=g.dtype, device=g.device)
-                for corner, w in zip(place, weight[used]):
-                    q.index_add_(1, torch.as_tensor(corner, device=g.device), g*torch.as_tensor(w, device=g.device, dtype=epsilon.dtype))
+                with _ordered_sums():
+                    for corner, w in zip(place, weight[used]):
+                        q.index_add_(1, torch.as_tensor(corner, device=g.device), g*torch.as_tensor(w, device=g.device, dtype=epsilon.dtype))
                 family, component = name[0], 'xyz'.index(name[1])
                 if family == 'E':
                     medium = epsilon[tuple(slice(*edges) for edges in box)]

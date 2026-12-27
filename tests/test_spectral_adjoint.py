@@ -7,7 +7,7 @@ import torch
 
 from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Source,
                        SpectralAdjointOptions)
-from torchfdtd.spectral_adjoint import _Spectra, _SpectralPlaneSimulation, _pulses
+from torchfdtd.spectral_adjoint import _Spectra, _SpectralPlaneSimulation, _ordered_sums, _pulses
 
 gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
 SHAPE = 24, 20, 48
@@ -351,3 +351,16 @@ def test_tf32_products_do_not_change_the_gradient():
     finally:
         torch.set_float32_matmul_precision(before)
     assert torch.equal(values[0], values[1]) and torch.equal(values[0], values[2])
+
+
+@gpu
+def test_sums_over_shared_cells_have_one_order():
+    """Points of a plane that share a cell are added on the GPU in one order, so that repeated gradients are equal bit for bit."""
+    cells = torch.randint(0, 50, (200000,), device='cuda')
+    values = torch.randn(2, 200000, dtype=torch.complex64, device='cuda')
+    def total():
+        with _ordered_sums():
+            return torch.zeros((2, 50), dtype=values.dtype, device='cuda').index_add_(1, cells, values)
+    first = total()
+    assert all(torch.equal(total(), first) for _ in range(20))
+    assert not torch.are_deterministic_algorithms_enabled()

@@ -1,0 +1,282 @@
+{
+  "schema": "torchfdtd-multi-gpu-v1",
+  "scenes": {
+    "film": {
+      "shape": [
+        800,
+        800,
+        1056
+      ],
+      "devices": {
+        "1": {
+          "steps": 1000,
+          "first_wall_seconds": 14.780371627071872,
+          "wall_seconds": [
+            10.282010434893891,
+            8.654769326094538
+          ],
+          "loop_seconds": [
+            6.421176553005353,
+            4.730875466018915
+          ],
+          "cell_steps_per_second": 142857279768.712,
+          "peak_allocated_bytes": [
+            44545664512
+          ]
+        },
+        "2": {
+          "steps": 1000,
+          "first_wall_seconds": 11.681959406938404,
+          "wall_seconds": [
+            7.410712947836146,
+            7.813674709992483
+          ],
+          "loop_seconds": [
+            3.2698877220973372,
+            3.2715943281073123
+          ],
+          "cell_steps_per_second": 206685995801.25943,
+          "peak_allocated_bytes": [
+            24599409152,
+            22298096128
+          ]
+        },
+        "4": {
+          "steps": 1000,
+          "first_wall_seconds": 11.506920858984813,
+          "wall_seconds": [
+            7.218873888021335,
+            7.126094455132261
+          ],
+          "loop_seconds": [
+            2.9813043219037354,
+            2.977418001042679
+          ],
+          "cell_steps_per_second": 226988618918.58105,
+          "peak_allocated_bytes": [
+            13740588544,
+            11591891968,
+            11591896064,
+            11591883776
+          ]
+        }
+      }
+    },
+    "box": {
+      "shape": [
+        512,
+        512,
+        512
+      ],
+      "devices": {
+        "1": {
+          "steps": 2000,
+          "first_wall_seconds": 6.190576205961406,
+          "wall_seconds": [
+            2.05700822500512,
+            2.0591467230115086,
+            2.0564439850859344
+          ],
+          "loop_seconds": [
+            1.9613003660924733,
+            1.9654401179868728,
+            1.964565038913861
+          ],
+          "cell_steps_per_second": 136866061232.0222,
+          "peak_allocated_bytes": [
+            7311226880
+          ]
+        },
+        "2": {
+          "steps": 2000,
+          "first_wall_seconds": 4.361151359044015,
+          "wall_seconds": [
+            1.469764324836433,
+            1.4600338540039957,
+            1.4566264010500163
+          ],
+          "loop_seconds": [
+            1.2483341151382774,
+            1.2489422569051385,
+            1.245856586145237
+          ],
+          "cell_steps_per_second": 215462565262.47302,
+          "peak_allocated_bytes": [
+            3705187840,
+            3696781824
+          ]
+        },
+        "4": {
+          "steps": 2000,
+          "first_wall_seconds": 4.352596757002175,
+          "wall_seconds": [
+            1.5109594559762627,
+            1.2760209301486611,
+            1.2736232068855315
+          ],
+          "loop_seconds": [
+            1.1217678820248693,
+            1.0908629819750786,
+            1.0909418931696564
+          ],
+          "cell_steps_per_second": 246076235453.494,
+          "peak_allocated_bytes": [
+            1958778880,
+            2012770304,
+            2012753920,
+            1950372352
+          ]
+        }
+      }
+    },
+    "gradient": {
+      "shape": [
+        1024,
+        1024,
+        256
+      ],
+      "devices": {
+        "1": {
+          "steps": 2000,
+          "first_wall_seconds": 18.511945752892643,
+          "wall_seconds": [
+            12.651292148977518,
+            12.593980391975492
+          ],
+          "loop_seconds": [
+            12.593139617005363,
+            12.533049701945856
+          ],
+          "cell_steps_per_second": 85672829002.9276,
+          "peak_allocated_bytes": [
+            27767928832
+          ]
+        },
+        "2": {
+          "steps": 2000,
+          "first_wall_seconds": 12.908171596005559,
+          "wall_seconds": [
+            7.949275359045714,
+            7.918066971935332
+          ],
+          "loop_seconds": [
+            7.884759381180629,
+            7.855052262078971
+          ],
+          "cell_steps_per_second": 136694421395.97125,
+          "peak_allocated_bytes": [
+            25299574784,
+            22270253056
+          ]
+        },
+        "4": {
+          "steps": 2000,
+          "first_wall_seconds": 11.376031305873767,
+          "wall_seconds": [
+            6.196887098951265,
+            6.170954521046951
+          ],
+          "loop_seconds": [
+            6.126828654902056,
+            6.100445274962112
+          ],
+          "cell_steps_per_second": 176010401799.18155,
+          "peak_allocated_bytes": [
+            17661730304,
+            15947321344,
+            10237800960,
+            10237810688
+          ]
+        }
+      }
+    },
+    "large": {
+      "shape": [
+        2560,
+        1024,
+        1024
+      ],
+      "devices": {
+        "4": {
+          "steps": 400,
+          "first_wall_seconds": 32.40249935979955,
+          "wall_seconds": [
+            20.104258639970794
+          ],
+          "loop_seconds": [
+            2.7632855279371142
+          ],
+          "cell_steps_per_second": 388574330500.5417,
+          "peak_allocated_bytes": [
+            52612259840,
+            44104242176,
+            44104244224,
+            44104238080
+          ]
+        }
+      }
+    }
+  },
+  "date": "2026-12-27",
+  "gpu": "NVIDIA GH200 120GB",
+  "torch": "2.7.0a0+7c8ec84dab.nv25.03",
+  "cuda": "12.8",
+  "torchfdtd": "1.11.1 with commit f6b83a7",
+  "node": "four GH200, used by no other job",
+  "nccl_slab_decomposition": {
+    "checkpointed": {
+      "cells": [
+        160,
+        96,
+        96
+      ],
+      "steps": 120,
+      "processes": [
+        1,
+        2,
+        4
+      ],
+      "signals_sha256": "d169a2da89af391fb543486feffb566e4c7171d416e7661d921c439f27b430dd",
+      "gradient_sha256_of_blocks": {
+        "2": [
+          "dcb76a5a8315ba6fb56a08c5e87dcc748d7e216e485e2852397b7704520fa5ce",
+          "75c242d5c32eaebab3ccc322d6979d26ed27c42547ad068a92ecd2aad66e45fa"
+        ],
+        "4": [
+          "5fab0e8a7fe2b441365007e216e76835cec6f54e911a19b1a49911c715f7df82",
+          "b6f1822d6a857082fbad45dd97d4c20df91c57cbdffe8de51c696e9dc6c46021",
+          "69c7cf5a96a362c94b5f9336168d1f860f7b24816207cd619980891f915725d4",
+          "6a27faac47f5d5aeef4cee2c524317319393dc765e96347360b41825edb93551"
+        ]
+      },
+      "equal": true
+    },
+    "reversible": {
+      "cells": [
+        160,
+        96,
+        96
+      ],
+      "steps": 120,
+      "processes": [
+        1,
+        2,
+        4
+      ],
+      "signals_sha256": "d169a2da89af391fb543486feffb566e4c7171d416e7661d921c439f27b430dd",
+      "gradient_sha256_of_blocks": {
+        "2": [
+          "e06e6a2c4226b3f0bfa19eca089c2525e037db2d32b1e090096f926b0d7ee8fe",
+          "ca429f0785d8146857fbb55af1f537d6b74485c157e747c936875f5ee2509883"
+        ],
+        "4": [
+          "c78d958919341b6b28c1cb9df1d2e4759fe3b9d518daa40765e8c49c68763a86",
+          "d2ef1ea9e048d580b921855300910ceed58b126357d92573357f00abea5bd051",
+          "d3e04b31c1b801ec3afb7227758f70ca198fc034ea6721a72d66ad00e56d05cf",
+          "a288cad9ea89d0fe86cf32faa8959085a999a93e18a75c6fd7a934511c21b9f1"
+        ]
+      },
+      "equal": true
+    }
+  }
+}

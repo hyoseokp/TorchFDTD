@@ -58,6 +58,29 @@ point, plane and one-way sources. The following are refused with the reason befo
 Gradients on several devices exist for `gradient="spectral"`. The recorded and checkpointed gradients divide a problem among
 processes instead ([DISTRIBUTED.md](DISTRIBUTED.md)).
 
+## Speed
+
+Time stepping speed on a node with four NVIDIA GH200s that ran nothing else, in 10⁹ cell updates per second, with the gain over
+one GPU in brackets. FP32, four steps per launch, the fastest of two or three repeats (one for the last scene). The results of
+two and four GPUs were equal bit for bit to those of one. The gradient counts the updates of both of its runs.
+
+| Scene | Cells | 1 GPU | 2 GPUs | 4 GPUs |
+|---|---|---:|---:|---:|
+| Film, two planes of 20 frequencies | 800 × 800 × 1056 | 143 | 207 (1.45×) | 227 (1.59×) |
+| Box, CPML on all faces | 512 × 512 × 512 | 137 | 215 (1.57×) | 246 (1.80×) |
+| Gradient of a metasurface layer, 3 frequencies | 1024 × 1024 × 256 | 86 | 137 (1.60×) | 176 (2.05×) |
+| Film of 2.7 × 10⁹ cells, two planes of 20 frequencies | 2560 × 1024 × 1024 |  |  | 389 |
+
+Two GPUs are 1.5 to 1.6 times as fast as one, and four are 1.6 to 2.1 times. Four pay off mainly for grids that one GPU cannot
+hold: the last film has more cells than one device accepts. These speeds leave out the preparation. A whole run of the first film with its
+results took 8.7 s on one GPU and 7.1 s on four, because sampling the permittivity takes the same time on any number of devices.
+
+```bash
+python -m benchmarks.multi_gpu --devices 1 2 4 --output speed.json
+```
+
+The measurements are in [multi_gpu_gh200.json](validation/multi_gpu_gh200.json).
+
 ## Choosing the number of devices
 
 Each cut costs about 2(T+1) planes that two devices compute twice, and a copy. The slabs should therefore be much thicker than

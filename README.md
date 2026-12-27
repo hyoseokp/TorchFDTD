@@ -276,6 +276,8 @@ Time stepping speed on one NVIDIA GH200 (96 GB HBM3), in 10⁹ cell updates per 
 
 TorchFDTD 1.9.0 and later [advance several time steps per kernel launch](docs/CUDA_MULTISTEP.md), with the same results bit for bit. These runs set `steps_per_launch=4` (2 in double precision, and 8 in 2D with 1.10.0); by default a run takes several steps per launch once it is long enough to repay compiling the kernel. Each speed is the median of three runs, with 1.9.0 and 1.10.0 of three on each of two GPUs, that follow a first run, which also compiles the kernels. The scenes are in [benchmarks/throughput.py](benchmarks/throughput.py) and the times in [docs/validation/throughput_gh200.json](docs/validation/throughput_gh200.json).
 
+**Several GPUs.** `Simulation(project, devices=4)` runs one simulation on four GPUs with the same results bit for bit. The 512³ box above runs 1.57 times as fast on two GH200s and 1.80 times on four, the film 1.45 and 1.59 times, and the spectral gradient of a metasurface layer 1.60 and 2.05 times. Four GH200s also run a film of 2560 × 1024 × 1024 cells, more than one device accepts, at 389 × 10⁹ cell updates per second ([docs/MULTI_GPU.md](docs/MULTI_GPU.md#speed)).
+
 [docs/CROSS_SOLVER_COMPARISON.md](docs/CROSS_SOLVER_COMPARISON.md) compares TorchFDTD with Meep, FDTDX and BeamZ. [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md) holds the measurements on other hardware, and [docs/BEYOND_VRAM_FP32.md](docs/BEYOND_VRAM_FP32.md) and [docs/BEYOND_VRAM_RESTART.md](docs/BEYOND_VRAM_RESTART.md) those of runs larger than the GPU memory.
 
 ## Compared with Meep on the same GPU

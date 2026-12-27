@@ -106,10 +106,10 @@ def main():
                 if not all(np.array_equal(a, b) for a, b in zip(reference, values, strict=True)):
                     raise ArithmeticError(f'{name}: {count} devices change the result.')
             row = dict(steps=project.region.steps, first_wall_seconds=walls[0], wall_seconds=walls[1:], loop_seconds=loops[1:],
-                       cell_steps_per_second=updates/statistics.median(loops[1:]),
+                       cell_steps_per_second=updates/min(loops[1:]),
                        peak_allocated_bytes=[torch.cuda.max_memory_allocated(device) for device in range(count)])
             record['scenes'].setdefault(name, dict(shape=project.region.shape, devices={}))['devices'][str(count)] = row
-            print(f'{name} {count}: {row["cell_steps_per_second"]/1e9:.1f} Gcell-steps/s, loop {statistics.median(loops[1:]):.2f} s, '
+            print(f'{name} {count}: {row["cell_steps_per_second"]/1e9:.1f} Gcell-steps/s, loop {min(loops[1:]):.2f} s, '
                   f'run {statistics.median(walls[1:]):.2f} s, first {walls[0]:.2f} s', flush=True)
             args.output.write_text(json.dumps(record, indent=2)+'\n', encoding='utf-8')
             del runs

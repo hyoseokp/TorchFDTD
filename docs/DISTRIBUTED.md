@@ -84,7 +84,8 @@ Verified configurations:
 | RTX 3060 thread ranks, reversible fused CUDA forward, interior kernels and fused adjoint | 1, 2, 4 | `torch.equal` |
 | Online point spectra and collocated planes | 2, 4 | within 1e-6 relative |
 
-Multiple GPUs with NCCL have not been run in this repository.
+With NCCL on one, two and four GH200s of a node the checkpointed and reversible signals and gradients were equal bit for bit
+(160 × 96 × 96 cells, 120 steps, [record](validation/multi_gpu_gh200.json)). NCCL between nodes has not been run.
 
 ## Contract and limits
 

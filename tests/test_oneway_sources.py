@@ -1,11 +1,27 @@
 import numpy as np
 import pytest
 import torch
-from torchfdtd import Project, Simulation, Source, Structure, RunControl, FDTD, run_tensor_batch
+from torchfdtd import FieldMonitor, Project, Simulation, Source, Structure, RunControl, FDTD, run_tensor_batch
 from torchfdtd.injection import oneway_plan, oneway_tables, validate_oneway_materials
 from torchfdtd.source_preview import preview_source
 from torchfdtd.run_control import source_end_time
 from benchmarks.oneway_sources import plane_project, long_line_reference
+
+
+@pytest.mark.parametrize('backend', ['cpu', 'auto', 'cuda'])
+def test_oneway_metadata_is_independent_of_field_monitor_storage(backend):
+    from torchfdtd.solver import estimate
+    p = plane_project(dimension='2d')
+    p.region.backend = backend
+    p.region.cuda_kernel = p.region.cuda_monitor_kernel = 'torch'
+    plane, = estimate(p)['oneway_planes']
+    assert plane['source_id'] == p.sources[0].id and plane['normal'] == 'x'
+    p.monitors.append(FieldMonitor(normal='x', size=(0, .3, 1)))
+    assert estimate(p)['oneway_planes'] == [plane]
+    if backend == 'cpu':
+        assert Simulation(p).run().summary['oneway_planes'] == [plane]
+    p.sources = []
+    assert estimate(p)['oneway_planes'] == []
 
 
 @pytest.mark.parametrize('axis',[0,1,2])

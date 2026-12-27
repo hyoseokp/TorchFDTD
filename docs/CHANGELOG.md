@@ -17,6 +17,11 @@ Commits that only record validation evidence or documentation ("Record ...",
 
 - Repeated FP32 gradients of `gradient="spectral"` on CUDA are equal bit for bit. The GPU added the drive of points that share a cell in changing order, so that about 1 gradient in 25 of a test scene differed by 4e-6 of its norm. Earlier gradients stay valid (8a30438).
 
+### Validation scope
+
+- On a GH200 GPU node shared with other jobs (Linux aarch64, torch 2.7 of NVIDIA's PyTorch 25.03 container), 6,205 tests passed with the release candidate 92810ab, 111 were skipped and 16 failed. One failed because the install record of this version was missing, and two because another job had filled the GPU; all three pass now. The other 13 are those that failed there with 1.11.0, for the reasons named in its section. The tests of runs on several GPUs passed with four GH200s of this node.
+- A clean CPU and CUDA install of the 1.12.0 wheel on a GH200 (Python 3.12, torch 2.9.1, CuPy for CUDA 12) passed every step, including a fused CUDA forward run and the README examples. The Verify CI and the Install workflow (CPU only) passed on the release commit. Neither the test suite with CUDA on Windows or x86-64 Linux nor runs on several GPUs other than the GH200 were tested for this release.
+
 ## 1.11.1 (2026-12-27)
 
 ### Added

@@ -117,6 +117,32 @@ def test_fixed_model_identity_and_budget_changes_are_not_reused(tmp_path):
         module(d)
 
 
+def test_cache_distinguishes_independent_matmul_settings(tmp_path):
+    cuda = torch.backends.cuda.matmul
+    cpu = getattr(torch.backends.mkldnn, 'matmul', None)
+    if not hasattr(cuda, 'fp32_precision') or not hasattr(cpu, 'fp32_precision'):
+        pytest.skip('PyTorch has no per-operator precision settings')
+    cache = PeriodicResponseCache(1024**2, max_entries=16)
+    module = model('cpu', 'resident', tmp_path, dtype=torch.float32, response_cache=cache)
+    d = torch.full((2, 2), .3, requires_grad=True)
+    saved = cuda.fp32_precision, cpu.fp32_precision
+    module.last_report = {}
+    try:
+        with patch.object(module, '_compute_response', lambda p:p.square().sum().expand(2, 4)):
+            cuda.fp32_precision, cpu.fp32_precision = 'tf32', 'ieee'
+            result = module(d)
+            torch.testing.assert_close(result, module(d))
+            cpu.fp32_precision = 'tf32'
+            module(d)
+            cuda.fp32_precision = 'ieee'
+            module(d)
+            assert cache.statistics()['forward_misses'] == 3 and cache.statistics()['forward_hits'] == 1
+            with pytest.raises(RuntimeError, match='execution context changed'):
+                result.sum().backward()
+    finally:
+        cuda.fp32_precision, cpu.fp32_precision = saved
+
+
 def test_execution_context_change_before_cached_backward_is_rejected(tmp_path):
     cache = PeriodicResponseCache(1024**2, max_entries=16)
     module = model('cpu', 'resident', tmp_path, dtype=torch.float32, response_cache=cache)

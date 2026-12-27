@@ -148,7 +148,8 @@ Its reuse still applies the current sigmoid derivative outside the cache.
 This example does not reproduce any particular fabrication or CR protocol.
 
 Reuse requires identical density bytes, fixed physical model and execution
-context. A stored VJP also requires an identical incoming objective seed. A
+context. Where PyTorch allows separate CPU and CUDA matrix product precision
+settings, the cache tracks both. A stored VJP also requires an identical incoming objective seed. A
 changed seed recomputes its VJP. A changed density recomputes the response and
 VJP. There is no approximate matching or interpolation. Before storing a new
 VJP, replay must reproduce its forward response exactly. Context changes before

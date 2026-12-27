@@ -299,8 +299,16 @@ class PeriodicLayerResponse(torch.nn.Module):
     def _response_namespace(self):
         device = self._execution_device
         index = torch.cuda.current_device() if device.type == 'cuda' and device.index is None else device.index
-        return (self._response_key, device.type, index, torch.get_num_threads(),
-            torch.get_float32_matmul_precision(), torch.are_deterministic_algorithms_enabled())
+        if hasattr(torch.backends.cuda.matmul, 'fp32_precision'):
+            # A single precision string cannot represent different CPU and CUDA
+            # policies. Include the defaults inherited by per-operator settings.
+            cpu, cuda = torch.backends.mkldnn, torch.backends.cuda
+            precision = tuple(getattr(backend, 'fp32_precision', None) for backend in
+                              (torch.backends, cpu, getattr(cpu, 'matmul', None), cuda, cuda.matmul))
+        else:
+            precision = torch.get_float32_matmul_precision()
+        return (self._response_key, device.type, index, torch.get_num_threads(), precision,
+                torch.are_deterministic_algorithms_enabled())
 
     def _validate_response_cache(self, namespace):
         self.plan()

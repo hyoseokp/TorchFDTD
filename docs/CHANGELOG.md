@@ -7,6 +7,15 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Fixed
+
+- `estimate` checks custom frequencies against the monitor's effective settings, including inherited ones. CPU and automatic runs keep the launch coordinates in `oneway_planes` even with frequency monitors. The grid alignment warning now searches sorted nodes and stops after finding enough names to display (c7c9bd3).
+- Diffraction checks reject complex 2D periods and Bloch wavevectors, fractional orders that rounded to integers and orders that overflowed the Nyquist check. The [interpolation advice](RADIATION.md#2d-gratings) now distinguishes the two polarizations. Valid order powers are unchanged (0b27cc4).
+- `diffraction_record` reports scalar orders for 2D lines, accepts CUDA order tensors and rejects a reference of a different dimension. `ResultRecord.as_dict()` exports nonfinite numbers as JSON null while preserving the NumPy arrays and reasons (0b27cc4).
+- The spectral adjoint works with separate PyTorch CPU and CUDA precision settings. Overlapping calls keep their full FP32 products and ordered sums until the last call exits, then restore the caller's settings. A strict deterministic policy stays strict (588ba61).
+
 ## 1.12.0 (2026-12-27)
 
 ### Added

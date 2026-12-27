@@ -1,5 +1,6 @@
 """gradient="spectral": derivatives from two runs of the kernels with several steps per launch."""
 import math
+from contextlib import ExitStack
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ import torch
 
 from torchfdtd import (AdjointOptions, DifferentiableSimulation, FieldMonitor, Project, Region, Source,
                        SpectralAdjointOptions)
-from torchfdtd.spectral_adjoint import _Spectra, _SpectralPlaneSimulation, _ordered_sums, _pulses
+from torchfdtd.spectral_adjoint import _Spectra, _SpectralPlaneSimulation, _full_products, _ordered_sums, _pulses
 
 gpu = pytest.mark.skipif(not torch.cuda.is_available(), reason='CUDA unavailable')
 SHAPE = 24, 20, 48
@@ -336,6 +337,51 @@ def test_short_pulse_reduces_the_stride_or_refuses_unresolved_frequencies():
         _pulses(theta*torch.tensor([1, 1, .9001]), 400, None)
 
 
+def test_overlapping_spectral_settings_restore_after_the_last_exit(monkeypatch):
+    # Enter A, enter B, finish A, finish B. This order is possible in different threads.
+    matmul = SimpleNamespace(fp32_precision='tf32')
+    monkeypatch.setattr(torch.backends.cuda, 'matmul', matmul)
+    with pytest.raises(RuntimeError, match='aborted'):
+        with ExitStack() as first, ExitStack() as second:
+            first.enter_context(_full_products())
+            second.enter_context(_full_products())
+            first.close()
+            assert matmul.fp32_precision == 'ieee'
+            raise RuntimeError('aborted')
+    assert matmul.fp32_precision == 'tf32'
+
+
+def test_legacy_precision_restored_on_error(monkeypatch):
+    # PyTorch before per-operator precision settings.
+    precision = ['medium']
+    monkeypatch.setattr(torch.backends.cuda, 'matmul', SimpleNamespace())
+    monkeypatch.setattr(torch, 'get_float32_matmul_precision', lambda: precision[-1])
+    monkeypatch.setattr(torch, 'set_float32_matmul_precision', precision.append)
+    with pytest.raises(RuntimeError, match='aborted'):
+        with _full_products():
+            assert precision[-1] == 'highest'
+            raise RuntimeError('aborted')
+    assert precision == ['medium', 'highest', 'medium']
+
+
+@pytest.mark.parametrize('strict', [True, False])
+def test_ordered_sums_preserve_strictness_and_restore_after_overlapping_calls(strict):
+    def state():
+        return torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+    before = state()
+    try:
+        torch.use_deterministic_algorithms(strict, warn_only=False)
+        with ExitStack() as first, ExitStack() as second:
+            first.enter_context(_ordered_sums())
+            assert state() == (True, not strict)
+            second.enter_context(_ordered_sums())
+            first.close()
+            assert state() == (True, not strict)
+        assert state() == (strict, False)
+    finally:
+        torch.use_deterministic_algorithms(before[0], warn_only=before[1])
+
+
 @gpu
 def test_tf32_products_do_not_change_the_gradient():
     """Programs and containers may allow TF32 matrix products."""
@@ -351,6 +397,17 @@ def test_tf32_products_do_not_change_the_gradient():
     finally:
         torch.set_float32_matmul_precision(before)
     assert torch.equal(values[0], values[1]) and torch.equal(values[0], values[2])
+    cuda = torch.backends.cuda.matmul
+    cpu = getattr(torch.backends.mkldnn, 'matmul', None)
+    if hasattr(cuda, 'fp32_precision') and hasattr(cpu, 'fp32_precision'):
+        # Reading the legacy global setting can raise with different policies on CPU and CUDA.
+        saved = cuda.fp32_precision, cpu.fp32_precision
+        try:
+            cuda.fp32_precision, cpu.fp32_precision = 'tf32', 'ieee'
+            assert torch.equal(gradient(project, epsilon, choice, f)[1], values[0])
+            assert (cuda.fp32_precision, cpu.fp32_precision) == ('tf32', 'ieee')
+        finally:
+            cuda.fp32_precision, cpu.fp32_precision = saved
 
 
 @gpu

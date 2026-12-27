@@ -14,9 +14,11 @@ truncated sums themselves, whereas this gradient takes both runs to have decayed
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
+from functools import wraps
 import math
+from threading import Lock
 import time
 from types import SimpleNamespace
 import warnings
@@ -38,23 +40,58 @@ RESIDUAL = .2                      # part of the peak field at the end of a run 
 ALIAS_LEVEL = 1e-5                 # amplitude relative to the weakest requested component of the drive spectrum
 
 
+def _shared_setting(context):
+    """Keep a process-wide PyTorch setting until the last overlapping call leaves."""
+    lock, restore, active = Lock(), ExitStack(), 0
+
+    @contextmanager
+    @wraps(context)
+    def use():
+        nonlocal active
+        with lock:
+            if not active:
+                restore.enter_context(context())
+            active += 1
+        try:
+            yield                                             # the solves may run concurrently
+        finally:
+            with lock:
+                active -= 1
+                if not active:
+                    restore.close()
+    return use
+
+
+@_shared_setting
 @contextmanager
 def _full_products():
     """Matrix products in full FP32. Some programs and containers allow TF32, whose 10-bit mantissas spoil the transforms and pulses."""
-    allowed, precision = torch.backends.cuda.matmul.allow_tf32, torch.get_float32_matmul_precision()
-    torch.backends.cuda.matmul.allow_tf32 = False
+    matmul = torch.backends.cuda.matmul
+    if hasattr(matmul, 'fp32_precision'):
+        # A global precision query can fail when the caller chose different CPU and CUDA policies.
+        previous = matmul.fp32_precision
+        matmul.fp32_precision = 'ieee'
+        try:
+            yield
+        finally:
+            matmul.fp32_precision = previous
+        return
+    precision = torch.get_float32_matmul_precision()
+    torch.set_float32_matmul_precision('highest')
     try:
         yield
     finally:
-        torch.backends.cuda.matmul.allow_tf32 = allowed
-        if precision == 'medium':  # the flag above restores "high" only
-            torch.set_float32_matmul_precision(precision)
+        torch.set_float32_matmul_precision(precision)
 
 
+@_shared_setting
 @contextmanager
 def _ordered_sums():
     """index_add_ on CUDA adds in one order, so that repeated gradients are equal bit for bit."""
     enabled, warn = torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled()
+    if enabled:                                              # keep strict error handling if the caller requested it
+        yield
+        return
     torch.use_deterministic_algorithms(True, warn_only=True)
     try:
         yield

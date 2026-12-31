@@ -18,7 +18,7 @@ from torchfdtd import AdjointOptions, quadrant_intensity_allocation
 from torchfdtd.adjoint_planes import DifferentiablePlaneResult
 from torchfdtd.field_monitors import normalize_flux
 from torchfdtd.mode_injection import ModeInjectedPlaneSimulation, modal_s_parameters, prepare_modal_launch, _profile
-from torchfdtd.radiation import diffraction_efficiency, normalized_farfield_intensity
+from torchfdtd.radiation import FLUX_UNITS_2D, diffraction_efficiency, normalized_farfield_intensity
 from torchfdtd.results import (REFERENCE_FRACTION, ROUNDING_FACTOR, diffraction_record, farfield_record, guarded_ratio,
                                mode_decomposition, reflection_transmission, rounding_floor, s_parameters)
 from torchfdtd.solver import C0
@@ -171,6 +171,44 @@ def test_farfield_weak_reference_frequency_is_flagged_and_zero_reference_refused
     zero = replace(reference, fields=torch.zeros_like(reference.fields))
     with pytest.raises(ValueError, match='zero or non-finite'):
         farfield_record(faces, directions, bounds_um=bounds, refractive_index=1.3, reference=zero)
+    with pytest.raises(ValueError, match='3D'):
+        farfield_record(faces, directions, bounds_um=bounds, reference=replace(reference, flux_units=FLUX_UNITS_2D))
+
+
+@pytest.mark.parametrize('dtype,amplitude,direction,reason', [
+    (torch.float32, 1e-3, 1, 'reference below'),  # 1e-6 in power, below the FP32 rounding floor
+    (torch.float64, 1e-3, 1, None),
+    (torch.float64, .5, -1, 'reference backflow'),
+])
+def test_radiation_records_keep_the_reference_sign_and_rounding_floor(dtype, amplitude, direction, reason):
+    faces, bounds = two_frequency_faces(6, dtype)
+    first = faces['x_min']
+    p = plane(wavelength=1.55, dtype=dtype)
+    fields, _ = rayleigh(p, (0, 0), n=1., bloch=(0., 0.))
+    sample = replace(p, fields=fields.repeat(2, 1, 1), frequency_hz=first.frequency_hz, run_signature=first.run_signature)
+    reference = replace(sample, fields=torch.cat((fields, amplitude*fields), 0))
+    reference.fields[..., 3:] *= -1  # A consistently negative reference is also valid.
+    reference.fields[1, :, 3:] *= direction
+    orders = diffraction_record(sample, reference, [(0, 0)], period_um=(2, 2), min_reference_fraction=1e-9)
+    far = farfield_record(faces, [[0., 0., 1.]], bounds_um=bounds, reference=reference, min_reference_fraction=1e-9)
+    for record, key in ((orders, 'efficiency'), (far, 'intensity')):
+        assert record.valid[key][:, 0].tolist() == [True, reason is None]
+        assert np.sign(record['reference_flux'][1]) == -direction
+        if reason:
+            assert np.isnan(record[key][1, 0]) and record.reason(key, 1, 0).startswith(reason)
+        else:
+            assert np.isfinite(record[key][1, 0])
+
+
+def test_diffraction_record_validates_reference_phasors_before_incident_subtraction():
+    p = plane()
+    p.fields, _ = rayleigh(p, (0, 0))
+    with pytest.raises(ValueError, match='positive-time'):
+        diffraction_record(p, replace(p, fourier_convention='exp(-2 pi i f t)'), [(0, 0)], period_um=(2, 2),
+                           subtract_incident=True)
+    for evaluate in (diffraction_record, diffraction_efficiency):
+        with pytest.raises(ValueError, match='shape'):
+            evaluate(replace(p, fields=p.fields[:, :1]), p, [(0, 0)], period_um=(2, 2), subtract_incident=True)
 
 
 def test_mode_decomposition_of_a_plane_without_signal_and_the_modal_reference_refusal():

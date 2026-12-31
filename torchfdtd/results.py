@@ -12,7 +12,7 @@ is NaN with a reason instead of a clipped number (docs/NUMERICAL_GUARDS.md).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import math
 
 import numpy as np
@@ -74,15 +74,17 @@ class ResultRecord:
         return self.reasons[name][index] if index else self.reasons[name]
 
     def as_dict(self):
-        """JSON-ready copy: complex values as [real, imag], NaN kept as null through the valid masks."""
+        """JSON-ready copy with complex values as [real, imag] and nonfinite numbers as null."""
         def plain(value):
             value = np.asarray(value)
             if value.dtype.kind == 'c':
-                return np.stack((value.real, value.imag), -1).tolist()
-            if value.dtype == object:
-                return value.tolist()
+                value = np.stack((value.real, value.imag), -1)
+            if value.dtype.kind == 'f':
+                finite = np.isfinite(value)
+                if not finite.all():
+                    return np.where(finite, value, None).tolist()
             return value.tolist()
-        return dict(kind=self.kind, frequency_hz=np.asarray(self.frequency_hz).tolist(),
+        return dict(kind=self.kind, frequency_hz=plain(self.frequency_hz),
                     values={k: plain(v) for k, v in self.values.items()}, units=dict(self.units),
                     calibration=dict(self.calibration), valid={k: v.tolist() for k, v in self.valid.items()},
                     reasons={k: v.tolist() for k, v in self.reasons.items()}, definitions=dict(self.definitions),
@@ -368,6 +370,17 @@ def mode_decomposition(plane, launches, *, names=None):
     return record
 
 
+def _incident_flux(reference, *, planar=False):
+    """Keep the sign and field precision until guarded_ratio has checked each frequency."""
+    from .radiation import _plane as check_plane
+    check_plane(reference, planar=planar)
+    fields = reference.fields.detach()
+    scale = fields.abs().amax()
+    if not bool(torch.isfinite(scale) & (scale > 0)):
+        raise ValueError('Reference fields are zero or non-finite: no incident power to normalize by.')
+    return scale, replace(reference, fields=fields/scale).flux().cpu().numpy()
+
+
 def diffraction_record(plane, reference, orders, *, period_um, refractive_index=1., bloch_wavevector_per_um=(0., 0.),
                 direction='forward', subtract_incident=False, min_reference_fraction=REFERENCE_FRACTION, cutoff_tolerance=1e-5):
     """Diffraction efficiencies of the Rayleigh orders of a plane over the matched incident plane power.
@@ -377,46 +390,40 @@ def diffraction_record(plane, reference, orders, *, period_um, refractive_index=
     plane's flux magnitude is the denominator. Guards: an order at grazing
     cutoff is refused by ``diffraction_orders`` (ValueError); an evanescent
     order carries no real power and its efficiency is NaN with the reason,
-    never zero; a reference below ``min_reference_fraction`` of its band peak
+    never zero. A weak reference or a reversal of its dominant flux direction
     supports no efficiency at that frequency.
     """
-    from dataclasses import replace
-    from .radiation import diffraction_orders
+    from .radiation import _check_diffraction_reference, diffraction_orders
     if direction not in ('forward', 'backward'):
         raise ValueError('Direction must be forward or backward.')
-    if plane.run_signature != reference.run_signature or plane.normal != reference.normal:
-        raise ValueError('Reference mesh, source, duration and normal must match.')
-    for name in ('frequency_hz', 'points_um', 'weights'):
-        x, y = getattr(plane, name), getattr(reference, name)
-        if x.device != y.device or x.dtype != y.dtype or not torch.equal(x, y):
-            raise ValueError(f'Reference {name} must match exactly.')
-    scale = reference.fields.detach().abs().amax()
-    if not bool(torch.isfinite(scale)) or not bool(scale > 0):
-        raise ValueError('Reference fields are zero or non-finite: no incident power to normalize by.')
+    _check_diffraction_reference(plane, reference)
+    scale, incident = _incident_flux(reference, planar=True)
     fields = plane.fields/scale
     if subtract_incident:
         fields = fields-reference.fields/scale
     result = diffraction_orders(replace(plane, fields=fields), orders, period_um=period_um, refractive_index=refractive_index,
                                 bloch_wavevector_per_um=bloch_wavevector_per_um, cutoff_tolerance=cutoff_tolerance)
-    incident = replace(reference, fields=reference.fields/scale).flux().detach().cpu().numpy().astype(float)
     frequency = plane.frequency_hz.detach().cpu().numpy().astype(float)
     power = getattr(result, direction+'_power').detach().cpu().numpy().astype(float)
     propagating = result.propagating.detach().cpu().numpy().astype(bool)
-    denominator = np.abs(incident)[:, None]*np.ones((1, power.shape[1]))
+    denominator = np.broadcast_to(incident[:, None], power.shape)
     ratio, valid, reasons = guarded_ratio(power, denominator, min_reference_fraction=min_reference_fraction)
     reasons = np.where(valid & ~propagating, 'evanescent order: k_normal^2 < 0, no real power (amplitude available in the fields)', reasons)
     valid = valid & propagating
     ratio = np.where(valid, ratio, np.nan)
+    indices = result.orders.detach().cpu().numpy()
     record = ResultRecord('diffraction', frequency,
-                          notes=(f'{direction} orders {np.asarray(orders).tolist()} of a {plane.normal}-normal plane; efficiency = order power / |incident plane flux| '
+                          notes=(f'{direction} orders {indices.tolist()} of a {plane.normal}-normal plane; efficiency = order power / |incident plane flux| '
                                  'of the matched reference run; the exterior index is real and lossless',))
-    record.add('orders', np.asarray(orders), units='integer pair', calibration='dimensionless', definition='requested (m, n) Rayleigh orders')
+    label = 'm' if indices.ndim == 1 else '(m, n)'
+    record.add('orders', indices, units='integer' if indices.ndim == 1 else 'integer pair', calibration='dimensionless',
+               definition=f'requested {label} Rayleigh orders')
     record.add('efficiency', ratio, units='dimensionless', calibration=RATIO, valid=valid, reasons=reasons,
                definition=f'{direction} real power of the order / |flux of the reference plane|')
     record.add('propagating', propagating, units='boolean', calibration='dimensionless', definition='k_normal^2 > 0 for the order at this frequency')
     record.add('order_power', power*float(scale)**2, units=plane.flux_units, calibration='reduced',
                definition=f'{direction} real power of the order (zero for evanescent orders by definition)')
-    record.add('reference_flux', incident*float(scale)**2, units=reference.flux_units, calibration='reduced',
+    record.add('reference_flux', incident.astype(float)*float(scale)**2, units=reference.flux_units, calibration='reduced',
                definition='signed flux of the reference plane along +normal')
     record.add('wavevector_per_um', result.wavevector_per_um.detach().cpu().numpy(), units='rad/um', calibration='SI length',
                definition='wavevector of the positive-normal branch of each order')
@@ -429,9 +436,8 @@ def farfield_record(faces, directions, *, bounds_um, reference=None, min_referen
     ``faces`` and ``directions`` are those of ``project_farfield``. Without a
     reference the intensity is the reduced spectral power per steradian; with
     ``reference`` (a plane of the matched empty run) it is divided by the
-    reference flux magnitude at each frequency under the near-zero guard.
+    reference flux magnitude after checking strength and direction at each frequency.
     """
-    from dataclasses import replace
     from .radiation import project_farfield
     scale = 1.
     if reference is not None:
@@ -439,9 +445,7 @@ def farfield_record(faces, directions, *, bounds_um, reference=None, min_referen
             if (face.run_signature != reference.run_signature or face.fields.device != reference.fields.device or
                     face.fields.dtype != reference.fields.dtype or not torch.equal(face.frequency_hz, reference.frequency_hz)):
                 raise ValueError('Incident reference and surface run signatures/frequencies/dtypes/devices must match.')
-        scale = reference.fields.detach().abs().amax()
-        if not bool(torch.isfinite(scale)) or not bool(scale > 0):
-            raise ValueError('Reference fields are zero or non-finite: no incident power to normalize by.')
+        scale, incident = _incident_flux(reference)
         faces = {name: replace(face, fields=face.fields/scale) for name, face in faces.items()}
     result = project_farfield(faces, directions, bounds_um=bounds_um, **kwargs)
     frequency = result.frequency_hz.detach().cpu().numpy().astype(float)
@@ -454,12 +458,11 @@ def farfield_record(faces, directions, *, bounds_um, reference=None, min_referen
         record.add('intensity', intensity, units='reduced E*H * s^2 * m^2 per steradian', calibration='reduced',
                    definition='.5 Re(n / mu_r) |A|^2 spectral power per steradian (FarFieldResult.intensity)')
     else:
-        incident = replace(reference, fields=reference.fields/scale).flux().detach().cpu().numpy().astype(float)
-        denominator = np.abs(incident)[:, None]*np.ones((1, intensity.shape[1]))
+        denominator = np.broadcast_to(incident[:, None], intensity.shape)
         ratio, valid, reasons = guarded_ratio(intensity, denominator, min_reference_fraction=min_reference_fraction)
         record.add('intensity', ratio, units='1/sr', calibration=RATIO, valid=valid, reasons=reasons,
                    definition='spectral power per steradian / |flux of the reference plane| (normalized_farfield_intensity)')
-        record.add('reference_flux', incident*float(scale)**2, units=reference.flux_units, calibration='reduced',
+        record.add('reference_flux', incident.astype(float)*float(scale)**2, units=reference.flux_units, calibration='reduced',
                    definition='signed flux of the reference plane along +normal')
     record.add('electric_amplitude', result.electric_amplitude.detach().cpu().numpy()*(float(scale) if reference is not None else 1.),
                units='reduced field * s * m', calibration='reduced', definition='far-field electric amplitude A per direction (E r exp(-i k r))')

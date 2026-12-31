@@ -4,6 +4,7 @@ import json
 import math
 import threading
 import time
+from bisect import bisect_left
 from contextlib import nullcontext
 from dataclasses import dataclass,field
 from functools import cached_property
@@ -339,18 +340,27 @@ def resident_host_bytes(p, cells, terms):
     return base+max(cells*peak, cells*kept+absorber, cells*(kept+6*field)+max(3*field*cells, post))
 
 
-def faces_on_nodes(project):
+def faces_on_nodes(project, *, limit=None):
     """Names of enabled unrotated boxes with two opposite faces on nodes inside the region."""
     names, r = [], project.region
-    axes = range(2 if r.dimension == '2d' else 3)
+    axes = r.mesh_nodes[:2 if r.dimension == '2d' else 3]
+
+    def on_node(nodes, face):
+        if not nodes[0] < face < nodes[-1]:
+            return False
+        # The mesh is strictly increasing, including on graded and explicit grids.
+        i = bisect_left(nodes, face)
+        return min(face-nodes[i-1], nodes[i]-face) < 1e-9
+
     for s in project.structures:
         if not s.enabled or s.kind != 'rectangle' or s.rotation or any(s.rotation_angles):
             continue
-        for a in axes:
-            nodes = r.mesh_nodes[a]
-            faces = [s.center[a]+sign*s.size[a]/2 for sign in (-1, 1)]
-            if all(nodes[0] < f < nodes[-1] and np.abs(nodes-f).min() < 1e-9 for f in faces):
+        for a, nodes in enumerate(axes):
+            center, half = s.center[a], s.size[a]/2
+            if on_node(nodes, center-half) and on_node(nodes, center+half):
                 names.append(s.name)
+                if len(names) == limit:
+                    return names
                 break
     return names
 
@@ -417,23 +427,22 @@ def estimate(p: Project, *, endpoint_dispatch=True):
         warnings.append('Periodic/Bloch cells repeat every structure and source. A point source represents an array of sources, not an isolated dipole.')
     if r.complex_fields:
         warnings.append('Bloch runs retain complex fields and traces. Display selection affects snapshots only; NPZ retains real and imaginary parts.')
-    for m in p.monitors:
-        m=p.resolved_monitor(m)
-        if not m.enabled:
+    for raw in p.monitors:
+        if not raw.enabled:
             continue
+        m = p.resolved_monitor(raw)
+        if m.spectrum.custom_frequencies_hz and m.spectrum.sampling != 'custom':
+            warnings.append(f'{m.name}: custom_frequencies_hz is ignored because sampling is "{m.spectrum.sampling}". Set sampling="custom" to use it.')
         if m.spectrum.apodization in ('start', 'end', 'full'):
             warnings.append(f'{m.name}: apodized fields are not source-normalized power or absolute intensity.')
             if m.spectrum.apodization == 'start' and m.spectrum.apodization_center > r.steps*dt:
                 warnings.append(f'{m.name}: start-apodization center is beyond the simulation end.')
     if r.material_sampling == 'yee' and r.interface_method == 'staircase':
-        named = faces_on_nodes(p)
+        named = faces_on_nodes(p, limit=6)  # five names and whether there are more
         if named:
             warnings.append(f'{", ".join(named[:5])}{" and others" if len(named) > 5 else ""}: opposite faces lie on grid nodes. With '
                             'material_sampling="yee" the field samples on both faces count as inside, so the structure acts up to one cell thicker. '
                             'Move it by half a cell, or use material_sampling="cell" or interface_method="subpixel".')
-    for m in p.monitors:
-        if m.enabled and m.spectrum.custom_frequencies_hz and m.spectrum.sampling != 'custom':
-            warnings.append(f'{m.name}: custom_frequencies_hz is ignored because sampling is "{m.spectrum.sampling}". Set sampling="custom" to use it.')
     if r.mesh_type == 'graded':
         warnings.append('Graded rectilinear mesh coarsens background gaps and retains the fine timestep. Refinement boxes project across each coordinate axis. Check convergence against a uniform Yee mesh, especially near resonances and thin features.')
     interface_bytes=0
@@ -447,8 +456,8 @@ def estimate(p: Project, *, endpoint_dispatch=True):
             interface_bytes+=estimated_bytes(p)
             warnings.append('Node cells cut by a dispersive surface use the dispersive averaging tensor (D-driven normal and tangential laminate branches). Check mesh convergence near plasmon resonances.')
     from .injection import oneway_metadata
-    planes=[oneway_metadata(s,r) for s in p.sources if s.enabled and s.injection=='oneway' and s.kind!='tfsf']
-    if planes:
+    oneway_planes = [oneway_metadata(s, r) for s in p.sources if s.enabled and s.injection == 'oneway' and s.kind != 'tfsf']
+    if oneway_planes:
         warnings.append('One-way planes retain the eight-cell incident-line delay and discrete dispersion. Amplitude scales the incident-line drive. The opposite side contains scattered fields. Check incident PML layer convergence for very small reflections.')
     from .tfsf import tfsf_metadata
     boxes=[tfsf_metadata(s,r) for s in p.sources if s.enabled and s.kind=='tfsf']
@@ -500,7 +509,7 @@ def estimate(p: Project, *, endpoint_dispatch=True):
             'memory_model': 'fused_cuda' if fused else 'tensor_expression',
             # Host memory the run needs when its fields live on a CUDA device (resident_host_bytes).
             'host_estimated_mb': round(host_bytes/2**20, 1),
-            'warnings': warnings, 'oneway_planes':planes,'tfsf_boxes':boxes,'tfsf_auxiliary_estimated_bytes':auxiliary_bytes,
+            'warnings': warnings, 'oneway_planes':oneway_planes,'tfsf_boxes':boxes,'tfsf_auxiliary_estimated_bytes':auxiliary_bytes,
             'point_trace_estimated_bytes': point_trace_memory(p), 'source_waveform_estimated_bytes': source_bytes, 'snapshot': snapshot,
             **({'absorber_estimated_bytes': absorber_bytes} if absorber_bytes else {})}
 

@@ -39,6 +39,11 @@ x-normal plane, z,x for y-normal, and x,y for z-normal. Bloch wavevectors
 are radians per micrometre. Order amplitudes use the plane centre as phase
 origin and the spatial Fourier mean, not an unnormalized FFT sum.
 
+The Fourier sum weights each order's phase before multiplying by the fields.
+This avoids storing a copy of every frequency and field component for every order.
+On CUDA, single-precision fields are summed one order at a time so that the
+projection and its field gradient do not require a TF32 matrix product.
+
 For tangential electric field `e` and `q = -normal cross H`, the two outgoing
 branches are `e_plus/minus = (e +/- Y^-1 q)/2`, where
 `Y = (k_normal I + k_transverse k_transverse^T/k_normal)/k0`.
@@ -66,10 +71,9 @@ power, not a standing wave with nearly cancelling net flux.
 decomposition. Sample and reference gradients are retained. Common detached
 scales prevent FP32 underflow/overflow at optical DFT and SI-area scales.
 
-The fields on a plane are interpolated from the Yee nodes to the sample points. With one sample per cell this
-lowers the power of order m by the factor cos²(π m dx / period), so the efficiencies of a lossless grating sum to
-slightly less than one: 0.4% less in the ±1 orders of a 2 µm period on a 40 nm mesh. The error falls with the square
-of the mesh. On a uniform mesh with default sampling, divide by the factor to remove it.
+Interpolation from the staggered Yee positions to the monitor can change the power in an order.
+The change depends on the field component and the direction of interpolation. Check convergence
+by refining the mesh. A single multiplicative correction can overestimate the efficiency.
 
 ### 2D gratings
 
@@ -79,6 +83,14 @@ The plane of a 2D run is a line. Pass the orders as a list of integers and one n
 ```python
 efficiency = diffraction_efficiency(transmitted_plane, reference_plane, [-1, 0, 1], period_um=2.)
 ```
+
+For example, take a y-normal line with one sample at each x-cell midpoint on a uniform mesh.
+The solver averages adjacent x nodes for Ez and Hx. For a transverse plane wave this multiplies
+each amplitude by cos(kx Δx / 2), where kx is the Bloch wavevector plus 2πm / period.
+At zero Bloch phase the resulting power factor for this polarization is cos²(πm Δx / period).
+It is about 0.996 for the first orders of a 2 µm grating on a 40 nm mesh. Ex and Hz already lie
+at the x midpoints, so dividing their power by that factor would overcorrect it.
+Interpolation along the monitor normal and numerical dispersion are separate sources of error.
 
 [examples/grating_orders.py](../examples/grating_orders.py) computes all orders of a dielectric grating this way. With
 planes from `DifferentiableSimulation(..., observation="plane")` the same call carries the gradient. That simulation needs `interface_method="staircase"`, while the example uses
@@ -108,6 +120,8 @@ quadrature and outward signs. It integrates equivalent currents
 `J = outward_normal cross H` and `M = -outward_normal cross E`, with the
 outgoing phase `exp(-i k direction dot (point-origin))`.
 Direction and point chunks bound temporary projection arrays.
+In CUDA single precision, the phase dot products and the current integrals use
+FP32 reductions even when the application enables TF32 for matrix products.
 
 The returned amplitude satisfies
 `E(r) = electric_amplitude * exp(i k r)/r` to leading order, with metres for

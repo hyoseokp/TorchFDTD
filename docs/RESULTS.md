@@ -25,6 +25,10 @@ record.notes                # the bookkeeping of the whole record
 record.as_dict()            # JSON-ready (complex values as [real, imag])
 ```
 
+The NumPy arrays retain NaN for unsupported values. In the dictionary, nonfinite
+numbers become `None` (JSON `null`), including individual real or imaginary parts.
+The validity masks and reasons travel with the values.
+
 `ResultRecord.add(name, value, units=..., calibration=..., definition=...,
 valid=..., reasons=...)` is how the functions below fill a record; a custom
 post-processing step can use it for its own quantities.
@@ -98,12 +102,22 @@ reflection plane). Evanescent orders are NaN with the reason; an order at
 grazing cutoff refuses the call; the wavevectors, the reduced order powers and
 the reference flux are in the record.
 
+Use scalar integer orders and a single period for a 2D line, and integer pairs
+and two periods for a 3D plane. Sample and reference must have the same dimension.
+See [2D diffraction and interpolation](RADIATION.md#2d-gratings).
+
+For both diffraction and normalized far-field records, the sign of the strongest
+reference flux sets the incident direction. A consistently negative flux is valid.
+If the direction reverses at one frequency, its ratios are NaN with the reason
+`reference backflow`. The [rounding floor](NUMERICAL_GUARDS.md) uses the original
+flux precision even when `min_reference_fraction` is set below that floor.
+
 ## Far field and near zone
 
 `farfield_record(faces, directions, *, bounds_um, reference=None, **kwargs)`
 wraps `project_farfield`: without a reference the intensity is the reduced
-spectral power per steradian; with a reference plane it is divided by the
-reference flux magnitude under the near-zero guard (`1/sr`). The far-field
+spectral power per steradian. With a 3D reference plane it is divided by the
+reference flux magnitude after the direction and strength checks above (`1/sr`). The far-field
 electric amplitude is kept in reduced units. `nearzone_record(faces, points_um,
 *, bounds_um, **kwargs)` wraps `project_nearzone` and returns the six field
 components and the Poynting vector at the points, all reduced.

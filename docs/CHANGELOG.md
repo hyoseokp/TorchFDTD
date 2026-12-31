@@ -7,6 +7,21 @@ to release versions, and the unreleased section collects changes for the next re
 Commits that only record validation evidence or documentation ("Record ...",
 "[skip ci]") are not listed; `git log` has them.
 
+## Unreleased
+
+### Fixed
+
+- `estimate` checks custom frequencies against the monitor's effective settings, including inherited ones. CPU and automatic runs keep the launch coordinates in `oneway_planes` even with frequency monitors. The grid alignment warning now searches sorted nodes and stops after finding enough names to display (c7c9bd3).
+- Diffraction checks reject complex 2D periods and Bloch wavevectors, fractional orders that rounded to integers and orders that overflowed the Nyquist check. The [interpolation advice](RADIATION.md#2d-gratings) now distinguishes the two polarizations (0b27cc4).
+- `diffraction_record` reports scalar orders for 2D lines, accepts CUDA order tensors and rejects a reference of a different dimension. `ResultRecord.as_dict()` exports nonfinite numbers as JSON null while preserving the NumPy arrays and reasons (0b27cc4).
+- The spectral adjoint works with separate PyTorch CPU and CUDA precision settings. Overlapping calls keep their full FP32 products and ordered sums until the last call exits, then restore the caller's settings. A strict deterministic policy stays strict (588ba61).
+- `PeriodicResponseCache` tracks CPU and CUDA matrix product precision separately so it can reuse responses under mixed settings and invalidate them when either setting changes (e9c1c34).
+
+### Results change
+
+- In 0.15.0 through 1.12.0, CUDA FP32 far-field projections could use TF32. On an RTX 3060 the largest relative difference from the CPU in the dipole point test was 2.71e-4, above the 1e-5 limit. The corrected field and its gradient pass that limit. Recompute affected far fields and gradients if TF32 was enabled. The diffraction sum now weights phases first to avoid expanding the fields across orders. The new summation order changed normalized order power by at most 9.66e-6 in FP32 and 3.27e-13 in FP64 on the plane-wave comparisons with 1.12.0. Earlier result files remain readable (d158ae9).
+- In 0.15.0 through 1.12.0, `diffraction_record` and normalized `farfield_record` lost the sign and original precision of the reference flux before checking it. A reference flowing against its dominant direction gave a finite ratio. With `min_reference_fraction=1e-9`, a two-frequency FP32 test with a reference power of 1e-6 of the peak gave efficiencies up to 1.00e6 and intensities up to 6.03e7 per steradian. The affected entries are now NaN with a reason. A consistently negative reference remains valid. Earlier result files remain readable. Recompute these records from the stored fields if the reference changed sign or you lowered the threshold below the rounding floor. Also check that reference planes use matching dimensions and Fourier conventions, which the records now enforce (69e279e).
+
 ## 1.12.0 (2026-12-27)
 
 ### Added

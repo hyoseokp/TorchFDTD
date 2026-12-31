@@ -32,6 +32,11 @@ Use the others for resonators, for structures with modes at a cutoff inside the 
 
 ## Accuracy
 
+The spectral solver uses IEEE FP32 for CUDA matrix products and a fixed summation order for
+cells shared by several monitor points. Overlapping solver calls keep each PyTorch setting
+until the last call using it finishes. These settings are process-wide. Other PyTorch work
+in the same process can observe the temporary settings while a call is running.
+
 The forward run records the transforms of E in the design cells. The backward run drives the cells of the planes with pulses
 whose spectra at the requested frequencies are the derivatives of the loss, and the gradient is the product of both transforms.
 For decayed fields sampled at every step, reciprocity of the discrete Yee update with its CPML gives the discrete derivative.
